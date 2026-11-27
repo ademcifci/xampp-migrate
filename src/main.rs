@@ -171,6 +171,12 @@ enum Commands {
         #[command(subcommand)]
         command: TomcatCommands,
     },
+    /// Mailpit in place of Mercury for test mail: check, releases, set up,
+    /// start, stop, Start with Windows, switch back, remove, recover
+    Mailpit {
+        #[command(subcommand)]
+        command: MailpitCommands,
+    },
     /// Update MariaDB only (replace the mysql folder; Apache and PHP stay)
     #[command(name = "mariadb")]
     MariaDb {
@@ -771,6 +777,128 @@ enum TomcatReleaseCommands {
     Pin {
         version: String,
         /// Write the pin to known-tomcat-releases.json (without this, only
+        /// downloads and verifies)
+        #[arg(long)]
+        approve: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum MailpitCommands {
+    /// Read-only: whether Mailpit is set up and running, who holds ports 25
+    /// and 8025, the Start with Windows task, Mercury, and where PHP sends mail
+    Check {
+        /// Print JSON instead of readable text
+        #[arg(long)]
+        json: bool,
+    },
+    /// List or pin Mailpit releases from GitHub
+    Release {
+        #[command(subcommand)]
+        command: MailpitReleaseCommands,
+    },
+    /// Set up Mailpit in place of Mercury for test mail: Mercury is turned off
+    /// (nothing is deleted), Mailpit is installed from a pinned release and
+    /// started on 127.0.0.1:25 (mail) and 127.0.0.1:8025 (web page), and a
+    /// test message is sent. Any failure puts everything back.
+    Setup {
+        /// A pinned version, such as 1.34.0
+        version: String,
+        #[arg(long)]
+        approve: bool,
+        /// The XAMPP folder, typed again
+        #[arg(long)]
+        confirm_root: String,
+        /// Also register the Start with Windows task (needs administrator
+        /// rights)
+        #[arg(long)]
+        start_with_windows: bool,
+        /// Also send a test message through PHP's own mail()
+        #[arg(long)]
+        php_test: bool,
+        /// On a failed step, stop and leave the journal open instead of
+        /// rolling back
+        #[arg(long)]
+        no_auto_rollback: bool,
+        /// Tests only: Mailpit's mail port (needs XAMPP_TOOLBOX_MAILPIT_TEST_PORTS=1)
+        #[arg(long, hide = true)]
+        test_smtp_port: Option<u16>,
+        /// Tests only: Mailpit's web port (needs XAMPP_TOOLBOX_MAILPIT_TEST_PORTS=1)
+        #[arg(long, hide = true)]
+        test_http_port: Option<u16>,
+    },
+    /// Start Mailpit (through its task when it has one, otherwise detached)
+    Start,
+    /// Stop Mailpit: only the program at this install's mailpit\mailpit.exe
+    Stop,
+    /// Turn Start with Windows on or off
+    Task {
+        #[command(subcommand)]
+        command: MailpitTaskCommands,
+    },
+    /// Stop Mailpit, remove its task and turn Mercury back on. Mailpit and its
+    /// messages are kept.
+    SwitchBack {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    /// Delete Mailpit's files and the two .bat files (only what mailpit.json
+    /// lists as this app's own)
+    Remove {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    /// Finish an interrupted set up (rolled back), switch back or remove
+    /// (carried through)
+    Recover {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    /// Not available yet
+    #[command(hide = true)]
+    Update { version: Option<String> },
+    /// Not available yet
+    #[command(hide = true)]
+    Finalize,
+}
+
+#[derive(Subcommand)]
+enum MailpitTaskCommands {
+    /// Register the Start with Windows task (runs Mailpit as Local Service at
+    /// startup). Needs administrator rights.
+    On {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    /// Remove the task; Mailpit keeps running if it is running
+    Off {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum MailpitReleaseCommands {
+    /// Show pinned Mailpit releases, or the releases GitHub lists now
+    List {
+        #[arg(long)]
+        online: bool,
+    },
+    /// Download a version (1.34.0), check it against the SHA-256 GitHub
+    /// publishes, and pin it
+    Pin {
+        version: String,
+        /// Write the pin to known-mailpit-releases.json (without this, only
         /// downloads and verifies)
         #[arg(long)]
         approve: bool,
@@ -2104,6 +2232,231 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             },
         },
+        Commands::Mailpit { command } => {
+            use xampp_toolbox::mailpit_update as mp;
+            match command {
+                MailpitCommands::Check { json } => {
+                    let root =
+                        xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                    let report = mp::check::check(&root, &work_root);
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    } else {
+                        print_mailpit_check(&report);
+                    }
+                }
+                MailpitCommands::Release { command } => match command {
+                    MailpitReleaseCommands::List { online } => {
+                        if online {
+                            let list = mp::release::fetch_available(&mp::release::LiveNet)?;
+                            if list.is_empty() {
+                                println!("GitHub lists no Mailpit release this app can install (1.34.0 or newer, with a SHA-256).");
+                            }
+                            for a in &list {
+                                println!(
+                                    "Mailpit {} ({} bytes) sha256 {}",
+                                    a.version, a.size, a.sha256
+                                );
+                            }
+                        } else {
+                            let pins = mp::release::load_pinned(&work_root);
+                            if pins.is_empty() {
+                                println!("No Mailpit releases pinned. Pin one with `mailpit release pin <version> --approve`, e.g. `mailpit release pin 1.34.0 --approve`.");
+                            }
+                            for p in pins {
+                                println!("Mailpit {} sha256 {}", p.version, p.sha256);
+                            }
+                        }
+                    }
+                    MailpitReleaseCommands::Pin { version, approve } => {
+                        let report =
+                            mp::release::pin_mailpit_release(&work_root, &version, approve)?;
+                        println!("Mailpit {}: {}", report.version, report.zip_name);
+                        println!(
+                            "Download: {} ({} bytes)",
+                            report.archive_path.display(),
+                            report.archive_bytes
+                        );
+                        println!("SHA-256 {} matches the one GitHub publishes", report.sha256);
+                        if report.pinned {
+                            println!("Pinned in known-mailpit-releases.json");
+                        } else {
+                            println!("Not pinned: re-run with --approve to trust this release");
+                        }
+                    }
+                },
+                MailpitCommands::Setup {
+                    version,
+                    approve,
+                    confirm_root,
+                    start_with_windows,
+                    php_test,
+                    no_auto_rollback,
+                    test_smtp_port,
+                    test_http_port,
+                } => {
+                    if !approve {
+                        anyhow::bail!(
+                            "setting up Mailpit changes the install; re-run with --approve"
+                        );
+                    }
+                    let mut ports = mp::layout::Ports::default();
+                    if test_smtp_port.is_some() || test_http_port.is_some() {
+                        if std::env::var("XAMPP_TOOLBOX_MAILPIT_TEST_PORTS").as_deref() != Ok("1") {
+                            anyhow::bail!(
+                                "other ports are for tests only; set XAMPP_TOOLBOX_MAILPIT_TEST_PORTS=1 to use them (PHP sends mail to port 25)"
+                            );
+                        }
+                        ports.smtp = test_smtp_port.unwrap_or(ports.smtp);
+                        ports.http = test_http_port.unwrap_or(ports.http);
+                    }
+                    let root =
+                        xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                    xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
+                    let report = mp::setup::run_setup(mp::setup::SetupOptions {
+                        xampp_root: Some(&root),
+                        work_root: &work_root,
+                        version: &version,
+                        start_with_windows,
+                        php_test,
+                        auto_rollback: !no_auto_rollback,
+                        ports,
+                        typed_root: &confirm_root,
+                        allow_production_writes: production_writes_allowed(approve),
+                    })?;
+                    match &report.outcome {
+                        mp::setup::SetupOutcome::Done => {
+                            println!("Mailpit {} is set up and running.", report.version);
+                            println!("Read mail at {}.", report.web_address);
+                            println!(
+                                "Mail sent to 127.0.0.1:{} is caught, not delivered.",
+                                report.ports.smtp
+                            );
+                            if report.mercury_turned_off {
+                                println!("Mercury was turned off (nothing was deleted). `mailpit switch-back` turns it on again.");
+                            }
+                            if report.task_registered {
+                                println!("Mailpit starts with Windows.");
+                            }
+                            if report.php_test == Some(true) {
+                                println!("A test message sent through PHP arrived.");
+                            }
+                            for w in &report.warnings {
+                                println!("Note: {w}");
+                            }
+                        }
+                        mp::setup::SetupOutcome::RolledBack { reason } => {
+                            println!("Set up failed: {reason}");
+                            println!("Everything was put back.");
+                            if let Some(r) = &report.rollback {
+                                for line in &r.restored {
+                                    println!("  {line}");
+                                }
+                            }
+                            diagnostic_exit(2, reason);
+                        }
+                        mp::setup::SetupOutcome::NeedsRollback { reason } => {
+                            println!("Set up failed: {reason}");
+                            println!("Run `mailpit recover --approve --confirm-root <folder>` to put everything back.");
+                            diagnostic_exit(3, reason);
+                        }
+                    }
+                }
+                MailpitCommands::Start => {
+                    let report = mp::control::start(cli.xampp_root.as_deref(), &work_root)?;
+                    println!("{}", report.message);
+                }
+                MailpitCommands::Stop => {
+                    let report = mp::control::stop(cli.xampp_root.as_deref(), &work_root)?;
+                    println!("{}", report.message);
+                }
+                MailpitCommands::Task { command } => {
+                    let root =
+                        xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                    let report = match command {
+                        MailpitTaskCommands::On {
+                            approve,
+                            confirm_root,
+                        } => mp::control::run_task_on(&mailpit_common(
+                            &root,
+                            &work_root,
+                            approve,
+                            &confirm_root,
+                        )?)?,
+                        MailpitTaskCommands::Off {
+                            approve,
+                            confirm_root,
+                        } => mp::control::run_task_off(&mailpit_common(
+                            &root,
+                            &work_root,
+                            approve,
+                            &confirm_root,
+                        )?)?,
+                    };
+                    println!("{}", report.message);
+                }
+                MailpitCommands::SwitchBack {
+                    approve,
+                    confirm_root,
+                } => {
+                    let root =
+                        xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                    let report = mp::back::run_switch_back(&mailpit_common(
+                        &root,
+                        &work_root,
+                        approve,
+                        &confirm_root,
+                    )?)?;
+                    println!("{}", report.message);
+                    for w in &report.warnings {
+                        println!("Note: {w}");
+                    }
+                }
+                MailpitCommands::Remove {
+                    approve,
+                    confirm_root,
+                } => {
+                    let root =
+                        xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                    let report = mp::back::run_remove(&mailpit_common(
+                        &root,
+                        &work_root,
+                        approve,
+                        &confirm_root,
+                    )?)?;
+                    println!("{}", report.message);
+                    for d in &report.deleted {
+                        println!("Deleted {}", d.display());
+                    }
+                    for k in &report.kept {
+                        println!("Kept: {k}");
+                    }
+                }
+                MailpitCommands::Recover {
+                    approve,
+                    confirm_root,
+                } => {
+                    if !approve {
+                        anyhow::bail!("recovering changes the install; re-run with --approve");
+                    }
+                    let report = mp::setup::recover(
+                        cli.xampp_root.as_deref(),
+                        &work_root,
+                        &confirm_root,
+                        production_writes_allowed(approve),
+                    )?;
+                    println!("{}", report.message);
+                    if let Some(r) = &report.rollback {
+                        for line in &r.restored {
+                            println!("  {line}");
+                        }
+                    }
+                }
+                MailpitCommands::Update { .. } | MailpitCommands::Finalize => {
+                    anyhow::bail!("updating Mailpit isn't available yet");
+                }
+            }
+        }
         Commands::MariaDb { command } => match command {
             MariaDbCommands::Check => {
                 let report = xampp_toolbox::mariadb_update::inventory::check(
@@ -3115,6 +3468,88 @@ fn status_label_rehearse(s: &xampp_toolbox::rehearse::CheckStatus) -> &'static s
         CheckStatus::Review => "REVIEW",
         CheckStatus::Blocker => "BLOCK",
         CheckStatus::Info => "INFO",
+    }
+}
+
+fn mailpit_common<'a>(
+    root: &'a std::path::Path,
+    work_root: &'a std::path::Path,
+    approve: bool,
+    typed: &'a str,
+) -> anyhow::Result<xampp_toolbox::mailpit_update::Common<'a>> {
+    if !approve {
+        anyhow::bail!("this changes the install; re-run with --approve");
+    }
+    Ok(xampp_toolbox::mailpit_update::Common {
+        xampp_root: Some(root),
+        work_root,
+        typed_root: typed,
+        allow_production_writes: production_writes_allowed(approve),
+    })
+}
+
+fn print_mailpit_check(c: &xampp_toolbox::mailpit_update::check::MailpitCheck) {
+    println!("{}", c.status);
+    if let Some(i) = &c.installed {
+        println!("Folder: {}", i.dir.display());
+        println!("Ports: mail {} and web page {}", i.ports.smtp, i.ports.http);
+    }
+    for r in &c.running {
+        println!("Running: PID {} ({})", r.pid, r.exe.display());
+    }
+    for (what, p) in [("Mail", &c.smtp), ("Web page", &c.http)] {
+        match &p.holder_words {
+            Some(who) => println!("{what} port {}: held by {who}", p.port),
+            None => println!("{what} port {}: free", p.port),
+        }
+    }
+    if let Some(b) = &c.smtp.banner {
+        println!("Port {} greets with: {b}", c.smtp.port);
+    }
+    match &c.task {
+        Some(t) => println!(
+            "Task {}: {}{}{}",
+            t.name,
+            if t.info.enabled {
+                "enabled"
+            } else {
+                "disabled"
+            },
+            if t.ours { "" } else { ", runs another program" },
+            t.info
+                .last_result
+                .as_ref()
+                .map(|r| format!(", last result {r}"))
+                .unwrap_or_default()
+        ),
+        None => println!("Start with Windows: not set up"),
+    }
+    match &c.mercury {
+        Some(m) => {
+            let state = match m.power_journal_state {
+                Some(xampp_toolbox::component_power::PowerState::Off) => "turned off",
+                Some(_) => "mid-change",
+                None => "as it was installed",
+            };
+            println!("Mercury: {state}");
+        }
+        None => println!("Mercury: not installed"),
+    }
+    if c.php_routing.ini_found {
+        println!(
+            "PHP sends mail to {}:{}",
+            c.php_routing
+                .smtp_host
+                .as_deref()
+                .unwrap_or("localhost (default)"),
+            c.php_routing.smtp_port.unwrap_or(25)
+        );
+    }
+    if !c.pinned.is_empty() {
+        println!("Pinned releases: {}", c.pinned.join(", "));
+    }
+    for w in &c.warnings {
+        println!("Warning: {w}");
     }
 }
 

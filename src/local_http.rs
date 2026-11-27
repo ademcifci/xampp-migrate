@@ -38,6 +38,7 @@ mod tests {
         "src/release_discovery.rs",
         "src/update_check.rs",
         "src/php_update/release.rs",
+        "src/mailpit_update/release.rs",
         "src/mariadb_update/release.rs",
         "src/phpmyadmin_update/release.rs",
         "src/phpmyadmin_update/artifact.rs",

@@ -393,6 +393,12 @@ mod listener_tests {
     }
 }
 
+/// (normalised image path, creation time) of a live process: with its PID,
+/// the identity of that one process.
+pub(crate) fn process_identity(pid: u32) -> std::io::Result<(PathBuf, u64)> {
+    identity(pid)
+}
+
 /// Executable path for a live Windows process, when queryable.
 pub fn executable_path_for_pid(pid: u32) -> Option<PathBuf> {
     identity(pid).ok().map(|(exe, _)| exe)

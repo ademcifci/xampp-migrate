@@ -89,6 +89,8 @@ pub enum Component {
     PhpMyAdmin,
     MariaDb,
     Tomcat,
+    /// Mailpit's set up, switch back and remove (one journal).
+    Mailpit,
     StorageRepair,
     TablespaceRepair,
 }
@@ -100,17 +102,19 @@ impl Component {
             Self::PhpMyAdmin => "phpmyadmin-update-journal.json",
             Self::MariaDb => "mariadb-update-journal.json",
             Self::Tomcat => crate::tomcat_update::switch::JOURNAL_FILE,
+            Self::Mailpit => crate::mailpit_update::journal::JOURNAL_FILE,
             Self::StorageRepair => crate::phpmyadmin_update::storage_repair::JOURNAL,
             Self::TablespaceRepair => crate::mariadb_update::tablespaces::JOURNAL_FILE,
         }
     }
 
-    pub fn all() -> [Component; 6] {
+    pub fn all() -> [Component; 7] {
         [
             Component::Php,
             Component::PhpMyAdmin,
             Component::MariaDb,
             Component::Tomcat,
+            Component::Mailpit,
             Component::StorageRepair,
             Component::TablespaceRepair,
         ]
@@ -121,6 +125,7 @@ impl Component {
         match self {
             Component::StorageRepair => step == "complete" || step == "abandoned",
             Component::TablespaceRepair => step == "complete",
+            Component::Mailpit => step == "done" || step == "rolled_back",
             _ => step == "rolled_back",
         }
     }
@@ -147,6 +152,7 @@ pub fn open_records(work: &Path) -> Vec<OpenRecord> {
             Component::PhpMyAdmin => "phpMyAdmin update",
             Component::MariaDb => "MariaDB update",
             Component::Tomcat => "Tomcat update",
+            Component::Mailpit => "Mailpit change",
             Component::StorageRepair => "phpMyAdmin storage repair",
             Component::TablespaceRepair => "MariaDB tablespace repair",
         };
