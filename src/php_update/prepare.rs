@@ -149,6 +149,7 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     let root = inventory::resolve_xampp_root(opts.xampp_root)?;
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
+    crate::safety_io::require_supported_paths(&root, work_root)?;
     let release = release::find_pinned(work_root, opts.version).ok_or_else(|| {
         MigrateError::GateBlocked(format!(
             "no pinned PHP build matches {}; pin one first (`php release pin {} --approve`)",

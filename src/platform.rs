@@ -210,6 +210,48 @@ fn has_console() -> bool {
     })
 }
 
+/// Whether `text` survives the ANSI code page unchanged (no best-fit or
+/// default characters), as a console program's arguments must.
+#[cfg(windows)]
+pub fn fits_ansi_code_page(text: &str) -> bool {
+    use windows_sys::Win32::Globalization::{WideCharToMultiByte, CP_ACP, WC_NO_BEST_FIT_CHARS};
+    if text.is_ascii() {
+        return true;
+    }
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let Ok(len) = i32::try_from(wide.len()) else {
+        return false;
+    };
+    let convert = |out: *mut u8, out_len: i32, used_default: *mut i32| unsafe {
+        WideCharToMultiByte(
+            CP_ACP,
+            WC_NO_BEST_FIT_CHARS,
+            wide.as_ptr(),
+            len,
+            out,
+            out_len,
+            std::ptr::null(),
+            used_default,
+        )
+    };
+    let mut used_default = 0i32;
+    let needed = convert(std::ptr::null_mut(), 0, &mut used_default);
+    if needed <= 0 {
+        return false;
+    }
+    let mut buf = vec![0u8; needed as usize];
+    used_default = 0;
+    let written = convert(buf.as_mut_ptr(), needed, &mut used_default);
+    written > 0 && used_default == 0
+}
+
+/// Whether `text` survives the ANSI code page unchanged (no best-fit or
+/// default characters), as a console program's arguments must.
+#[cfg(not(windows))]
+pub fn fits_ansi_code_page(_text: &str) -> bool {
+    true
+}
+
 #[cfg(test)]
 mod tests {
     /// Audit 2026-11-07: Windows' tools named bare could be picked up from
@@ -276,5 +318,16 @@ mod tests {
             String::from_utf8(out.stdout).expect("UTF-8 output").trim(),
             r"D:\Développement\xampp\mysql\bin\mysqld.exe"
         );
+    }
+
+    #[test]
+    fn ascii_fits_the_ansi_code_page() {
+        assert!(super::fits_ansi_code_page("abc"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn text_no_ansi_code_page_holds_does_not_fit() {
+        assert!(!super::fits_ansi_code_page("a\u{1F600}"));
     }
 }

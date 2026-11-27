@@ -579,6 +579,7 @@ pub fn repair(options: &RepairOptions) -> Result<RepairReport> {
     let root = super::resolve_root(options.xampp_root)?;
     let work = std::path::absolute(options.work_root)?;
     crate::safety_io::separate(&root, &work)?;
+    crate::safety_io::require_supported_paths(&root, &work)?;
     let _production = crate::safety_io::operation_lock(&root)?;
     // Both locks first (the component contract): checks made before holding
     // the work folder's lock could be overtaken by another process's change.

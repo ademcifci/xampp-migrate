@@ -636,6 +636,63 @@ fn rollback_refuses_to_start_anything_it_cannot_verify() {
 }
 
 #[test]
+fn an_unreadable_version_before_the_stop_is_not_reported_as_a_mismatch() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.11.19", "upgraded");
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+    let mut journal = f.journal(SwitchStep::Switched);
+    let db = FakeDb::default();
+    let error = rollback_with(&mut journal, &f.work, &db, &|_| None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("couldn't be read") && error.contains("nothing was stopped"),
+        "{error}"
+    );
+    assert!(!error.contains("reports MariaDB"), "{error}");
+    assert!(db.calls.borrow().is_empty(), "the server was stopped");
+    assert_eq!(f.data(), "upgraded");
+}
+
+#[test]
+fn an_unreadable_version_after_the_renames_can_be_retried_to_completion() {
+    let f = Fixture::new();
+    f.mysql_folder("mysql", "10.11.19", "new writes");
+    f.mysql_folder("mysql-previous-10.4.32", "10.4.32", "original");
+    let mut journal = f.journal(SwitchStep::Switched);
+    let reads = std::cell::Cell::new(0);
+    let db = FakeDb::default();
+    // The retained copy reads fine before the stop; the folder back in place
+    // then times out (antivirus scanning it).
+    let error = rollback_with(&mut journal, &f.work, &db, &|mysql| {
+        reads.set(reads.get() + 1);
+        if reads.get() == 1 {
+            std::fs::read_to_string(mysql.join("VERSION")).ok()
+        } else {
+            None
+        }
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("is back in") && error.contains("Run the rollback again"),
+        "{error}"
+    );
+    assert!(!error.contains("start it once"), "{error}");
+    assert!(
+        !db.calls.borrow().contains(&"start"),
+        "an unverified server was started"
+    );
+    assert_ne!(journal.step, SwitchStep::RolledBack);
+    assert_eq!(f.data(), "original");
+
+    // Run again with a readable version: it checks, starts and finishes.
+    f.rollback(&mut journal, &db).unwrap();
+    assert_eq!(journal.step, SwitchStep::RolledBack);
+    assert!(db.calls.borrow().contains(&"start"));
+}
+
+#[test]
 fn a_damaged_retained_copy_leaves_the_live_server_running_and_in_place() {
     // As after a finalize delete that stopped part-way.
     for damage in ["bin/mysqld.exe", "data", "VERSION"] {

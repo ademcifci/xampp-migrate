@@ -383,6 +383,7 @@ pub fn start_session(
     crate::safety_io::separate(&production_root, &work_root)?;
     crate::safety_io::separate(&production_root, &rollback_root)?;
     crate::safety_io::separate(&work_root, &rollback_root)?;
+    crate::safety_io::require_supported_paths(&production_root, &work_root)?;
     let _production = crate::safety_io::operation_lock(&production_root)?;
     let _work = crate::safety_io::operation_lock(&work_root)?;
     crate::component_swap::ensure_no_full_upgrade_open_for(

@@ -158,6 +158,13 @@ impl MysqlClientDefaults {
             std::process::id(),
             rand::random::<u64>()
         ));
+        if !crate::platform::fits_ansi_code_page(&path.to_string_lossy()) {
+            return Err(std::io::Error::other(format!(
+                "the temporary folder {} has characters the MariaDB tools can't read (outside this computer's ANSI code page), so the password can't be passed to them; nothing was run. \
+                 Set the TEMP and TMP environment variables to a folder with a plain-ASCII path, then try again",
+                std::env::temp_dir().display()
+            )));
+        }
         let separator = if base.is_empty() || base.ends_with('\n') {
             ""
         } else {

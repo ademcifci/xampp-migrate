@@ -133,6 +133,7 @@ pub fn check(options: StorageOptions<'_>) -> Result<StorageReport> {
     artifact::archive_name(options.version)?;
     let root = crate::php_update::inventory::resolve_xampp_root(options.xampp_root)?;
     crate::safety_io::separate(&root, options.work_root)?;
+    crate::safety_io::require_supported_paths(&root, options.work_root)?;
     let _root = crate::safety_io::operation_lock(&root)?;
     let _work = crate::work_root_guard::assert_independent_work_root_access(
         options.work_root,

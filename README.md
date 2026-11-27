@@ -18,6 +18,7 @@ Release qualification on a disposable VM, including a restore drill, is still op
 
 - **Windows only** — the CLI and desktop app do not build on Linux/macOS.
 - Windows 10/11
+- The XAMPP folder, its MariaDB data folder and the work folder must have plain-ASCII paths for now (no accented or non-Latin characters). The app refuses other paths before changing anything.
 - [Rust](https://rustup.rs/) 1.90 or later (to build; Tauri's minimum, and the `rust-version` in `Cargo.toml`)
 - A **standard Windows XAMPP** install (`apache`, `mysql`, `php`, `htdocs`) with **Apache and MariaDB registered as Windows services** for that folder (stock or renamed service names are fine). The XAMPP installer doesn't register them: open the XAMPP Control Panel as administrator and tick the **Service** box next to Apache and MySQL. The PHP-only update needs only the Apache service. **Portable XAMPP is not supported.**
 - For the **full upgrade**: XAMPP's standard ports (Apache 80 and 443, MariaDB 3306). Pre-flight refuses other ports before anything is prepared. The PHP, MariaDB and phpMyAdmin updates keep whatever ports you use; if your Apache uses 8080 or your MariaDB uses 3307, their test servers move to the next free port.

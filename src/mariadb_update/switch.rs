@@ -696,6 +696,7 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     )?)?;
     let work = std::path::absolute(opts.work_root)?;
     crate::safety_io::separate(&root, &work)?;
+    crate::safety_io::require_supported_paths(&root, &work)?;
     let control = db_control(
         &root,
         opts.typed_root,
@@ -1057,10 +1058,7 @@ fn with_server_state(e: MigrateError, control: &dyn DbControl) -> MigrateError {
 fn server_state_phrase(control: &dyn DbControl) -> String {
     match control.running_state() {
         Ok(true) => "MariaDB is running".to_string(),
-        Ok(false) => {
-            "MariaDB is stopped, so sites that use it are down; start it once its folder is back"
-                .to_string()
-        }
+        Ok(false) => "MariaDB is stopped, so sites that use it are down".to_string(),
         Err(state) => format!("whether MariaDB is running can't be told ({state})"),
     }
 }
@@ -1088,13 +1086,22 @@ fn verify_rollback_source(
             journal.previous_dir.display()
         )));
     }
-    let version = version_of(&source).unwrap_or_default();
-    if version != journal.from_version {
-        return Err(MigrateError::GateBlocked(format!(
-            "{} reports MariaDB {version}, not {}; nothing was stopped. Check it by hand",
-            source.display(),
-            journal.from_version
-        )));
+    match version_of(&source) {
+        None => {
+            return Err(MigrateError::GateBlocked(format!(
+                "the version of {}\\bin\\mysqld.exe couldn't be read (it may have timed out while antivirus scans it); nothing was stopped. \
+                 Wait a minute, then run the rollback again",
+                source.display()
+            )));
+        }
+        Some(version) if version != journal.from_version => {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} reports MariaDB {version}, not {}; nothing was stopped. Check it by hand",
+                source.display(),
+                journal.from_version
+            )));
+        }
+        Some(_) => {}
     }
     Ok(())
 }
@@ -1155,13 +1162,23 @@ fn rollback_with(
             journal.previous_dir.display()
         )));
     }
-    let back = version_of(&mysql).unwrap_or_default();
-    if back != journal.from_version {
-        return Err(MigrateError::GateBlocked(format!(
-            "after rolling back, mysqld reports {back}, not {}; check {} by hand",
-            journal.from_version,
-            mysql.display()
-        )));
+    match version_of(&mysql) {
+        None => {
+            return Err(MigrateError::GateBlocked(format!(
+                "the previous MariaDB folder is back in {}, but the version of its mysqld.exe couldn't be read (it may have timed out while antivirus scans it), so it wasn't started. \
+                 Run the rollback again (Restore or Recover previous MariaDB in the app, or `xampp-toolbox mariadb rollback --approve --confirm-root {}` in the CLI) to check it and start it",
+                mysql.display(),
+                root.display()
+            )));
+        }
+        Some(back) if back != journal.from_version => {
+            return Err(MigrateError::GateBlocked(format!(
+                "after rolling back, mysqld reports {back}, not {}; check {} by hand",
+                journal.from_version,
+                mysql.display()
+            )));
+        }
+        Some(_) => {}
     }
     crate::jobs::report_progress("Rolling back: starting MariaDB");
     control.start()?;

@@ -261,6 +261,7 @@ fn cookie_login_ready(
 pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
     let root = crate::php_update::inventory::resolve_xampp_root(options.xampp_root)?;
     crate::safety_io::separate(&root, options.work_root)?;
+    crate::safety_io::require_supported_paths(&root, options.work_root)?;
     authorize(&root, options.typed_path, options.allow_production_writes)?;
     let _root = crate::safety_io::operation_lock(&root)?;
     let _work = crate::safety_io::operation_lock(options.work_root)?;

@@ -165,6 +165,7 @@ pub enum PrepareOutcome {
 pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
     validate_backup_selection(inputs)?;
     let block = |m: String| Err(MigrateError::GateBlocked(m));
+    crate::safety_io::require_supported_paths(&inputs.production_root, &inputs.work_root)?;
     if !crate::disk::same_drive(&inputs.rollback_root, &inputs.production_root) {
         return block("the rollback folder must be on the same drive as the XAMPP folder".into());
     }

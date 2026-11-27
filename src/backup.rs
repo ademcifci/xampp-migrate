@@ -43,6 +43,8 @@ fn begin_backup_session(opts: &BackupOptions) -> std::io::Result<BackupSession> 
         .unwrap_or_else(crate::discover::auto_detect_root)
         .map_err(std::io::Error::other)?;
     crate::safety_io::separate(&source, &opts.work_root)?;
+    crate::safety_io::require_supported_paths(&source, &opts.work_root)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
     let production = crate::safety_io::operation_lock(&source)?;
     let work = crate::safety_io::operation_lock(&opts.work_root)?;
     let operation = crate::work_root_guard::assert_independent_work_root_access(
@@ -909,6 +911,18 @@ mod tests {
             allow_partial_exports: false,
             confirmed_corrupt_exclusions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_non_ascii_install_root_refuses_backup_with_the_path_wording() {
+        let mut opts = base_opts();
+        opts.xampp_root = Some(PathBuf::from(r"D:\Développement\xampp"));
+        let error = begin_backup_session(&opts).err().unwrap().to_string();
+        assert!(
+            error.contains("plain ASCII") && error.contains("nothing was changed"),
+            "{error}"
+        );
+        assert!(error.contains("XAMPP folders"), "{error}");
     }
 
     #[test]

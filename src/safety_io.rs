@@ -119,6 +119,42 @@ pub fn separate(production: &Path, work: &Path) -> io::Result<()> {
     })
 }
 
+/// MariaDB 10.4 on Windows reports `@@datadir` in the ANSI code page and its
+/// programs take arguments in it, so the checks that a server is this
+/// install's can't be made for a path outside ASCII (STO S12; launch gate:
+/// ASCII until non-ASCII paths are qualified). Refuses before anything runs.
+pub fn require_supported_paths(install_root: &Path, work_root: &Path) -> crate::error::Result<()> {
+    use crate::error::MigrateError::GateBlocked;
+    let install = install_root.to_string_lossy();
+    if !install.is_ascii() {
+        return Err(GateBlocked(format!(
+            "XAMPP Toolbox supports only XAMPP folders whose path is plain ASCII for now, and {install} isn't; nothing was changed. \
+             Move XAMPP to a path without accented or non-Latin characters"
+        )));
+    }
+    let data = crate::phpmyadmin_update::schema::expected_data_dir(install_root);
+    if !data.is_ascii() {
+        return Err(GateBlocked(format!(
+            "XAMPP Toolbox supports only MariaDB data folders whose path is plain ASCII for now, and my.ini's datadir {data} isn't; nothing was changed. \
+             Move the data folder to a path without accented or non-Latin characters"
+        )));
+    }
+    require_ascii_work_root(work_root)
+}
+
+/// The work-folder half of [`require_supported_paths`], for operations that
+/// have no install root (the recovery copy runs its own server under work).
+pub fn require_ascii_work_root(work_root: &Path) -> crate::error::Result<()> {
+    let work = work_root.to_string_lossy();
+    if !work.is_ascii() {
+        return Err(crate::error::MigrateError::GateBlocked(format!(
+            "XAMPP Toolbox supports only work folders whose path is plain ASCII for now, and {work} isn't; nothing was changed. \
+             Choose a work folder without accented or non-Latin characters"
+        )));
+    }
+    Ok(())
+}
+
 /// Resolved target path for an existing directory (Windows: `GetFinalPathNameByHandle`).
 #[cfg(windows)]
 pub fn final_path(path: &Path) -> io::Result<PathBuf> {
@@ -1067,6 +1103,42 @@ pub(crate) mod tests {
             .expect("mklink /J");
         assert!(paths_same_physical_location(&link, &inner).unwrap());
         assert!(paths_must_not_overlap(&link, &inner).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn unsupported_paths_refuse_with_the_real_reason() {
+        let base = std::env::temp_dir().join(format!("xt-ascii-{:016x}", rand::random::<u64>()));
+        let work = base.join("work");
+        let ascii = base.join("xampp");
+        std::fs::create_dir_all(ascii.join("mysql").join("bin")).unwrap();
+        require_supported_paths(&ascii, &work).unwrap();
+
+        let accented = base.join("Développement").join("xampp");
+        std::fs::create_dir_all(accented.join("mysql").join("bin")).unwrap();
+        let error = require_supported_paths(&accented, &work)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("XAMPP folders") && error.contains("nothing was changed"));
+
+        std::fs::write(
+            ascii.join("mysql").join("bin").join("my.ini"),
+            "[mysqld]\ndatadir=\"E:/Données/data\"\n",
+        )
+        .unwrap();
+        let error = require_supported_paths(&ascii, &work)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("data folders") && error.contains("Données"),
+            "{error}"
+        );
+
+        std::fs::remove_file(ascii.join("mysql").join("bin").join("my.ini")).unwrap();
+        let error = require_supported_paths(&ascii, &base.join("Trabajo-é"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("work folders") && error.contains("Choose a work folder"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

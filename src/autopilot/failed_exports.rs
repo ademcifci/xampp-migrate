@@ -304,6 +304,7 @@ pub fn resolve_failed_exports_with(
     crate::work_root_guard::assert_autopilot_may_start(work_root)?;
     let _lock = lock(work_root)?;
     let mut run = existing_run(work_root)?;
+    crate::safety_io::require_supported_paths(&run.inputs.production_root, work_root)?;
     let _production = crate::safety_io::operation_lock(&run.inputs.production_root)?;
     crate::safety_io::separate(&run.inputs.production_root, work_root)?;
     crate::phpmyadmin_update::storage_repair::ensure_no_pending(work_root)?;

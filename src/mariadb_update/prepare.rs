@@ -145,6 +145,7 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
     let root = std::path::absolute(&root)?;
     let work = std::path::absolute(options.work_root)?;
     crate::safety_io::separate(&root, &work)?;
+    crate::safety_io::require_supported_paths(&root, &work)?;
     let _operation = crate::work_root_guard::assert_independent_work_root_access(
         &work,
         "prepare a MariaDB update",

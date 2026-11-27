@@ -10,7 +10,7 @@ strip = true
 
 [package]
 name = "xampp-toolbox"
-version = "2.0.39"
+version = "2.0.40"
 edition = "2021"
 # Tauri's minimum; the workspace is checked to build with exactly this.
 rust-version = "1.90"
@@ -47,6 +47,7 @@ time = "0.3"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",

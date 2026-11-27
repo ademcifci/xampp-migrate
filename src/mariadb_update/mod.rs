@@ -82,7 +82,7 @@ fn read_folder_banner(mysql: &Path) -> Option<String> {
     crate::platform::output_with_timeout(
         crate::platform::command(mysql.join("bin").join("mysqld.exe"))
             .args(["--no-defaults", "--version"]),
-        crate::platform::SHORT_TIMEOUT,
+        crate::platform::PROBE_TIMEOUT,
     )
     .ok()
     .filter(|o| o.status.success())

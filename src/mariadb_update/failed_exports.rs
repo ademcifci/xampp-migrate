@@ -175,6 +175,7 @@ pub fn resolve_with(
     actions: Vec<CorruptDbActionEntry>,
     repairer: &dyn Repairer,
 ) -> Result<ResolveReport> {
+    crate::safety_io::require_supported_paths(opts.root, opts.work)?;
     let _production = crate::safety_io::operation_lock(opts.root)?;
     let _work = crate::work_root_guard::assert_independent_work_root_access(
         opts.work,

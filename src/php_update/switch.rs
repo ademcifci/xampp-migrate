@@ -252,6 +252,7 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
     let root = std::path::absolute(inventory::resolve_xampp_root(opts.xampp_root)?)?;
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
+    crate::safety_io::require_supported_paths(&root, work_root)?;
     let release = release::find_pinned(work_root, opts.version).ok_or_else(|| {
         MigrateError::GateBlocked(format!("no pinned PHP build matches {}", opts.version))
     })?;

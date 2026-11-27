@@ -1,6 +1,29 @@
 # Pick-up notes
 
-## 2.0.39 built and verified
+## 2.0.40 in source, not built (pass 39 fixes)
+
+Pass 39 (`docs/PRODUCTION-READINESS-AUDIT-2026-11-27-pass39.md`) audited 2.0.39
+as built and found 2 LOW, both fixed in source on 2026-11-27, version bumped to
+2.0.40. **Nothing committed or built yet.**
+
+- L1: install, `my.ini` data and work folders whose path isn't plain ASCII are
+  refused up front by `safety_io::require_supported_paths`, at every live entry
+  point, with the real reason. Rollback, recover and finalize are deliberately
+  not gated. The password file refuses a `%TEMP%` path outside the ANSI code
+  page. The README's Requirements say so.
+- L2: the MariaDB rollback tells "version couldn't be read" apart from a
+  mismatch, says when the old folder is already back, and gives that read 60 s.
+
+Gate after the fixes: fmt and clippy clean; 1,125 library tests passed, 0
+failed, 17 ignored; UI smoke and packaging regressions passed.
+
+Next: commit, run `scripts\build-gui-release.ps1`, and VM-qualify **2.0.40**
+instead of 2.0.39, MSI first. It carries all the 2.0.39 checks below, plus one
+new check: put a copy of XAMPP under an accented folder name, and check that
+backup, the full-upgrade pre-flight and the phpMyAdmin update each refuse with
+the path sentence before stopping anything.
+
+## 2.0.39 built and verified (superseded by 2.0.40 once built)
 
 Source commit: `ee4940eaf0ca0d5ebf700f9b1faee5d564f8ec13` (clean, branch
 `audit/pass-30`). It carries the pass 38 fixes. Built with

@@ -263,6 +263,7 @@ fn same_datadir(reported: &str, expected: &Path) -> bool {
 /// checks the root login. A copy that is already running is reported as is.
 pub fn start(opts: &StartOptions, password: Option<&str>) -> Result<Status> {
     let work = opts.work_root;
+    crate::safety_io::require_ascii_work_root(work)?;
     let _operation = crate::work_root_guard::assert_independent_work_root_access(
         work,
         "start the recovery copy",
