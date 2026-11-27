@@ -77,6 +77,52 @@ under `.local-work\v3-b*\fakeroot`.
   marker, which needs the `javax` and own-apps details stored in it.
 - XAMPP's `tomcat_service_uninstall.bat` says `Tomcat7` (XAMPP's own
   bug). It is carried unchanged.
+- **Fixed since:** both B5 items in `8077690`. Interrupted-swap
+  detection is now in the library, and the Ready panel is rebuilt from
+  the saved prepare report after Restart as administrator. Turn off /
+  Turn back on now refuse while an update is open.
+
+### Ideas adopted from Modern XAMPP Control Panel (owner, 2026-11-27; do in B8)
+
+Source: github.com/ClearanceClarence-Software/Modern-XAMPP-Control-Panel,
+reviewed 2026-11-27. Its MariaDB slow shutdown is already in Toolbox
+(`mariadb_update/shutdown.rs`).
+
+1. **Error-log tail in failure reports.** When a switch, rollback,
+   recover or health check fails, or a server doesn't come up after a
+   start, add the last lines (bounded, ~40 lines or 8 KiB) of the
+   relevant log to the report and the GUI:
+   - Apache `apache\logs\error.log`
+   - MariaDB `mysql\data\mysql_error.log`, or the `log_error` file from
+     `my.ini`
+   - Tomcat `tomcat\logs\catalina.<date>.log`
+   - PHP's error log when set
+   
+   Redact the same way diagnostics do. Read-only. Cover PHP, MariaDB,
+   phpMyAdmin, Tomcat and the full upgrade.
+2. **Name the program and PID holding a port** in every port refusal
+   and conflict message, through `ports::port_holder`. That covers
+   pre-flight, the test servers' fallback, the Tomcat verification
+   start, and the Turn off and Tomcat Control Panel detection. Audit
+   every message that names a port and doesn't say who holds it.
+3. **Compatibility with Modern XAMPP Control Panel.** It keeps builds
+   and dumps inside the XAMPP folder (`versions\php\<v>`,
+   `versions\mariadb\<v>`, `mysql_dumps\`) and swaps `php` and `mysql`
+   itself.
+   - Recognise those folders explicitly. Backups should exclude
+     `versions\` (or ask; it can be several gigabytes) and say so.
+   - The full upgrade's carry-forward review should label them "Modern
+     XAMPP Control Panel's builds and dumps", not unknown user content.
+     Decide whether `mysql_dumps\` is carried, since it is user data.
+   - When drift is detected before a switch and those folders exist,
+     the "changed since it was prepared" message should mention that
+     another tool may have switched PHP or MariaDB.
+   
+   Add tests with a fake install that has these folders.
+
+**Needs the owner's decision first:** opt-in notices for new PHP and
+MariaDB patch releases on the current-stack card. This would make
+network calls at startup; it is separate from the app updater (AR-2).
 
 ### VM checklist additions for 3.0 (nothing here can be proven locally)
 
