@@ -217,21 +217,29 @@ pub fn apply_extensions(php_ini: &Path, selections: &[String]) -> Result<Extensi
 /// cleanly. Deprecation notices don't count.
 pub fn php_startup_problems(php_root: &Path) -> Result<Vec<String>> {
     let exe = php_root.join("php.exe");
-    let out = crate::platform::command(&exe)
-        .args([
-            "-d",
-            "display_errors=1",
-            "-d",
-            "display_startup_errors=1",
-            "-d",
-            "log_errors=1",
-            "-d",
-            "error_log=",
-            "-v",
-        ])
-        .current_dir(php_root)
-        .output()
-        .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", exe.display())))?;
+    let mut cmd = crate::platform::command(&exe);
+    cmd.args([
+        "-d",
+        "display_errors=1",
+        "-d",
+        "display_startup_errors=1",
+        "-d",
+        "log_errors=1",
+        "-d",
+        "error_log=",
+        "-v",
+    ])
+    .current_dir(php_root);
+    let out = crate::platform::output_with_timeout(&mut cmd, crate::platform::PROBE_TIMEOUT)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                MigrateError::ToolMissing(format!("{}: {e}", exe.display()))
+            } else {
+                MigrateError::GateBlocked(format!(
+                    "PHP didn't finish starting with this php.ini ({e})"
+                ))
+            }
+        })?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
@@ -296,10 +304,11 @@ pub fn php_root_version(php_root: &Path) -> Option<PhpVersion> {
     if !exe.is_file() {
         return None;
     }
-    let out = crate::platform::command(&exe)
-        .args(["-d", "log_errors=0", "-n", "-v"])
-        .output()
-        .ok()?;
+    let out = crate::platform::output_with_timeout(
+        crate::platform::command(&exe).args(["-d", "log_errors=0", "-n", "-v"]),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .ok()?;
     PhpVersion::from_php_v(&String::from_utf8_lossy(&out.stdout))
 }
 

@@ -1000,10 +1000,10 @@ fn php_lint(stage: &Path, source: &str) -> Result<()> {
         Utc::now().timestamp_nanos_opt().unwrap_or(0)
     ));
     std::fs::write(&tmp, source)?;
-    let output = crate::platform::command(&php)
-        .args(["-l"])
-        .arg(&tmp)
-        .output();
+    let output = crate::platform::output_with_timeout(
+        crate::platform::command(&php).args(["-l"]).arg(&tmp),
+        crate::platform::SHORT_TIMEOUT,
+    );
     std::fs::remove_file(&tmp).ok();
     let out = output.map_err(|e| MigrateError::ToolMissing(e.to_string()))?;
     if !out.status.success() {
@@ -1045,8 +1045,7 @@ fn mysql_query_as_user(
         "-e",
         sql,
     ]);
-    let out = cmd
-        .output()
+    let out = crate::platform::output_with_timeout(&mut cmd, crate::platform::PROBE_TIMEOUT)
         .map_err(|e| MigrateError::Other(e.to_string()))?;
     drop(defaults);
     if !out.status.success() {

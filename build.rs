@@ -1,3 +1,5 @@
+// Build script, not shipped code: it can't use the crate's timeout helper.
+#![allow(clippy::disallowed_methods)]
 use std::process::Command;
 
 /// Embeds the exact commit a release was built from, so a version number

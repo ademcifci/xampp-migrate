@@ -134,20 +134,18 @@ fn run_version_cmd(exe: &Path) -> String {
         .unwrap_or_default();
     let is_mysqld = stem.starts_with("mysql");
     let is_php = stem == "php";
-    let output = crate::platform::suppress_windows_error_ui(|| {
-        let mut cmd = crate::platform::command(exe);
-        if is_mysqld {
-            cmd.arg("--version");
-        } else {
-            // Version discovery only: skip php.ini and extensions so a broken
-            // curl/openssl DLL can't block preparation with a modal dialog.
-            if is_php {
-                cmd.arg("-n");
-            }
-            cmd.arg("-v");
+    let mut cmd = crate::platform::command(exe);
+    if is_mysqld {
+        cmd.arg("--version");
+    } else {
+        // Version discovery only: skip php.ini and extensions so a broken
+        // curl/openssl DLL can't block preparation with a modal dialog.
+        if is_php {
+            cmd.arg("-n");
         }
-        crate::platform::output_with_timeout(&mut cmd, crate::platform::PROBE_TIMEOUT)
-    });
+        cmd.arg("-v");
+    }
+    let output = crate::platform::output_with_timeout(&mut cmd, crate::platform::PROBE_TIMEOUT);
     match output {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);

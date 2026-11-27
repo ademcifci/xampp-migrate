@@ -65,9 +65,39 @@ pub fn support_override_path(work_root: &Path) -> PathBuf {
     work_root.join(OVERRIDE_FILENAME)
 }
 
+/// Why the work folder's override file can't be used, or `None` when it
+/// doesn't exist or parses. The built-in table is used instead and the file is
+/// left as it is.
+pub fn override_problem(work_root: &Path) -> Option<String> {
+    let path = support_override_path(work_root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => return Some(override_message(&path, &e.to_string())),
+    };
+    match serde_json::from_str::<Vec<LineSupport>>(&text) {
+        Ok(_) => None,
+        Err(e) => Some(override_message(&path, &e.to_string())),
+    }
+}
+
+fn override_message(path: &Path, error: &str) -> String {
+    let recorded = builtin_support()
+        .iter()
+        .map(|e| e.recorded)
+        .max()
+        .map(|d| d.to_string())
+        .unwrap_or_default();
+    format!(
+        "{} can't be read ({error}); the built-in table recorded {recorded} was used instead, and the file was left as it is. Fix it or move it aside.",
+        path.display()
+    )
+}
+
 /// Built-in table with any entries from the work folder's override file
 /// replacing the built-in entry for the same line. An unreadable override
-/// file is ignored rather than failing the check.
+/// file is ignored rather than failing the check; [`override_problem`] says
+/// so for the report.
 pub fn load_support(work_root: &Path) -> Vec<LineSupport> {
     let mut table = builtin_support();
     let overrides: Vec<LineSupport> = std::fs::read_to_string(support_override_path(work_root))
@@ -294,6 +324,28 @@ mod tests {
         );
         assert_eq!(table.len(), builtin_support().len() + 1);
         assert_eq!(target_lines(&v("12.3.3"), &table, today()).len(), 1);
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn a_damaged_override_is_reported_and_left_alone() {
+        let work = std::env::temp_dir().join(format!(
+            "xampp-toolbox-test-mariadb-support-damaged-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&work).unwrap();
+        assert_eq!(override_problem(&work), None, "a missing file is fine");
+        let bad = b"[{\"line\":\"8.2\",},]";
+        std::fs::write(support_override_path(&work), bad).unwrap();
+        let problem = override_problem(&work).expect("damaged file is reported");
+        assert!(
+            problem.contains(OVERRIDE_FILENAME)
+                && problem.contains("built-in table recorded")
+                && problem.contains("left as it is"),
+            "{problem}"
+        );
+        assert_eq!(load_support(&work), builtin_support());
+        assert_eq!(std::fs::read(support_override_path(&work)).unwrap(), bad);
         let _ = std::fs::remove_dir_all(&work);
     }
 }

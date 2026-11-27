@@ -502,21 +502,21 @@ pub fn describe_certificate(openssl: &Path, cert: &Path) -> Result<CertInfo> {
             cert.display()
         )));
     }
-    let out = crate::platform::command(openssl)
-        .args([
-            "x509",
-            "-noout",
-            "-subject",
-            "-issuer",
-            "-enddate",
-            "-checkend",
-            "0",
-            "-ext",
-            "subjectAltName",
-            "-in",
-        ])
-        .arg(cert)
-        .output()
+    let mut cmd = crate::platform::command(openssl);
+    cmd.args([
+        "x509",
+        "-noout",
+        "-subject",
+        "-issuer",
+        "-enddate",
+        "-checkend",
+        "0",
+        "-ext",
+        "subjectAltName",
+        "-in",
+    ])
+    .arg(cert);
+    let out = crate::platform::output_with_timeout(&mut cmd, crate::platform::SHORT_TIMEOUT)
         .map_err(|e| MigrateError::Other(format!("couldn't run {}: {e}", openssl.display())))?;
     let text = String::from_utf8_lossy(&out.stdout);
     if !text.contains("notAfter=") {

@@ -917,3 +917,20 @@ fn a_non_ascii_install_path_is_refused_before_anything() {
         "{refused}"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn a_hung_repair_tool_probe_is_a_refusal_not_a_hang() {
+    let mut cmd = crate::platform::command("ping.exe");
+    cmd.args(["-n", "30", "127.0.0.1"]);
+    let started = Instant::now();
+    let error = run_repair_tool_probe(&mut cmd, Duration::from_millis(500))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("could not check for a running repair tool")
+            && error.contains("nothing was changed"),
+        "{error}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}

@@ -356,3 +356,30 @@ fn a_damaged_pin_file_is_never_replaced_by_a_new_pin() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "[ { truncated");
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn refreshing_support_data_never_overwrites_a_damaged_override() {
+    let work = std::env::temp_dir().join(format!(
+        "xampp-toolbox-test-mariadb-refresh-{:016x}",
+        rand::random::<u64>()
+    ));
+    std::fs::create_dir_all(&work).unwrap();
+    let path = support::support_override_path(&work);
+    let bad = b"[{\"line\": oops";
+    std::fs::write(&path, bad).unwrap();
+    let fresh = support::builtin_support();
+    let error = save_support_override(&work, fresh.clone())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("is damaged") && error.contains("left as it is"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), bad);
+    std::fs::remove_file(&path).unwrap();
+    save_support_override(&work, fresh.clone()).unwrap();
+    let written: Vec<support::LineSupport> =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(written.len(), fresh.len());
+    let _ = std::fs::remove_dir_all(&work);
+}

@@ -1021,12 +1021,10 @@ fn apply_site_configuration(
 /// Clears Windows' DNS cache so a negative answer cached before the hosts
 /// change doesn't hide the new name. Best effort.
 fn flush_dns_cache() {
-    let _ = crate::platform::command("ipconfig.exe")
-        .arg("/flushdns")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let _ = crate::platform::output_with_timeout(
+        crate::platform::command("ipconfig.exe").arg("/flushdns"),
+        crate::platform::SHORT_TIMEOUT,
+    );
 }
 
 /// The addresses Windows' resolver (hosts file included) gives `domain`.

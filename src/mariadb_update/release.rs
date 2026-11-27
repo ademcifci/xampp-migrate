@@ -282,10 +282,21 @@ pub fn choices(work_root: &Path, online: bool) -> Result<ReleaseChoices> {
 /// (a user's own corrections for ended lines) are kept.
 fn save_support_override(work_root: &Path, fresh: Vec<LineSupport>) -> Result<()> {
     let path = support::support_override_path(work_root);
-    let mut entries: Vec<LineSupport> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+    let mut entries: Vec<LineSupport> = match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            MigrateError::GateBlocked(format!(
+                "{} is damaged ({e}); fix it or move it aside before refreshing MariaDB's support data. It was left as it is",
+                path.display()
+            ))
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} can't be read ({e}); it was left as it is",
+                path.display()
+            )))
+        }
+    };
     entries.retain(|e| !fresh.iter().any(|f| f.line == e.line));
     entries.extend(fresh);
     entries.sort_by_key(|e| line_key(&e.line));

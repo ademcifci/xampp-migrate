@@ -17,6 +17,7 @@ use state::{AppSettings, AppState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    xampp_toolbox::platform::set_process_error_mode();
     xampp_toolbox::platform::ensure_windows();
     commands::note_elevated_relaunch_arg();
     let boot_work_root = elevated_launch::work_root_argument(std::env::args())

@@ -537,12 +537,21 @@ pub fn help_run(
         },
     )?;
     std::fs::write(&ini, copy)?;
-    let out = crate::platform::command(mysqld)
-        .arg(format!("--defaults-file={}", ini.display()))
+    let mut cmd = crate::platform::command(mysqld);
+    cmd.arg(format!("--defaults-file={}", ini.display()))
         .args(["--help", "--verbose"])
-        .current_dir(scratch)
-        .output()
-        .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", mysqld.display())))?;
+        .current_dir(scratch);
+    let out = crate::platform::output_with_timeout(&mut cmd, crate::platform::PROBE_TIMEOUT)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                MigrateError::ToolMissing(format!("{}: {e}", mysqld.display()))
+            } else {
+                MigrateError::GateBlocked(format!(
+                    "{} --help --verbose didn't finish ({e}); nothing was changed",
+                    mysqld.display()
+                ))
+            }
+        })?;
     Ok((
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),

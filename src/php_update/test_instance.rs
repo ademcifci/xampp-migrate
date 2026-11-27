@@ -896,6 +896,16 @@ fn run_httpd(
     path: Option<std::ffi::OsString>,
     flag: &str,
 ) -> Result<(bool, String)> {
+    run_httpd_with_timeout(httpd, root, path, flag, crate::platform::PROBE_TIMEOUT)
+}
+
+fn run_httpd_with_timeout(
+    httpd: &Path,
+    root: &Path,
+    path: Option<std::ffi::OsString>,
+    flag: &str,
+    timeout: std::time::Duration,
+) -> Result<(bool, String)> {
     let apache = root.join("apache");
     let mut cmd = crate::platform::command(httpd);
     cmd.args([
@@ -909,9 +919,15 @@ fn run_httpd(
     if let Some(path) = path {
         cmd.env("PATH", path);
     }
-    let out = cmd
-        .output()
-        .map_err(|e| MigrateError::ToolMissing(format!("{}: {e}", httpd.display())))?;
+    let out = crate::platform::output_with_timeout(&mut cmd, timeout).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            MigrateError::ToolMissing(format!("{}: {e}", httpd.display()))
+        } else {
+            MigrateError::GateBlocked(format!(
+                "Apache's configuration check (httpd {flag}) didn't finish: {e}"
+            ))
+        }
+    })?;
     Ok((
         out.status.success(),
         format!(
@@ -1632,6 +1648,35 @@ mod tests {
             create(&source, &source.join("inside"), 8181, None).is_err(),
             "can't be inside the source"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A stand-in `httpd` that never finishes: the check gives up with a
+    /// refusal instead of hanging the job.
+    #[cfg(windows)]
+    #[test]
+    fn a_hung_httpd_check_is_a_refusal_not_a_hang() {
+        let root =
+            std::env::temp_dir().join(format!("xampp-httpd-hang-{:016x}", rand::random::<u64>()));
+        let bin = root.join("apache").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join("httpd.cmd");
+        std::fs::write(&fake, "@ping -n 30 127.0.0.1 >nul\r\n").unwrap();
+        let started = std::time::Instant::now();
+        let error = run_httpd_with_timeout(
+            &fake,
+            &root,
+            None,
+            "-t",
+            std::time::Duration::from_millis(500),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("Apache's configuration check (httpd -t) didn't finish"),
+            "{error}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

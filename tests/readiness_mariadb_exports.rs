@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! Readiness probe: real error 1932, real repair result, confirmed exclusion,
 //! and a fresh verified SQL backup. No production services or data are used.
 //! Set XAMPP_TOOLBOX_TEST_VENDOR_ROOT to an extracted XAMPP vendor tree.

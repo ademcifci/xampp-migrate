@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! Explicit local qualification of `mariadb repair-tablespaces` on a real
 //! server. Never uses production databases/services: copies only MariaDB's
 //! programs from XAMPP_TOOLBOX_TEST_VENDOR_ROOT (about 50 MB, no data) and

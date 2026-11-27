@@ -970,6 +970,7 @@ enum WordpressCommands {
 }
 
 fn main() -> anyhow::Result<()> {
+    xampp_toolbox::platform::set_process_error_mode();
     xampp_toolbox::platform::ensure_windows();
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches)?;

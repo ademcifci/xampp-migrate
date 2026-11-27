@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! CLI recovery discovery and approval refusal use only disposable files, no DB or service.
 use std::{
     path::{Path, PathBuf},

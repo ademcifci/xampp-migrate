@@ -1244,11 +1244,11 @@ impl Runtime for RealRuntime<'_, '_> {
     }
     fn start(&mut self) -> Result<()> {
         if let Some(service) = &self.service {
-            let status = crate::platform::command("sc.exe")
-                .args(["start", service])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()?;
+            let status = crate::platform::output_with_timeout(
+                crate::platform::command("sc.exe").args(["start", service]),
+                crate::platform::SHORT_TIMEOUT,
+            )?
+            .status;
             // 1056 ERROR_SERVICE_ALREADY_RUNNING: e.g. a resumed repair whose
             // earlier start succeeded; the health check that follows decides.
             if !status.success() && status.code() != Some(1056) {
@@ -1316,11 +1316,10 @@ impl Runtime for RealRuntime<'_, '_> {
         Err(blocked(&format!("database identity/health check did not pass ({last}); MariaDB may be running. The backup and recovery record are retained; inspect the service and retry storage repair/recovery")))
     }
     fn repair_tools_running(&mut self) -> Result<Vec<u32>> {
-        let out = crate::platform::powershell(
+        let mut cmd = crate::platform::powershell(
             "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name LIKE 'aria[_]%'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
-        )
-        .output()
-        .map_err(|e| blocked(&format!("could not check for a running repair tool ({e}); nothing was changed")))?;
+        );
+        let out = run_repair_tool_probe(&mut cmd, crate::platform::PROBE_TIMEOUT)?;
         if !out.status.success() {
             return Err(blocked(
                 "could not check for a running repair tool (PowerShell failed); nothing was changed",
@@ -1331,6 +1330,19 @@ impl Runtime for RealRuntime<'_, '_> {
             self.root,
         ))
     }
+}
+
+/// Runs the running-repair-tool probe with a deadline; a hang or Cancel is a
+/// refusal that changes nothing.
+fn run_repair_tool_probe(
+    cmd: &mut std::process::Command,
+    timeout: Duration,
+) -> Result<std::process::Output> {
+    crate::platform::output_with_timeout(cmd, timeout).map_err(|e| {
+        blocked(&format!(
+            "could not check for a running repair tool ({e}); nothing was changed"
+        ))
+    })
 }
 
 fn validate_layout(root: &Path, ini: &str) -> Result<()> {

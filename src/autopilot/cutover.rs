@@ -1060,9 +1060,10 @@ impl CutoverExecutor for RealCutoverExecutor {
             crate::services::resolve_production_services(&run.inputs.production_root)?;
         let mut problems = Vec::new();
         for name in [mysql.as_str(), apache.as_str()] {
-            let _ = crate::platform::command("sc.exe")
-                .args(["start", name])
-                .status();
+            let _ = crate::platform::output_with_timeout(
+                crate::platform::command("sc.exe").args(["start", name]),
+                crate::platform::SHORT_TIMEOUT,
+            );
             if let Err(e) =
                 crate::services::wait_for_service_state(name, true, SERVICE_START_TIMEOUT)
             {

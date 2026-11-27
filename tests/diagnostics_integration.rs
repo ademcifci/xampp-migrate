@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! Only offline commands against a disposable work directory; no XAMPP probes.
 use std::process::Command;
 

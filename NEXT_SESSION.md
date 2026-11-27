@@ -1,5 +1,28 @@
 # Pick-up notes
 
+## 2.0.39: source ready, not built
+
+Pass 38 (`docs/PRODUCTION-READINESS-AUDIT-2026-11-27-pass38.md`) audited 2.0.38
+as built and found 1 MEDIUM and 1 LOW. Both are fixed in the working tree, and the
+version is bumped to 2.0.39. Nothing is committed or built.
+
+- M1: every production child process now has a deadline and honours Cancel
+  (`platform::output_with_timeout`). Windows error boxes are switched off once
+  at process start (`platform::set_process_error_mode`). The new `clippy.toml`
+  bans `Command::output` and `Command::status` outside tests, so the gate refuses
+  a new untimed call.
+- L1: a damaged `php-security-minimums.json` or `mariadb-support.json` now shows
+  a Warning in the checks, and the MariaDB refresh refuses to overwrite it.
+
+Gate on the working tree: fmt and clippy clean; library tests 1,119 passed,
+0 failed, 17 ignored; UI build and smoke passed; packaging regression passed.
+
+Source changed since the last build (2.0.38 at `1cf8376`): **yes**. Next:
+commit, run `scripts\build-gui-release.ps1`, then VM-qualify **2.0.39** (MSI
+first) instead of 2.0.38. Add to the VM list: enable an extension whose DLL
+doesn't fit the PHP build, and check that no error box appears and the change
+refuses cleanly.
+
 ## Done 2026-11-22: the code is rustfmt-clean (not built yet)
 
 - `87428dc` "Apply cargo fmt": layout only, 56 files. Clippy was clean and
@@ -95,7 +118,9 @@ Gate: clippy clean; 1,088 library tests passed, 0 failed, 17 ignored; all UI
 smoke checks passed; packaging regressions passed; npm audit 0
 vulnerabilities; cargo audit the same 7 allowed warnings.
 
-**Flaky UI smoke test (open):** the second build attempt failed in
+**Flaky UI smoke test (addressed in `1cf8376`):** the step now waits for
+`#ap-auto-rollback` to be visible before clicking (`ui-tests/smoke.mjs:2036`),
+and the 2.0.38 build passed first time. History: the second build attempt failed in
 `testAutoRollbackAndRecovery` (`ui-tests/smoke.mjs:2029`): clicking
 `#ap-auto-rollback` timed out with "element is not visible". `npm run test:ui`
 alone passed straight after, and so did the third build. Find why the

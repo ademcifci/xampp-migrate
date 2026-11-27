@@ -123,6 +123,9 @@ pub fn inspect(
     report.check_my_ini(root);
     report.check_data(root);
     report.check_folder(root);
+    if let Some(message) = support::override_problem(work_root) {
+        report.add(Level::Warning, message);
+    }
     match &report.latest_backup {
         Some(b) => report.add(
             Level::Info,

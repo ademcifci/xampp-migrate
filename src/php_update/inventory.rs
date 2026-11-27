@@ -190,6 +190,12 @@ pub fn run_php_check(xampp_root: Option<&Path>, work_root: &Path) -> Result<PhpC
         update_supported: false,
     };
     report.findings = findings(&report, today);
+    if let Some(message) = super::support::override_problem(work_root) {
+        report.findings.push(PhpFinding {
+            level: FindingLevel::Warning,
+            message,
+        });
+    }
     if let Some(message) = php_folder_link_blocker(&report.xampp_root) {
         report.findings.push(PhpFinding {
             level: FindingLevel::Blocker,

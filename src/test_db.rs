@@ -247,15 +247,22 @@ pub fn stop_test_database(work_root: &Path, _staged_version: &str) -> Result<()>
 /// True if `pid` is alive and is `exe` (a stale PID file can point at an
 /// unrelated process that reused the number).
 pub(crate) fn pid_is_process(pid: u32, exe: &str) -> bool {
-    crate::platform::command("tasklist.exe")
-        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .to_lowercase()
-                .contains(exe)
-        })
-        .unwrap_or(false)
+    crate::platform::output_with_timeout(
+        crate::platform::command("tasklist.exe").args([
+            "/FI",
+            &format!("PID eq {pid}"),
+            "/FO",
+            "CSV",
+            "/NH",
+        ]),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .to_lowercase()
+            .contains(exe)
+    })
+    .unwrap_or(false)
 }
 
 /// True if the isolated test MariaDB (port 3307) has a live mysqld.exe

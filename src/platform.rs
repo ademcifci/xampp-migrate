@@ -10,6 +10,28 @@ pub fn ensure_windows() {
     exit(1);
 }
 
+/// Sets the process error mode once, at start. Child processes inherit it, so
+/// loader "Entry Point Not Found" and similar boxes from php.exe, httpd.exe or
+/// mysqld.exe children can't block a job; a per-call toggle would race across
+/// worker threads (the error mode is process-wide).
+#[cfg(windows)]
+pub fn set_process_error_mode() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SetErrorMode};
+    const SEM_FAILCRITICALERRORS: u32 = 0x0001;
+    const SEM_NOGPFAULTERRORBOX: u32 = 0x0002;
+    const SEM_NOOPENFILEERRORBOX: u32 = 0x8000;
+    // SAFETY: Win32 error-mode setter, no pointers involved.
+    unsafe {
+        let prev = GetErrorMode();
+        SetErrorMode(
+            prev | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_process_error_mode() {}
+
 /// `Command::new` for every program this tool runs (php.exe, sc.exe,
 /// PowerShell, httpd, robocopy…). The desktop app has no console, so
 /// Windows would otherwise open a console window for each one. With a
@@ -17,31 +39,6 @@ pub fn ensure_windows() {
 /// inherited output still shows, but in their own process group: Ctrl+C
 /// goes to this tool's handler (`jobs::console_job`), which stops them at a
 /// safe point, instead of killing robocopy or `mariadb-upgrade` mid-swap.
-/// While `f` runs, child processes are less likely to show blocking Win32
-/// dialogs for missing DLL entry points (still prefer `php -n` for probes).
-#[cfg(windows)]
-pub fn suppress_windows_error_ui<R>(f: impl FnOnce() -> R) -> R {
-    use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SetErrorMode};
-    const SEM_FAILCRITICALERRORS: u32 = 0x0001;
-    const SEM_NOGPFAULTERRORBOX: u32 = 0x0002;
-    const SEM_NOOPENFILEERRORBOX: u32 = 0x8000;
-    // SAFETY: Win32 error-mode toggles; restored before return.
-    unsafe {
-        let prev = GetErrorMode();
-        SetErrorMode(
-            prev | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX,
-        );
-        let result = f();
-        SetErrorMode(prev);
-        result
-    }
-}
-
-#[cfg(not(windows))]
-pub fn suppress_windows_error_ui<R>(f: impl FnOnce() -> R) -> R {
-    f()
-}
-
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let program = program.as_ref();
     #[cfg(windows)]

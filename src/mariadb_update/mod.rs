@@ -79,12 +79,14 @@ pub fn read_banner(root: &Path) -> Option<String> {
 /// `read_banner` for a MariaDB folder wherever it is (its own `bin`), such as
 /// a retained `mysql-previous-*` copy.
 fn read_folder_banner(mysql: &Path) -> Option<String> {
-    crate::platform::command(mysql.join("bin").join("mysqld.exe"))
-        .args(["--no-defaults", "--version"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    crate::platform::output_with_timeout(
+        crate::platform::command(mysql.join("bin").join("mysqld.exe"))
+            .args(["--no-defaults", "--version"]),
+        crate::platform::SHORT_TIMEOUT,
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 
 pub fn installed_version(root: &Path) -> Option<MariaDbVersion> {

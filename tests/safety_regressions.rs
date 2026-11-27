@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! Deterministic acceptance tests for the independent review fixes.
 use std::path::{Path, PathBuf};
 use xampp_toolbox::{file_inventory::FileInventory, safety_io};
