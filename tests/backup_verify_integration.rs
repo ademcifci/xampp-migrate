@@ -50,6 +50,7 @@ fn a_full_backup_is_refused_when_mariadbs_client_is_missing() {
             db_password: None,
             allow_partial_exports: true,
             confirmed_corrupt_exclusions: vec![],
+            include_mailpit_messages: false,
         })
         .expect_err("no database list, no backup")
         .to_string();
@@ -81,6 +82,7 @@ fn backup_then_verify_round_trips_with_real_robocopy_file_copy() {
         db_password: None,
         allow_partial_exports: true,
         confirmed_corrupt_exclusions: vec![],
+        include_mailpit_messages: false,
     })
     .expect("backup with file copy against a fake install should succeed");
 

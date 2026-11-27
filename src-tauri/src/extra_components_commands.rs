@@ -23,7 +23,11 @@ pub async fn extra_components_detected(
     };
     let work_root = state.work_root();
     tauri::async_runtime::spawn_blocking(move || {
-        extra_components::detect_with(&root, Some(&work_root))
+        let mut found = extra_components::detect_with(&root, Some(&work_root));
+        found.extend(xampp_toolbox::mailpit_update::summary::as_extra_component(
+            &root,
+        ));
+        found
     })
     .await
     .map_err(|e| e.to_string())

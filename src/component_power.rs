@@ -139,6 +139,29 @@ pub fn open_records(work: &Path) -> Vec<crate::component_swap::OpenRecord> {
             }),
         }
     }
+    let file = format!("{JOURNAL_DIR}\\mailpit-power.json");
+    match crate::mailpit_update::power::load_record(work) {
+        Ok(Some(r)) if r.state == PowerState::TurningOff => {
+            out.push(crate::component_swap::OpenRecord {
+                what: "Turn off Mailpit".into(),
+                file,
+                detail: "turning_off".into(),
+            })
+        }
+        Ok(Some(r)) if r.state == PowerState::TurningOn => {
+            out.push(crate::component_swap::OpenRecord {
+                what: "Turn back on Mailpit".into(),
+                file,
+                detail: "turning_on".into(),
+            })
+        }
+        Err(_) => out.push(crate::component_swap::OpenRecord {
+            what: "Turn off Mailpit".into(),
+            file,
+            detail: "damaged".into(),
+        }),
+        _ => {}
+    }
     out
 }
 
@@ -442,11 +465,51 @@ pub fn check_with(
     }))
 }
 
-/// [`check`] for every detected component.
+/// [`check`] for every detected component, and Mailpit when this app set it
+/// up (its Turn off is `mailpit_update::power`, not a Windows service).
 pub fn check_all(root: &Path, work: &Path) -> Vec<ComponentCheck> {
-    IDS.iter()
+    let mut all: Vec<ComponentCheck> = IDS
+        .iter()
         .filter_map(|id| check(root, work, id).ok().flatten())
-        .collect()
+        .collect();
+    if let Some(mailpit) = mailpit_check(root, work) {
+        all.push(mailpit);
+    }
+    all
+}
+
+/// Mailpit as a component check: no services, its Turn off record, and the
+/// reason Turn off / Turn back on can't run while a Mailpit change is open.
+fn mailpit_check(root: &Path, work: &Path) -> Option<ComponentCheck> {
+    let component = crate::mailpit_update::summary::as_extra_component(root)?;
+    let blocked = crate::mailpit_update::journal::open_journal(work)
+        .ok()
+        .flatten()
+        .map(|j| {
+            format!(
+                "{}; open Update other components to recover it first",
+                crate::mailpit_update::journal::describe(&j)
+            )
+        });
+    Some(ComponentCheck {
+        component,
+        services: Vec::new(),
+        control_panel_processes: Vec::new(),
+        autostart: None,
+        power_journal_state: crate::mailpit_update::power::check_state(work),
+        support_warning: None,
+        turn_off_blocked: blocked.clone(),
+        turn_on_blocked: blocked,
+    })
+}
+
+fn mailpit_options<'a>(opts: &'a PowerOptions) -> Result<crate::mailpit_update::Common<'a>> {
+    Ok(crate::mailpit_update::Common {
+        xampp_root: opts.xampp_root,
+        work_root: opts.work_root,
+        typed_root: opts.typed_root,
+        allow_production_writes: opts.allow_production_writes,
+    })
 }
 
 // ---- turn off / turn on ------------------------------------------------------
@@ -518,6 +581,9 @@ fn with_locks<T>(
 }
 
 pub fn turn_off(opts: PowerOptions) -> Result<PowerReport> {
+    if opts.id == "mailpit" {
+        return crate::mailpit_update::power::run_turn_off(&mailpit_options(&opts)?);
+    }
     let name = spec(opts.id)?.name;
     with_locks(&opts, &format!("Turning off {name}"), |_, root, ctx| {
         turn_off_with(root, opts.work_root, opts.id, ctx)
@@ -525,6 +591,9 @@ pub fn turn_off(opts: PowerOptions) -> Result<PowerReport> {
 }
 
 pub fn turn_on(opts: PowerOptions) -> Result<PowerReport> {
+    if opts.id == "mailpit" {
+        return crate::mailpit_update::power::run_turn_on(&mailpit_options(&opts)?);
+    }
     let name = spec(opts.id)?.name;
     with_locks(&opts, &format!("Turning {name} back on"), |_, root, ctx| {
         turn_on_with(root, opts.work_root, opts.id, ctx)

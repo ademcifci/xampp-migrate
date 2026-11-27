@@ -103,6 +103,7 @@ pub(super) fn backup_options(
         db_password: password,
         allow_partial_exports: i.allow_partial_backup,
         confirmed_corrupt_exclusions: run.confirmed_corrupt_exclusions.clone(),
+        include_mailpit_messages: false,
     }
 }
 

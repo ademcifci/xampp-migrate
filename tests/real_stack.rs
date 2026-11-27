@@ -178,6 +178,7 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
         db_password: Some("source-fixture-secret".into()),
         allow_partial_exports: false,
         confirmed_corrupt_exclusions: vec![],
+        include_mailpit_messages: false,
     })
     .unwrap()
     .1;

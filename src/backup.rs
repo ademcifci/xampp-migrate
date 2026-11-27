@@ -24,6 +24,10 @@ pub struct BackupOptions {
     /// the manual Prepare page) leaves this empty and keeps today's
     /// `SelectedDatabases` behavior for whatever it excludes.
     pub confirmed_corrupt_exclusions: Vec<String>,
+    /// Also back up Mailpit's messages (`mailpit\data\mailpit.db*`). Off by
+    /// default: they are test mail. Refused while Mailpit is running, since
+    /// a copy of its database taken then may be incomplete.
+    pub include_mailpit_messages: bool,
 }
 
 /// Discovery result plus the locks that keep production and the work folder
@@ -179,7 +183,12 @@ fn backup_files_in(
     if manifest.file_copy.is_some() && backup_dir.join("files").is_dir() {
         return Ok(manifest);
     }
-    let file_copy = copy_xampp_files(backup_dir, &session.install.root, &opts.work_root)?;
+    let file_copy = copy_xampp_files(
+        backup_dir,
+        &session.install.root,
+        &opts.work_root,
+        opts.include_mailpit_messages,
+    )?;
     manifest.file_copy = Some(file_copy);
     crate::jobs::report_progress("Building backup file inventory (hashing copied files)…");
     crate::file_inventory::FileInventory::capture(&backup_dir.join("files"))?
@@ -626,6 +635,7 @@ fn copy_xampp_files(
     backup_dir: &Path,
     xampp_root: &Path,
     work_root: &Path,
+    include_mailpit_messages: bool,
 ) -> std::io::Result<FileCopySummary> {
     // robocopy /XJ skips junctions without counting them as failed, so a
     // junction deeper than its own short scan would leave its contents out
@@ -640,8 +650,30 @@ fn copy_xampp_files(
     }
     let files_dest = backup_dir.join("files");
     let log_path = backup_dir.join("robocopy.log");
-    let copy = robocopy_backup_files(xampp_root, &files_dest, &log_path, Some(work_root))
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    if include_mailpit_messages {
+        // A copy of the database taken while Mailpit writes it may be
+        // incomplete.
+        let exe = crate::mailpit_update::layout::exe(xampp_root);
+        let running = crate::module_process::ProcessControl::find(
+            &crate::module_process::LiveProcesses,
+            &exe,
+        )
+        .map(|f| !f.is_empty())
+        .unwrap_or(false);
+        if running {
+            return Err(std::io::Error::other(
+                "Mailpit is running, so a copy of its messages could be incomplete. Stop Mailpit first (Update other components, Stop), or leave its messages out of the backup",
+            ));
+        }
+    }
+    let copy = robocopy_backup_files(
+        xampp_root,
+        &files_dest,
+        &log_path,
+        Some(work_root),
+        include_mailpit_messages,
+    )
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
     crate::jobs::require_robocopy_integrity(&copy, "backup file copy")
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     // robocopy /XJ left these out; their folders were copied at the real
@@ -910,6 +942,7 @@ mod tests {
             db_password: None,
             allow_partial_exports: false,
             confirmed_corrupt_exclusions: Vec::new(),
+            include_mailpit_messages: false,
         }
     }
 

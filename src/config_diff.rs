@@ -381,13 +381,19 @@ const OWN_PREFIXES: &[&str] = &[
     "tomcat-previous-",
     "tomcat-failed-",
     "tomcat-incoming-",
+    crate::mailpit_update::layout::PREVIOUS_PREFIX,
+    crate::mailpit_update::layout::FAILED_PREFIX,
+    crate::mailpit_update::layout::INCOMING_PREFIX,
     crate::component_swap::DELETING_PREFIX,
 ];
 
-/// Carried by the promote (htdocs is resynced, the data folder restored),
+/// Carried by the promote (htdocs is resynced, the data folder restored; a
+/// Mailpit of this tool's is carried into the preview by
+/// `mailpit_update::carry`, and its messages stay in the rollback folder),
 /// compared setting by setting above (`apache\conf`), or checked by
 /// [`extensions_only_in`] (`php\ext`, `apache\modules`). `tmp` is scratch.
 const COVERED_FOLDERS: &[&str] = &[
+    "mailpit",
     "htdocs",
     "tmp",
     "mysql\\data",
@@ -866,6 +872,12 @@ pub fn production_fingerprint(production_root: &Path) -> Result<BTreeMap<String,
             paths.insert(rel.to_string_lossy().replace('/', "\\"));
         }
     }
+    // A Mailpit set up by this tool is carried into the preview from here.
+    paths.insert(format!(
+        "{}\\{}",
+        crate::mailpit_update::layout::DIR_NAME,
+        crate::mailpit_update::layout::JSON_NAME
+    ));
     paths.extend(
         [
             "php\\php.exe",
@@ -1292,6 +1304,13 @@ mod tests {
         std::fs::create_dir_all(prod.join("php-previous-1a2b")).unwrap();
         std::fs::create_dir_all(prod.join("tomcat-incoming-9.0.124")).unwrap();
         std::fs::create_dir_all(prod.join("tomcat-previous-8.5.96")).unwrap();
+        for own in [
+            "mailpit-incoming-1.35.0",
+            "mailpit-previous-1.34.0",
+            "mailpit-failed-20261128-101500",
+        ] {
+            std::fs::create_dir_all(prod.join(own)).unwrap();
+        }
         write(&prod, "php/ext/php_xdebug.dll", "x");
         write(&prod, "apache/modules/mod_custom.so", "x");
         write(&prod, "htdocs/only-in-prod.php", "x");

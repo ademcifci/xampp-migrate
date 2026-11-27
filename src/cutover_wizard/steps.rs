@@ -597,6 +597,12 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         &session.production_root,
         &preview,
     )?);
+    // Mailpit, when this app set it up (its messages stay in the rollback
+    // folder).
+    carried_over.extend(crate::mailpit_update::carry::carry_into_preview(
+        &session.production_root,
+        &preview,
+    )?);
     // What the person chose to carry forward (settings, files, folders the
     // new install wouldn't otherwise have); the choices are made on the
     // review page and applied every time the preview is built.

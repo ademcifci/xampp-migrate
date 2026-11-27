@@ -40,10 +40,59 @@ Gate at B5: 1,272 library tests passed, 0 failed, 17 ignored; UI smoke
 and packaging passed. `D:\xampp` was never written; real runs used copies
 under `.local-work\v3-b*\fakeroot`.
 
-### Next: B6b, then B8 (see plan §15)
+### Next: finish B6b, then B8 (see plan §15)
 
-- **B6b:** `mailpit update` and `finalize` (§2.8); `component_swap` prefixes `mailpit-incoming-/previous-/failed-` in retained and incoming detection and the backup and promote exclusions; full-upgrade carry (§2.11); backups exclude `mailpit\data\mailpit.db*` by default (O3); current-stack entry and Turn off for Mailpit; Tauri commands and the GUI block (§2.1).
-- VM for B6: real task registration and XML, Local Service access to `data\` and `logs\`, a reboot with the task, a running Mercury service.
+**Stopped mid-B6b on 2026-11-28 at a safe point.** The B6b library work is
+committed as a WIP commit (see `git log`): fmt, clippy `-D warnings` and
+`cargo test --workspace` pass (library 1,462 passed, 0 failed, 17 ignored).
+`npm run build`, `npm run test:ui` and `tests\packaging_regression.ps1` were
+**not** run on it. No `mailpit.exe` running; no Mailpit journal open in
+`.local-work\v3-b6\work`; `D:\xampp` untouched. Not reviewed by me in depth
+yet: review the WIP diff before building on it.
+
+Done in the WIP commit (library and CLI):
+- `mailpit update <ver>` and `finalize [--delete-old]` (§2.8), with rollback
+  and `recover`; `data\` and `logs\` moved; a copy of `mailpit.db*` kept in
+  `mailpit-previous-<ver>\data.before-update` in case the new version
+  migrates the database. Hidden test-only `--allow-same-version`.
+- `mailpit-incoming-/previous-/failed-` prefixes in `component_swap`,
+  `config_diff::OWN_PREFIXES` and the backup and promote exclusions.
+- Full-upgrade carry (`mailpit_update/carry.rs`): carries the program, the
+  `.bat` files and `mailpit.json`, but **not** messages or logs (empty
+  `data\`, `logs\`). Pre-flight note; tells the user to turn Start with
+  Windows off and on afterwards so Local Service gets access again.
+  **Decide:** is not carrying messages right? (They stay in the old install.)
+- Backups leave out `mailpit.db`, `-wal`, `-shm`, `-journal` by default
+  (robocopy `/XF` won't take a wildcard in a full path); CLI
+  `backup --include-mailpit-messages`, refused while Mailpit runs.
+- `CurrentStack.mailpit` (`summary.rs`) and the mode-card entry through
+  `extra_components_commands.rs`. Not added to `extra_components::detect_on`
+  on purpose (its "doesn't update these" text would be wrong).
+- Turn off / Turn back on for Mailpit (`power.rs`, record
+  `extra-components\mailpit-power.json`, `TaskScheduler::set_enabled`).
+
+Still to do for B6b:
+- `src-tauri/src/mailpit_commands.rs`, registered in `lib.rs`:
+  `mailpit_status` (check plus open operation, newest pinned, update
+  available, previous folders, Mercury present), `mailpit_pin_newest`,
+  `mailpit_setup`, `mailpit_start`, `mailpit_stop`, `mailpit_task`,
+  `mailpit_update`, `mailpit_finalize`, `mailpit_switch_back`,
+  `mailpit_remove`, `mailpit_recover`.
+- `available_update()` in `mailpit_update/update.rs`.
+- GUI (§2.1) in `ui/src/other-components.ts` (or a new `ui/src/mailpit.ts`):
+  the block, Open Mailpit, Start/Stop, Start with Windows, Update, Switch
+  back, Remove (typed folder), the PHP test checkbox; the launch prompt in
+  `main.ts` for `mailpit-update-journal.json`; the current-stack item; the
+  backup "include Mailpit's messages" checkbox; `ui-tests/smoke.mjs`.
+- README Commands entry for `mailpit`.
+- Real run of update on `.local-work\v3-b6` (newer release, or
+  `--allow-same-version` with `XAMPP_TOOLBOX_MAILPIT_TEST_PORTS=1`):
+  messages survive, switch back, no `mailpit.exe` left, `D:\xampp`
+  manifest hash unchanged.
+- Full gate, then squash or follow up the WIP commit with a proper B6b
+  commit.
+
+- VM for B6: real task registration and XML, `schtasks /Change /ENABLE|/DISABLE`, robocopy of a live Mailpit folder, Local Service access to `data\` and `logs\`, a reboot with the task, a running Mercury service.
 
 - **B6 is now Mailpit in place of Mercury** (owner, 2026-11-27): Mercury
   keeps Check and Turn off only, and test mail moves to Mailpit on

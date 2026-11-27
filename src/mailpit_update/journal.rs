@@ -17,6 +17,8 @@ pub enum Operation {
     Setup,
     /// Mailpit stopped and Mercury back on.
     SwitchBack,
+    /// Mailpit moved to a newer release (`update.rs`).
+    Update,
     /// Mailpit's files deleted.
     Remove,
 }
@@ -38,6 +40,13 @@ pub enum Step {
     MailpitStopped,
     TaskRemoved,
     MercuryOn,
+    // Update.
+    UpdateStarted,
+    IncomingReady,
+    OldStopped,
+    Swapped,
+    Moved,
+    Restarted,
     // Remove.
     RemoveStarted,
     FilesRemoved,
@@ -76,6 +85,24 @@ pub struct Journal {
     pub bat_written: Vec<String>,
     /// Where a rollback put the folder aside.
     pub failed_dir: Option<PathBuf>,
+    /// Update only: the version being replaced.
+    #[serde(default)]
+    pub from_version: Option<String>,
+    /// Update only: where the old `mailpit` folder goes.
+    #[serde(default)]
+    pub previous_dir: Option<PathBuf>,
+    /// Update only: Mailpit was running when the update began.
+    #[serde(default)]
+    pub was_running: bool,
+    /// Update only: a copy of the database files was kept in the previous
+    /// folder, so a rollback can put the old version's database back as it was.
+    #[serde(default)]
+    pub data_backed_up: bool,
+    /// Update only: the `.bat` files rewritten because their content changed
+    /// (a rollback writes the old content back when they are still exactly
+    /// what the update wrote).
+    #[serde(default)]
+    pub bats_rewritten: Vec<String>,
     /// Why it was rolled back, or what stopped it.
     pub error: Option<String>,
     pub started_at: DateTime<Utc>,
@@ -96,6 +123,7 @@ impl Journal {
             step: match operation {
                 Operation::Setup => Step::Started,
                 Operation::SwitchBack => Step::SwitchBackStarted,
+                Operation::Update => Step::UpdateStarted,
                 Operation::Remove => Step::RemoveStarted,
             },
             xampp_root: xampp_root.to_path_buf(),
@@ -107,6 +135,11 @@ impl Journal {
             mercury: MercuryRecord::default(),
             bat_written: Vec::new(),
             failed_dir: None,
+            from_version: None,
+            previous_dir: None,
+            was_running: false,
+            data_backed_up: false,
+            bats_rewritten: Vec::new(),
             error: None,
             started_at: now,
             updated_at: now,
@@ -157,6 +190,7 @@ pub fn describe(j: &Journal) -> String {
     let what = match j.operation {
         Operation::Setup => "setting up Mailpit",
         Operation::SwitchBack => "switching back to Mercury",
+        Operation::Update => "updating Mailpit",
         Operation::Remove => "removing Mailpit",
     };
     format!(

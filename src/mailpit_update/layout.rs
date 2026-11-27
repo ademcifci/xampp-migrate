@@ -153,7 +153,12 @@ fn crlf(lines: &[String]) -> Vec<u8> {
 
 /// `mailpit_start.bat`, with the same arguments as the app and the task.
 pub fn start_bat(root: &Path, ports: Ports) -> Vec<u8> {
-    let args = install_args(root, ports);
+    start_bat_for(root, &install_args(root, ports))
+}
+
+/// The start script for these exact arguments (an update compares what an
+/// earlier release's arguments would have produced).
+pub fn start_bat_for(root: &Path, args: &[String]) -> Vec<u8> {
     crlf(&[
         "@echo off".into(),
         "cd /D %~dp0".into(),
@@ -161,7 +166,7 @@ pub fn start_bat(root: &Path, ports: Ports) -> Vec<u8> {
         format!(
             "start \"\" /B \"{}\" {}",
             exe(root).display(),
-            args_line(&args)
+            args_line(args)
         ),
         "exit".into(),
     ])

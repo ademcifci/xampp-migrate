@@ -855,6 +855,17 @@ pub fn recover_on(
                 rollback: Some(report),
             })
         }
+        Operation::Update => {
+            let report = super::update::rollback_with(env, &mut j, work_root)?;
+            Ok(RecoverReport {
+                action: "rolled_back",
+                message: format!(
+                    "The update to Mailpit {} didn't finish; the old Mailpit is back.",
+                    j.version
+                ),
+                rollback: Some(report),
+            })
+        }
         Operation::SwitchBack => {
             let message = super::back::finish_switch_back(env, &root, work_root, &mut j)?;
             Ok(RecoverReport {

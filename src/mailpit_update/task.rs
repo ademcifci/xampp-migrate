@@ -44,6 +44,9 @@ pub trait TaskScheduler {
     fn run(&self, name: &str) -> Result<()>;
     /// Ends the task's running program.
     fn end(&self, name: &str) -> Result<()>;
+    /// Enables or disables the task without removing it (administrator
+    /// rights). Turn off uses it.
+    fn set_enabled(&self, name: &str, enabled: bool) -> Result<()>;
 }
 
 /// `&`, `<`, `>`, `"` and `'` as XML text.
@@ -327,6 +330,22 @@ impl TaskScheduler for Schtasks {
         }
         Ok(())
     }
+
+    fn set_enabled(&self, name: &str, enabled: bool) -> Result<()> {
+        let flag = if enabled { "/ENABLE" } else { "/DISABLE" };
+        let out = self.exec(&["/Change", "/TN", name, flag])?;
+        if !out.status.success() {
+            return Err(Self::failure(
+                if enabled {
+                    "enable the task"
+                } else {
+                    "disable the task"
+                },
+                &out,
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// An in-memory task list for tests.
@@ -343,6 +362,8 @@ pub mod fake {
         pub fail_register: Cell<bool>,
         pub fail_delete: Cell<bool>,
         pub last_xml: RefCell<Option<String>>,
+        /// Called when the task is run (the fake machine starts Mailpit).
+        pub on_run: RefCell<Option<Box<dyn Fn()>>>,
     }
 
     impl FakeTasks {
@@ -389,12 +410,29 @@ pub mod fake {
 
         fn run(&self, name: &str) -> Result<()> {
             self.calls.borrow_mut().push(format!("run {name}"));
+            if let Some(hook) = self.on_run.borrow().as_ref() {
+                hook();
+            }
             Ok(())
         }
 
         fn end(&self, name: &str) -> Result<()> {
             self.calls.borrow_mut().push(format!("end {name}"));
             Ok(())
+        }
+
+        fn set_enabled(&self, name: &str, enabled: bool) -> Result<()> {
+            self.calls.borrow_mut().push(format!(
+                "{} {name}",
+                if enabled { "enable" } else { "disable" }
+            ));
+            match self.tasks.borrow_mut().get_mut(name) {
+                Some(t) => {
+                    t.enabled = enabled;
+                    Ok(())
+                }
+                None => Err(MigrateError::GateBlocked("no such task".into())),
+            }
         }
     }
 }

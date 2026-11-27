@@ -519,6 +519,7 @@ fn run_robocopy(
     destination: &Path,
     log_path: &Path,
     exclude_dirs: &[PathBuf],
+    exclude_files: &[String],
     copy_flags: &str,
     work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
@@ -539,6 +540,9 @@ fn run_robocopy(
     ]);
     if !exclude_dirs.is_empty() {
         cmd.arg("/XD").args(exclude_dirs);
+    }
+    if !exclude_files.is_empty() {
+        cmd.arg("/XF").args(exclude_files);
     }
     // Must be one argument, not `/LOG+` and the path as two separate argv
     // entries — robocopy rejects that as an invalid parameter (verified
@@ -611,6 +615,7 @@ pub fn robocopy_backup_files(
     destination: &Path,
     log_path: &Path,
     work_root: Option<&Path>,
+    include_mailpit_messages: bool,
 ) -> Result<RobocopyResult> {
     let mut excluded = xampp_copy_exclusions(xampp_root)?;
     excluded.push(xampp_root.join("tmp"));
@@ -619,9 +624,31 @@ pub fn robocopy_backup_files(
         destination,
         log_path,
         &excluded,
+        &backup_excluded_files(xampp_root, include_mailpit_messages),
         "DAT",
         work_root,
     )
+}
+
+/// Files the standalone backup leaves out: Mailpit's messages (the database
+/// and its `-wal`, `-shm` and `-journal` files) unless the backup was asked
+/// to include them. They are test mail. Exact paths, because robocopy's
+/// `/XF` refuses a wildcard in a full path and a bare name would match files
+/// elsewhere.
+pub fn backup_excluded_files(xampp_root: &Path, include_mailpit_messages: bool) -> Vec<String> {
+    if include_mailpit_messages {
+        return Vec::new();
+    }
+    let data = crate::mailpit_update::layout::data_dir(xampp_root);
+    [
+        "mailpit.db",
+        "mailpit.db-wal",
+        "mailpit.db-shm",
+        "mailpit.db-journal",
+    ]
+    .iter()
+    .map(|name| data.join(name).display().to_string())
+    .collect()
 }
 
 pub fn robocopy_xampp_files_scoped(
@@ -635,6 +662,7 @@ pub fn robocopy_xampp_files_scoped(
         destination,
         log_path,
         &xampp_copy_exclusions(xampp_root)?,
+        &[],
         "DAT",
         work_root,
     )
@@ -703,6 +731,9 @@ fn xampp_copy_exclusions(root: &Path) -> Result<Vec<PathBuf>> {
             "tomcat-previous-",
             "tomcat-failed-",
             "tomcat-incoming-",
+            crate::mailpit_update::layout::PREVIOUS_PREFIX,
+            crate::mailpit_update::layout::FAILED_PREFIX,
+            crate::mailpit_update::layout::INCOMING_PREFIX,
             crate::component_swap::DELETING_PREFIX,
         ]
         .iter()
@@ -820,7 +851,7 @@ pub fn robocopy_mirror_scoped(
     log_path: &Path,
     work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
-    run_robocopy(source, destination, log_path, &[], "DAT", work_root)
+    run_robocopy(source, destination, log_path, &[], &[], "DAT", work_root)
 }
 
 /// Same as `robocopy_mirror` but with `/COPY:DATSO` — also preserves NTFS
@@ -850,7 +881,7 @@ pub fn robocopy_mirror_preserving_acls_scoped(
     log_path: &Path,
     work_root: Option<&Path>,
 ) -> Result<RobocopyResult> {
-    run_robocopy(source, destination, log_path, &[], "DATSO", work_root)
+    run_robocopy(source, destination, log_path, &[], &[], "DATSO", work_root)
 }
 
 /// A mirror that leaves `exclude_dirs` alone on both sides: a listed folder
@@ -870,6 +901,7 @@ pub fn robocopy_mirror_excluding_scoped(
         destination,
         log_path,
         exclude_dirs,
+        &[],
         flags,
         work_root,
     )
@@ -1263,6 +1295,10 @@ mod tests {
             "tomcat-incoming-9.0.124",
             "tomcat-previous-8.5.96",
             "tomcat-failed-9.0.124",
+            "mailpit-incoming-1.35.0",
+            "mailpit-previous-1.34.0",
+            "mailpit-failed-20261128-101500",
+            "mailpit",
             deleting,
             "htdocs/mysql-previous-site",
             "php",
@@ -1281,13 +1317,76 @@ mod tests {
             "tomcat-incoming-9.0.124",
             "tomcat-previous-8.5.96",
             "tomcat-failed-9.0.124",
+            "mailpit-incoming-1.35.0",
+            "mailpit-previous-1.34.0",
+            "mailpit-failed-20261128-101500",
             deleting,
         ] {
             assert!(excluded.contains(&root.join(rel)));
         }
+        assert!(!excluded.contains(&root.join("mailpit")));
         assert!(!excluded.contains(&root.join("htdocs/mysql-previous-site")));
         assert!(!excluded.contains(&root.join("php")));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn backups_leave_mailpit_messages_out_unless_asked() {
+        let base = std::env::temp_dir().join(format!(
+            "xampp-mailpit-backup-{:016x}",
+            rand::random::<u64>()
+        ));
+        let root = base.join("xampp");
+        let data = root.join("mailpit").join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(root.join("mailpit").join("logs")).unwrap();
+        std::fs::create_dir_all(root.join("mysql").join("data")).unwrap();
+        std::fs::write(root.join("mailpit").join("mailpit.exe"), b"MZ").unwrap();
+        std::fs::write(root.join("mailpit").join("mailpit.json"), b"{}").unwrap();
+        std::fs::write(
+            root.join("mailpit").join("logs").join("mailpit.log"),
+            b"log",
+        )
+        .unwrap();
+        for name in ["mailpit.db", "mailpit.db-wal", "mailpit.db-shm"] {
+            std::fs::write(data.join(name), b"messages").unwrap();
+        }
+        std::fs::write(data.join("other.txt"), b"mine").unwrap();
+        let default = backup_excluded_files(&root, false);
+        assert_eq!(default.len(), 4);
+        assert!(
+            default[0].ends_with(r"mailpit\data\mailpit.db"),
+            "{default:?}"
+        );
+        assert!(backup_excluded_files(&root, true).is_empty());
+
+        let without = base.join("without");
+        let log = base.join("without.log");
+        let result = robocopy_backup_files(&root, &without, &log, None, false).unwrap();
+        require_robocopy_integrity(&result, "test copy").unwrap();
+        let copied = without.join("mailpit");
+        assert!(copied.join("mailpit.exe").is_file());
+        assert!(copied.join("mailpit.json").is_file());
+        assert!(copied.join("logs").join("mailpit.log").is_file());
+        assert!(copied.join("data").join("other.txt").is_file());
+        for name in ["mailpit.db", "mailpit.db-wal", "mailpit.db-shm"] {
+            assert!(
+                !copied.join("data").join(name).exists(),
+                "{name} was copied"
+            );
+        }
+
+        let with = base.join("with");
+        let result =
+            robocopy_backup_files(&root, &with, &base.join("with.log"), None, true).unwrap();
+        require_robocopy_integrity(&result, "test copy").unwrap();
+        for name in ["mailpit.db", "mailpit.db-wal", "mailpit.db-shm"] {
+            assert!(
+                with.join("mailpit").join("data").join(name).is_file(),
+                "{name}"
+            );
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

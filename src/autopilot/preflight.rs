@@ -179,6 +179,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     if let Some(check) = extra_components_check(inputs) {
         checks.push(check);
     }
+    if let Some(check) = mailpit_check(inputs) {
+        checks.push(check);
+    }
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Measuring the current install to estimate disk space");
@@ -263,6 +266,36 @@ fn extra_components_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
         "extra_components",
         "FileZilla, Mercury and Tomcat",
         status,
+        detail,
+    ))
+}
+
+/// Mailpit, when this app set it up: carried into the new install, so this
+/// says what it is now and what happens. Warns while it is running (it
+/// should be stopped before the swap). Read-only.
+fn mailpit_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
+    use crate::mailpit_update as mp;
+    let note = mp::carry::preflight_note(&inputs.production_root)?;
+    let summary = mp::summary::read(&inputs.production_root, &inputs.work_root, true);
+    let running = summary.as_ref().is_some_and(|s| s.running == Some(true));
+    let mut detail = summary.map(|s| s.text).unwrap_or_default();
+    if !detail.is_empty() {
+        detail.push(' ');
+    }
+    detail.push_str(&note);
+    if running {
+        detail.push_str(
+            " Mailpit is running. Stop it before upgrading (Update other components, Stop).",
+        );
+    }
+    Some(PreflightCheck::new(
+        "mailpit",
+        "Mailpit",
+        if running {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Pass
+        },
         detail,
     ))
 }

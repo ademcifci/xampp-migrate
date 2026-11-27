@@ -728,6 +728,7 @@ pub async fn run_backup_cmd(
             db_password: resolve_db_password(db_password),
             allow_partial_exports: s.allow_partial_backup,
             confirmed_corrupt_exclusions: vec![],
+            include_mailpit_messages: false,
         })
         .map_err(|e| e.to_string())?;
         let dir = backup_dir.display().to_string();

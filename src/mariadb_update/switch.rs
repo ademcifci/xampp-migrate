@@ -592,6 +592,7 @@ fn ensure_backup(
         db_password: password.map(str::to_owned),
         allow_partial_exports: false,
         confirmed_corrupt_exclusions: excluded.clone(),
+        include_mailpit_messages: false,
     })?;
     super::failed_exports::record(work, marker, backup_dir.clone(), excluded.clone())?;
     if !super::failed_exports::covers(&manifest, &expected, &excluded) {

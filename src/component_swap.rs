@@ -495,6 +495,7 @@ pub fn incoming_leftovers(root: &Path) -> Vec<PathBuf> {
         "mysql-incoming-",
         "phpmyadmin-incoming-",
         "tomcat-incoming-",
+        crate::mailpit_update::layout::INCOMING_PREFIX,
     ]
     .iter()
     .flat_map(|prefix| previous_dirs(root, prefix).unwrap_or_default())
@@ -521,6 +522,8 @@ pub fn retained_component_dirs(root: &Path) -> Result<Vec<PathBuf>> {
         "phpmyadmin-failed-",
         "tomcat-previous-",
         "tomcat-failed-",
+        crate::mailpit_update::layout::PREVIOUS_PREFIX,
+        crate::mailpit_update::layout::FAILED_PREFIX,
     ] {
         out.extend(previous_dirs(root, prefix)?);
     }
@@ -533,7 +536,7 @@ pub fn retained_component_dirs(root: &Path) -> Result<Vec<PathBuf>> {
 pub fn retained_component_dirs_message(dirs: &[PathBuf]) -> String {
     let names: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
     format!(
-        "the XAMPP folder still holds {} kept from an earlier PHP, MariaDB, phpMyAdmin or Tomcat update: {}. Backups \
+        "the XAMPP folder still holds {} kept from an earlier PHP, MariaDB, phpMyAdmin or Tomcat update, or a Mailpit update: {}. Backups \
          leave these out, and the full upgrade would move them into the rollback folder, so deleting the old \
          install afterwards would delete the only copy. Move them out of the XAMPP folder, or delete them \
          (that component's Finalize, with \"delete the old folder\"), then try again",
@@ -750,6 +753,36 @@ mod tests {
             ]
         );
         assert!(retained_component_dirs_message(&kept).contains("Tomcat update"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mailpit_folders_are_recognised_as_incoming_and_retained() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-mailpit-folders-{:016x}",
+            rand::random::<u64>()
+        ));
+        for d in [
+            "mailpit",
+            "mailpit-incoming-1.35.0",
+            "mailpit-previous-1.34.0",
+            "mailpit-failed-20261128-101500",
+        ] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        assert_eq!(
+            incoming_leftovers(&root),
+            vec![root.join("mailpit-incoming-1.35.0")]
+        );
+        let kept = retained_component_dirs(&root).unwrap();
+        assert_eq!(
+            kept,
+            vec![
+                root.join("mailpit-failed-20261128-101500"),
+                root.join("mailpit-previous-1.34.0")
+            ]
+        );
+        assert!(retained_component_dirs_message(&kept).contains("Mailpit update"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

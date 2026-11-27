@@ -885,6 +885,7 @@ pub(crate) fn run_handle_corrupt_databases_step(
         db_password: password,
         allow_partial_exports: false,
         confirmed_corrupt_exclusions: excluded.clone(),
+        include_mailpit_messages: false,
     };
     let (backup_dir, _manifest) = crate::backup::run_backup(backup_opts)
         .map_err(|e| MigrateError::Other(format!("rerunning backup: {e}")))?;

@@ -286,7 +286,7 @@ pub mod fake {
     use std::path::PathBuf;
 
     pub struct FakeEnv {
-        pub procs: FakeProcesses,
+        pub procs: std::rc::Rc<FakeProcesses>,
         pub tasks: super::super::task::fake::FakeTasks,
         pub mercury: FakeServices,
         pub mercury_exe: PathBuf,
@@ -335,9 +335,28 @@ pub mod fake {
                     &format!("\"{}\" -s", mercury_exe.display()),
                 );
             }
+            let procs = std::rc::Rc::new(FakeProcesses::default());
+            let tasks: super::super::task::fake::FakeTasks = Default::default();
+            // Running the task starts Mailpit with the install's arguments,
+            // as the real task does.
+            let (hook_procs, hook_exe, hook_root) = (
+                procs.clone(),
+                root.join("mailpit").join("mailpit.exe"),
+                root.to_path_buf(),
+            );
+            *tasks.on_run.borrow_mut() = Some(Box::new(move || {
+                use crate::module_process::ProcessControl;
+                if hook_procs.count(&hook_exe) == 0 {
+                    let args = super::super::layout::install_args(
+                        &hook_root,
+                        super::super::layout::Ports::default(),
+                    );
+                    let _ = hook_procs.start_detached(&hook_exe, &args, &hook_root);
+                }
+            }));
             Self {
-                procs: FakeProcesses::default(),
-                tasks: Default::default(),
+                procs,
+                tasks,
                 mercury: services,
                 mercury_exe,
                 mailpit_exe: root.join("mailpit").join("mailpit.exe"),
@@ -513,7 +532,7 @@ pub mod fake {
 
     impl Env for FakeEnv {
         fn processes(&self) -> &dyn ProcessControl {
-            &self.procs
+            &*self.procs
         }
 
         fn tasks(&self) -> &dyn TaskScheduler {

@@ -89,6 +89,10 @@ enum Commands {
         /// flow into stage/cutover unnoticed)
         #[arg(long)]
         allow_partial: bool,
+        /// Also back up Mailpit's messages (mailpit\data\mailpit.db*).
+        /// Left out by default; Mailpit must be stopped
+        #[arg(long)]
+        include_mailpit_messages: bool,
     },
     /// Verify an existing backup folder (or latest under work_root). Reads
     /// and hashes every backed-up file (slow on a large install); pass
@@ -656,7 +660,7 @@ enum OtherCommands {
     /// services (start type, running), programs started from the Control
     /// Panel and its Autostart setting
     Check {
-        /// filezilla, mercury or tomcat (default: every one that is installed)
+        /// filezilla, mercury, tomcat or mailpit (default: every one that is installed)
         #[arg(long)]
         component: Option<String>,
         /// Print JSON instead of readable text
@@ -668,7 +672,7 @@ enum OtherCommands {
     /// rights and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1. Repeat it to finish
     /// an interrupted run.
     TurnOff {
-        /// filezilla, mercury or tomcat
+        /// filezilla, mercury, tomcat or mailpit
         component: String,
         /// Required
         #[arg(long)]
@@ -679,7 +683,7 @@ enum OtherCommands {
     },
     /// Put back what turn-off recorded: start type, running state, Autostart
     TurnOn {
-        /// filezilla, mercury or tomcat
+        /// filezilla, mercury, tomcat or mailpit
         component: String,
         /// Required
         #[arg(long)]
@@ -860,12 +864,38 @@ enum MailpitCommands {
         #[arg(long)]
         confirm_root: String,
     },
-    /// Not available yet
-    #[command(hide = true)]
-    Update { version: Option<String> },
-    /// Not available yet
-    #[command(hide = true)]
-    Finalize,
+    /// Update Mailpit to a newer pinned release: the old one is stopped and
+    /// kept in mailpit-previous-<version>, the messages and logs are moved to
+    /// the new one, it is started again if it was running, and any failure
+    /// puts the old one back
+    Update {
+        /// A pinned version, such as 1.35.0
+        version: String,
+        #[arg(long)]
+        approve: bool,
+        /// The XAMPP folder, typed again
+        #[arg(long)]
+        confirm_root: String,
+        /// On a failed step, stop and leave the journal open instead of
+        /// rolling back
+        #[arg(long)]
+        no_auto_rollback: bool,
+        /// Tests only: accept the version Mailpit already has (needs
+        /// XAMPP_TOOLBOX_MAILPIT_TEST_PORTS=1)
+        #[arg(long, hide = true)]
+        allow_same_version: bool,
+    },
+    /// Keep or delete the earlier Mailpit an update kept
+    /// (mailpit-previous-*)
+    Finalize {
+        /// Delete it (this ends the way back to the old version)
+        #[arg(long)]
+        delete_old: bool,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1353,6 +1383,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             database,
             exclude_database,
             allow_partial,
+            include_mailpit_messages,
         } => {
             // No --db-password flag: a CLI arg would sit in plaintext in this
             // process's own command line for as long as it runs (visible via
@@ -1367,6 +1398,7 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 db_password: None,
                 allow_partial_exports: allow_partial,
                 confirmed_corrupt_exclusions: vec![],
+                include_mailpit_messages,
             })?;
             println!("Backup folder: {}", backup_dir.display());
             println!("Summary: {}", manifest.summary_label());
@@ -2452,8 +2484,87 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                         }
                     }
                 }
-                MailpitCommands::Update { .. } | MailpitCommands::Finalize => {
-                    anyhow::bail!("updating Mailpit isn't available yet");
+                MailpitCommands::Update {
+                    version,
+                    approve,
+                    confirm_root,
+                    no_auto_rollback,
+                    allow_same_version,
+                } => {
+                    if !approve {
+                        anyhow::bail!(
+                            "updating Mailpit changes the install; re-run with --approve"
+                        );
+                    }
+                    if allow_same_version
+                        && std::env::var("XAMPP_TOOLBOX_MAILPIT_TEST_PORTS").as_deref() != Ok("1")
+                    {
+                        anyhow::bail!(
+                            "--allow-same-version is for tests only; set XAMPP_TOOLBOX_MAILPIT_TEST_PORTS=1 to use it"
+                        );
+                    }
+                    let root =
+                        xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                    xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
+                    let report = mp::update::run_update(mp::update::UpdateOptions {
+                        xampp_root: Some(&root),
+                        work_root: &work_root,
+                        version: &version,
+                        auto_rollback: !no_auto_rollback,
+                        typed_root: &confirm_root,
+                        allow_production_writes: production_writes_allowed(approve),
+                        allow_same_version,
+                    })?;
+                    match &report.outcome {
+                        mp::update::UpdateOutcome::Done => {
+                            println!(
+                                "Mailpit was updated from {} to {}.",
+                                report.from_version, report.version
+                            );
+                            if let (Some(a), Some(b)) =
+                                (report.messages_before, report.messages_after)
+                            {
+                                println!("Messages: {a} before, {b} after.");
+                            }
+                            if let Some(p) = &report.previous_dir {
+                                println!(
+                                    "The earlier Mailpit is kept in {}. `mailpit finalize --delete-old` deletes it.",
+                                    p.display()
+                                );
+                            }
+                            for w in &report.warnings {
+                                println!("Note: {w}");
+                            }
+                        }
+                        mp::update::UpdateOutcome::RolledBack { reason } => {
+                            println!("The update failed: {reason}");
+                            println!("The old Mailpit is back.");
+                            if let Some(r) = &report.rollback {
+                                for line in &r.restored {
+                                    println!("  {line}");
+                                }
+                            }
+                            diagnostic_exit(2, reason);
+                        }
+                        mp::update::UpdateOutcome::NeedsRollback { reason } => {
+                            println!("The update failed: {reason}");
+                            println!("Run `mailpit recover --approve --confirm-root <folder>` to put the old Mailpit back.");
+                            diagnostic_exit(3, reason);
+                        }
+                    }
+                }
+                MailpitCommands::Finalize {
+                    delete_old,
+                    approve,
+                    confirm_root,
+                } => {
+                    let root =
+                        xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                    let report = mp::update::run_finalize(
+                        &mailpit_common(&root, &work_root, approve, &confirm_root)?,
+                        delete_old,
+                    )?;
+                    println!("{}", report.message);
                 }
             }
         }

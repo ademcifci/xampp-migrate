@@ -169,6 +169,25 @@ fn locks(
 }
 
 /// `mailpit start`.
+/// Starts Mailpit the way it normally runs: through its Start with Windows
+/// task when there is an enabled one of ours, otherwise detached as the
+/// current user. Waits until it answers. The caller holds the locks and has
+/// checked the ports.
+pub(crate) fn start_running(
+    env: &dyn Env,
+    root: &Path,
+    work: &Path,
+    json: &MailpitJson,
+) -> Result<Info> {
+    if let Some(name) = usable_task(env, root, json) {
+        env.require_elevated("Starting Mailpit through its Start with Windows task")?;
+        env.tasks().run(&name)?;
+        wait_until_answering(env, root, json)
+    } else {
+        launch_detached(env, root, work, json)
+    }
+}
+
 pub fn start(xampp_root: Option<&Path>, work_root: &Path) -> Result<ControlReport> {
     start_with(&LiveEnv::new(work_root), xampp_root, work_root)
 }
@@ -200,13 +219,7 @@ pub fn start_with(env: &dyn Env, xampp_root: Option<&Path>, work: &Path) -> Resu
             )));
         }
     }
-    let info = if let Some(name) = usable_task(env, &root, &json) {
-        env.require_elevated("Starting Mailpit through its Start with Windows task")?;
-        env.tasks().run(&name)?;
-        wait_until_answering(env, &root, &json)?
-    } else {
-        launch_detached(env, &root, work, &json)?
-    };
+    let info = start_running(env, &root, work, &json)?;
     Ok(ControlReport {
         message: format!(
             "Mailpit {} is running. Read mail at http://127.0.0.1:{}.",

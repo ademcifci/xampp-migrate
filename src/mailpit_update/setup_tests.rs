@@ -1096,9 +1096,9 @@ fn with_the_task_start_runs_the_task_and_stop_ends_it() {
         .iter()
         .any(|c| c == &format!("end {}", task::TASK_NAME)));
     // Start goes through the task, which needs administrator rights; the
-    // fake machine doesn't start the program for a task run, so it times out
-    // waiting, but the task was run and elevation asked for.
-    let err = control::start_with(&f.env, Some(&f.root), &f.work).err();
+    // fake machine starts the program when the task is run.
+    let started = control::start_with(&f.env, Some(&f.root), &f.work).unwrap();
+    assert!(started.changed);
     assert!(f
         .env
         .tasks
@@ -1112,7 +1112,6 @@ fn with_the_task_start_runs_the_task_and_stop_ends_it() {
         .borrow()
         .iter()
         .any(|a| a.contains("Starting Mailpit through its Start with Windows task")));
-    assert!(err.is_some());
     // Without administrator rights it refuses before running anything.
     let f2 = Fixture::new(false, false);
     set_up_with_task(&f2);

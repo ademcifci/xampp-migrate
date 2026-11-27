@@ -64,6 +64,7 @@ impl Fixture {
             db_password: None,
             allow_partial_exports: false,
             confirmed_corrupt_exclusions: excluded,
+            include_mailpit_messages: false,
         })
         .unwrap()
     }

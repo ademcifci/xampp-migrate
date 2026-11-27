@@ -15,6 +15,9 @@ pub struct CurrentStack {
     pub phpmyadmin: Option<String>,
     /// FileZilla, Mercury and Tomcat if their folders exist (files only).
     pub extras: Vec<crate::extra_components::ExtraComponent>,
+    /// Mailpit, when this app set it up: version, ports, whether it is
+    /// running and whether Start with Windows is set up.
+    pub mailpit: Option<crate::mailpit_update::summary::Summary>,
 }
 
 fn read_small(path: &Path) -> Option<String> {
@@ -43,6 +46,12 @@ fn binary_version(path: &Path) -> Option<String> {
     Some(format!("{major}.{minor}.{patch}"))
 }
 
+/// Files and the process list only: the task scheduler isn't asked.
+fn mailpit_summary(root: &Path) -> Option<crate::mailpit_update::summary::Summary> {
+    let env = crate::mailpit_update::env::LiveEnv::new(root);
+    crate::mailpit_update::summary::read_with(&env, root, false)
+}
+
 pub fn read(root: &Path) -> CurrentStack {
     let phpmyadmin = read_small(&root.join("phpMyAdmin/package.json"))
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -59,6 +68,7 @@ pub fn read(root: &Path) -> CurrentStack {
             .find_map(|name| binary_version(&root.join(name))),
         phpmyadmin,
         extras: crate::extra_components::detect(root),
+        mailpit: mailpit_summary(root),
     }
 }
 

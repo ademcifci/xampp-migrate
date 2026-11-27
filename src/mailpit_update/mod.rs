@@ -7,20 +7,28 @@
 //! switch (`control`). Everything the machine does goes through `env`, so the
 //! logic is tested against fakes.
 //!
-//! Update, finalize, the full-upgrade carry and backup rules are B6b.
+//! Update and finalize (`update`), the full-upgrade carry (`carry`), Turn off
+//! and Turn back on (`power`) and the short read-only picture (`summary`)
+//! are B6b.
 pub mod back;
+pub mod carry;
 pub mod check;
 pub mod control;
 pub mod env;
 pub mod journal;
 pub mod layout;
+pub mod power;
 pub mod probe;
 pub mod release;
 pub mod setup;
+pub mod summary;
 pub mod task;
+pub mod update;
 
 #[cfg(test)]
 mod setup_tests;
+#[cfg(test)]
+mod update_tests;
 
 use std::path::{Path, PathBuf};
 
