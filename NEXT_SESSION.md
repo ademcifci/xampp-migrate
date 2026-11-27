@@ -1,10 +1,35 @@
 # Pick-up notes
 
-## 2.0.39: source ready, not built
+## 2.0.39 built and verified
+
+Source commit: `ee4940eaf0ca0d5ebf700f9b1faee5d564f8ec13` (clean, branch
+`audit/pass-30`). It carries the pass 38 fixes. Built with
+`scripts\build-gui-release.ps1`, without `-SkipTests` or `-AllowDirty`, using
+the repo's `target` directory, from `D:\`, first attempt. `release-hashes.json`
+records version 2.0.39, commit `ee4940e`, `dirty: false` and
+`msi_payload_matches_exe: true`. All five hashes were recomputed and match. The
+portable GUI and CLI match `target/release` byte for byte, and the CLI reports
+`xampp-toolbox 2.0.39`. The 2.0.38 files moved to
+`release archive/superseded-2.0.39-20261127-114229/`. Build log:
+`.local-work/release-2.0.39/build.log`. Nothing was pushed, published or
+installed. `scripts\release-status.ps1` reports CURRENT.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.39.exe` | `9B3DE9F6630EBFDBE0825056CB865E94310B0CE93E27AF7A5CFB58785235D5A2` |
+| `XAMPP Toolbox_2.0.39_x64_en-US.msi` | `5BA2E193F500FF50044DF9D886F7E0FFDEF40EFDB07E5C4ACCD8CA1D6A173463` |
+| `xampp-toolbox-2.0.39.exe` | `2B39FF16284ED18DE5917D11D1071E0BF969AD5C9CCA933AB762D5353CECF185` |
+| `XAMPP-Toolbox-2.0.39-x64-setup.exe` | `2B53D705690BFB7FE8ED09AF270E21B3DE76EBE6D3D27E0ED09D0D3DB886E784` |
+| `THIRD-PARTY-NOTICES.txt` | `1D1215A7D47CAE98AE31B1A2453D58D95F6787D0BD63C98344C6090FD86F3B1C` |
+
+Gate: clippy clean; 1,119 library tests passed, 0 failed, 17 ignored; all UI
+smoke checks passed; packaging regressions passed; npm audit 0
+vulnerabilities; cargo audit the same 7 allowed warnings.
+
+2.0.38 is superseded by 2.0.39 and is not to be published.
 
 Pass 38 (`docs/PRODUCTION-READINESS-AUDIT-2026-11-27-pass38.md`) audited 2.0.38
-as built and found 1 MEDIUM and 1 LOW. Both are fixed in the working tree, and the
-version is bumped to 2.0.39. Nothing is committed or built.
+as built and found 1 MEDIUM and 1 LOW, both fixed in 2.0.39:
 
 - M1: every production child process now has a deadline and honours Cancel
   (`platform::output_with_timeout`). Windows error boxes are switched off once
@@ -14,12 +39,8 @@ version is bumped to 2.0.39. Nothing is committed or built.
 - L1: a damaged `php-security-minimums.json` or `mariadb-support.json` now shows
   a Warning in the checks, and the MariaDB refresh refuses to overwrite it.
 
-Gate on the working tree: fmt and clippy clean; library tests 1,119 passed,
-0 failed, 17 ignored; UI build and smoke passed; packaging regression passed.
-
-Source changed since the last build (2.0.38 at `1cf8376`): **yes**. Next:
-commit, run `scripts\build-gui-release.ps1`, then VM-qualify **2.0.39** (MSI
-first) instead of 2.0.38. Add to the VM list: enable an extension whose DLL
+Source changed since this build: **no**. Next: VM-qualify **2.0.39**, MSI
+first. That includes the 2.0.38 checks below, and one new check: enable an extension whose DLL
 doesn't fit the PHP build, and check that no error box appears and the change
 refuses cleanly.
 
