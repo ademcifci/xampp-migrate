@@ -320,3 +320,73 @@ Nothing is deleted except on Finalize, which asks again. The installers (Mercury
 - **Mercury's version stamp:** a stock `mercury.exe` carries the numeric file version `4.6.2.0` and the string version `4.62`. Mercury packs its two-digit minor version into minor and patch. `extra_components::mercury_display` maps it back ("4.62") and compares it as (4, 62) against (4, 91). M0 should confirm that 4.91 is stamped `4.9.1` the same way.
 - **FileZilla Server:** stamped `0.9.41.0`, read as is.
 - **Tomcat:** the version comes from `tomcat\RELEASE-NOTES` ("Apache Tomcat Version 8.5.96"), with `lib\catalina.jar`'s `ServerInfo.properties` as the fallback.
+
+## 13. Decisions taken for 3.0 (owner, 2026-11-27)
+
+These replace the recommendations in §10 where they differ.
+
+| | Decision |
+| --- | --- |
+| Q1 | Build everything for **3.0**: Turn off, Tomcat, Mercury, and FileZilla (guided). |
+| Q2 | **All supported Tomcat lines.** Patch updates, 8.5 → 9.0, and moves to 10.1 and 11.0. On a move to 10.1 or 11.0, own `javax` web apps go to `webapps-javaee\`, where Tomcat converts them. A "test your apps" warning needs its own confirmation. |
+| Q3 | **Re-register Tomcat's service automatically** on a line change, journalled and reversed on rollback (§5.4). |
+| Q4 | **Accept trust on first use for Mercury** (recorded as AR-5). The installer runs silently into an empty work folder only. |
+| Q5 | **FileZilla: guided migration** (§7.2). |
+| Q6 | One mode card, **Update other components**. |
+
+## 14. Research results (2026-11-27)
+
+These answer T0, M0 and F0 as far as can be done without running installers. The rest is for the VM.
+
+**Tomcat (T0):**
+
+- **XAMPP 8.2.12's `tomcat\`:** Tomcat 8.5.96, with the four XAMPP scripts at its top (`catalina_start.bat`, `catalina_stop.bat`, `tomcat_service_install.bat`, `tomcat_service_uninstall.bat`).
+- **How the Control Panel starts it:** through the **top-level** `<xampp>\catalina_start.bat`. That script finds Java through the registry keys `HKLM\SOFTWARE\JavaSoft\{Java Development Kit, JDK, Java Runtime Environment, JRE}` and `AdoptOpenJDK\{JDK, JRE}`, sets `JAVA_HOME` and `JRE_HOME`, then runs `tomcat\bin\catalina.bat run`. Nothing in it is tied to a version.
+- **Files outside `tomcat\` that name the 8.5 binary:**
+  - `<xampp>\xampp-control.ini`, `[BinaryNames] Tomcat=tomcat8.exe`. The Control Panel uses this to see whether Tomcat is running.
+  - `<xampp>\catalina_service.bat`, which refers to `tomcat8.exe` three times.
+  - Each newer line's binary is named after its major version (`tomcat9.exe`, `tomcat10.exe`, `tomcat11.exe`). So a line change must rewrite both files, journalled with backups, and rollback restores them.
+- **The service:** `tomcat\tomcat_service_install.bat` registers it as **`Tomcat8`** through `bin\service.bat install Tomcat8`. `xampp-control.ini`'s `[ServiceNames]` says `Tomcat=Tomcat`, which doesn't match, so the service is found by its binary path (`services::service_runs_from`), not by name. A 9.0 `service.bat` defaults to `Tomcat9` and `tomcat9.exe`.
+- **AJP:** stock XAMPP leaves the AJP connector **commented out** in `server.xml`. `apache\conf\extra\httpd-ajp.conf` (included by `httpd.conf`) proxies `/examples` to `ajp://127.0.0.1:8009`, which doesn't answer on a stock install. The health baseline will record it as already failing, so it isn't compared.
+- **Releases:**
+  - `https://downloads.apache.org/tomcat/tomcat-<major>/` lists the latest two versions of each line.
+  - `https://archive.apache.org/dist/tomcat/tomcat-<major>/` keeps every version.
+  - The zip is `v<ver>/bin/apache-tomcat-<ver>-windows-x64.zip`, with `.sha512` (`<hex> *<file>`) and `.asc` next to it.
+  - Checked: 9.0.124 and 11.0.29 both match their published SHA-512.
+  - Latest on 2026-11-27: 9.0.124, 10.1.62, 11.0.29.
+- **`webapps-javaee`:** Tomcat 10+'s Host has `legacyAppBase="webapps-javaee"` by default. The folder isn't in the zip; a `javax` app put there is converted on deploy.
+- **Java on the development machine:** JRE 1.8 only (`HKLM\SOFTWARE\JavaSoft\Java Runtime Environment`). This is the common XAMPP case: Tomcat 9.0 runs on it, but 10.1 (needs 11+) and 11.0 (needs 17+) don't. The Java check is a real refusal path.
+
+**Mercury (M0):**
+
+- **Folder layout:** program files (`mercury.exe`, the protocol module DLLs, `loader.exe`, help and `.mer` templates) sit next to data and settings:
+  - `MAIL\`, `QUEUE\`, `LOGS\`, `SCRATCH\`, `MERCURY\`, `DAEMONS\`, `MLSS\`
+  - `MERCURY.INI`, `PMAIL.CFG`, the policy and filter files
+  
+  XAMPP 8.2.12 has Mercury **4.62** (`mercury.exe` file version 4.6.2.0).
+- **The 4.91 download:** `https://www.pmail.com/downloads/m32-491.exe`, an **Inno Setup 5.5.0** installer (11,122,504 bytes; SHA-256 `5b18dae0175db30dbe75a663618c62a0dac172841559581adb1a04f938d6b7f2` as downloaded on 2026-11-27). No hash is published (AR-5). Inno accepts `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /DIR=<folder> /LOG=<file>`.
+- **Not known without running it (VM):** whether Mercury's setup adds custom pages that ignore `/VERYSILENT`; what it writes to the registry (an Inno uninstall entry under `HKLM\…\Uninstall\<AppId>_is1` at least); and whether it starts anything.
+- **Design consequence:** the silent install runs into an empty folder in the work area, under a job object, with a deadline. The app copies only the program files out. It then removes the uninstall entry that the run created, after checking that the entry points into that work folder. If the run doesn't finish silently, or leaves anything it can't account for, the prepare fails with a guided fallback: the user installs Mercury into a folder of their choice, and the app takes the program files from there.
+
+**FileZilla (F0):**
+
+- **XAMPP's `FileZillaFTP\`:** `FileZilla server.exe` and `FileZillaServer.exe` (0.9.41), the admin interface, and `FileZilla Server.xml` (users, groups, settings). The Control Panel's binary name is `filezillaserver.exe`, and its service name is `FileZillaServer`.
+- **0.9.41 password hashes:** it stores MD5 hashes. Salted SHA-512 came in 0.9.54.
+- **Importing into 1.x:** FileZilla Server 1.9+ can import a 0.9 configuration, but users report that imports from old 0.9 files fail, and that 1.x needs its settings checked after migrating. The guide therefore says to keep a copy of `FileZilla Server.xml`, import with 1.9 or later, and expect to set user passwords again.
+
+**The Control Panel's own autostart:** `xampp-control.ini`'s `[Autostart]` section (`FileZilla=`, `Mercury=`, `Tomcat=`) makes the Control Panel start a module whenever the Control Panel opens. Turn off clears it, recording the previous value, and Turn back on restores it.
+
+## 15. Build order for 3.0
+
+Each step is implemented, reviewed and gated (fmt, clippy, tests, UI smoke, packaging) before the next starts.
+
+| Step | Content |
+| --- | --- |
+| **B1** | Foundation: `extra-components-support.json` (built in, plus an override), and `component_service` (read and set a service's start type through the Win32 API, journalled). **Turn off / Turn back on** for all three, including the Control Panel's `[Autostart]` flag. It refuses while a component started from the Control Panel is running ("stop it in the Control Panel first"); it never kills a process it didn't start. Also the **Update other components** card, with a Check and Turn off page per component, and the CLI `<component> check | turn-off | turn-on`. |
+| **B2** | Tomcat check (Java detection and support status) and releases: list from the Apache indexes, then pin, download, SHA-512 and extract. |
+| **B3** | Tomcat prepare: carry `conf\`, own web apps and XAMPP's scripts; send `javax` apps to `webapps-javaee\` on 10.1+; `configtest`; a test instance on free ports. |
+| **B4** | Tomcat switch, rollback, recover and finalize. Includes the journalled `xampp-control.ini` and `catalina_service.bat` rewrites, the service re-registration, the full-upgrade downgrade warning, and the backup and promote exclusions. |
+| **B5** | Tomcat GUI pages. |
+| **B6** | Mercury: check, pin (AR-5), silent install into the work area with the guided fallback, switch with data moves, rollback, finalize, GUI. |
+| **B7** | FileZilla: check, the guided migration page, and the check afterwards. |
+| **B8** | Docs, version **3.0.0**, a full audit pass, and the release build. |

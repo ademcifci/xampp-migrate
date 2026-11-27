@@ -38,3 +38,16 @@ by pass 19 L6. The historical deferral and its re-open condition follow.
 - **Re-open if:** the CLI is promoted for unattended or scheduled runs, or the owner asks.
 - **Design if it is ever wanted:** move the window subclass from `power.rs` into the library. The CLI then creates a hidden top-level window (not `HWND_MESSAGE`, which misses the broadcast) on a thread with its own message loop, held inside `OperationGuard`, and refuses `WM_QUERYENDSESSION` with `ShutdownBlockReasonCreate` while a job runs.
 - **Code:** `src/jobs.rs` (`console_job`), `src/keep_awake.rs`, `src-tauri/src/power.rs`.
+
+## AR-5. Mercury downloads are trust on first use
+
+- **Decided:** 2026-11-27 by the owner, for 3.0. Status: accepted.
+- **What it is:** Mercury/32 ships only as an Inno Setup installer from pmail.com (`downloads/m32-<ver>.exe`), and pmail.com publishes no hash or signature for it. The first pin of a Mercury version records the SHA-256 of the app's own download. Every later use is checked against that pin.
+- **Why accepted:** there is no independent source to check against, as with AR-1. The attack needs a compromised pmail.com or network position over HTTPS, against one person updating their own machine. Very few XAMPP users run Mercury.
+- **What stays in place as the mitigation:**
+  - an "Unverified first pin" note in the GUI and CLI
+  - an optional expected SHA-256 field
+  - an HTTPS-only download
+  - the installer runs only into an empty folder inside the work folder, never against production, and only the expected program files are copied out of it
+- **Re-open only if:** pmail.com starts publishing hashes or signatures, or the owner asks.
+- **Code:** `src/mercury_update/`.
