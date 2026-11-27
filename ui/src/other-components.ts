@@ -5,6 +5,7 @@
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
+import { initTomcatSwitch, normalizePath, type TomcatUpdateStatus } from "./tomcat-switch";
 
 type ExtraComponent = {
   id: string;
@@ -241,11 +242,6 @@ const SUPPORT_TEXT: Record<ExtraComponent["status"], string> = {
   unknown: "Unknown",
 };
 
-/** Same comparison as the backend's confirm_typed_root. */
-function normalizePath(raw: string): string {
-  return raw.trim().replace(/^"+|"+$/g, "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-}
-
 /** Shows or hides the mode chooser's card: only when at least one of the
  *  three folders exists under the saved XAMPP folder. Quiet on any failure. */
 export async function refreshOtherComponentsCard(): Promise<void> {
@@ -272,6 +268,8 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
   let jobTimer: number | undefined;
   let xamppRoot = "";
   let elevated = true;
+  // The Tomcat sections being filled by the current load; load() waits for them.
+  let pendingFills: Promise<void>[] = [];
 
   function announce(message: string) {
     $("other-live").textContent = message;
@@ -300,7 +298,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
 
   /** Disables the page's controls while a call runs; only controls this
    *  disabled are re-enabled after. */
-  function setBusy(next: boolean, label = ""): boolean {
+  function setBusy(next: boolean, label = "", cancellable = true): boolean {
     if (next) {
       if (busy) return true;
       if (!tryBeginOperation()) {
@@ -321,6 +319,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       jobStartedAt = Date.now();
       jobMessage = label || "Working…";
       $("other-job-row").hidden = false;
+      button("other-cancel").hidden = !cancellable;
       button("other-cancel").disabled = false;
       renderJobProgress();
       jobTimer = window.setInterval(renderJobProgress, 500);
@@ -341,7 +340,21 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     if (!busy) return;
     jobMessage = message;
     renderJobProgress();
+    tomcatSwitch.onProgress(message);
   }
+
+  const tomcatSwitch = initTomcatSwitch({
+    setBusy,
+    announce,
+    showError,
+    clearError,
+    relaunch: () => relaunchElevated(),
+    refresh: () => load(false, true),
+    isElevated: () => elevated,
+    disableCancel: () => {
+      button("other-cancel").disabled = true;
+    },
+  });
 
   function summaryRow(dl: HTMLElement, label: string, value: string) {
     const dt = document.createElement("dt");
@@ -416,9 +429,11 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     status.setAttribute("role", "status");
     status.textContent = "Reading Java and the update options…";
     wrap.append(heading, status);
-    void fillTomcatUpdate(wrap, status, c).catch((e) => {
-      status.textContent = `Couldn't read the update options: ${String(e)}`;
-    });
+    pendingFills.push(
+      fillTomcatUpdate(wrap, status, c).catch((e) => {
+        status.textContent = `Couldn't read the update options: ${String(e)}`;
+      }),
+    );
     return wrap;
   }
 
@@ -426,6 +441,20 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     const check = await invoke<TomcatCheck>("tomcat_check");
     if (!check?.installed) {
       status.textContent = "Tomcat wasn't found.";
+      return;
+    }
+    // An update that's open (switched, or stopped part-way) takes over the
+    // section: Finished or Recover, nothing else to start.
+    const open = await invoke<TomcatUpdateStatus>("tomcat_update_status").catch(() => null);
+    const stateHost = document.createElement("div");
+    stateHost.id = "tomcat-state-host";
+    if (tomcatSwitch.renderOpen(stateHost, open)) {
+      status.textContent = open?.journal
+        ? open.journal.step === "switched" || open.journal.step === "rolled_back"
+          ? "An update is waiting to be finished."
+          : `An update to Tomcat ${open.journal.to_version} didn't finish.`
+        : "";
+      wrap.append(stateHost);
       return;
     }
     status.textContent = "Reading Apache's version lists…";
@@ -560,6 +589,14 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     const prepareHost = document.createElement("div");
     prepareHost.id = "tomcat-prepare-host";
     wrap.append(actions, result, prepareHost);
+    if (open?.ready_to_switch.length) {
+      const note = document.createElement("p");
+      note.id = "tomcat-already-prepared";
+      note.textContent =
+        `Already prepared: ${open.ready_to_switch.map((v) => `Tomcat ${v}`).join(", ")}. ` +
+        "To switch, choose that version, download it again (it isn't fetched twice) and prepare it to review it.";
+      wrap.append(note);
+    }
 
     download.addEventListener("click", async () => {
       clearError();
@@ -596,7 +633,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       result.hidden = false;
       announce(`Tomcat ${report.version} is downloaded and verified.`);
       result.focus();
-      prepareHost.replaceChildren(renderPrepare(report.version, selectedTarget));
+      prepareHost.replaceChildren(renderPrepare(report.version, selectedTarget, c.services.map((s) => s.name)));
     });
 
     status.textContent = check.targets.some((t) => t.available)
@@ -606,7 +643,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
 
   /** The Prepare step after Download and verify: two checkboxes, the Prepare
    *  button, and the review. Nothing in the XAMPP folder is changed. */
-  function renderPrepare(version: string, target: TomcatTarget | null): HTMLElement {
+  function renderPrepare(version: string, target: TomcatTarget | null, services: string[]): HTMLElement {
     const section = document.createElement("section");
     section.id = "tomcat-prepare-section";
     section.setAttribute("aria-labelledby", "tomcat-prepare-heading");
@@ -668,7 +705,9 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     row.append(prepare);
     const reviewHost = document.createElement("div");
     reviewHost.id = "tomcat-prepare-result";
-    section.append(row, reviewHost);
+    const switchHost = document.createElement("div");
+    switchHost.id = "tomcat-switch-host";
+    section.append(row, reviewHost, switchHost);
 
     const sync = () => {
       tomcatPrepareState.javaxAcknowledged = !!ack?.checked;
@@ -682,6 +721,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       clearError();
       if (javax && !ack?.checked) return;
       reviewHost.replaceChildren();
+      document.getElementById("tomcat-switch-host")?.replaceChildren();
       if (!setBusy(true, `Preparing Tomcat ${version}…`)) return;
       let report: TomcatPrepareReport | null = null;
       let error: string | null = null;
@@ -710,7 +750,41 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
           : `Tomcat ${report.target_version} is prepared but has ${report.blockers.length} problem(s) to fix first.`,
       );
       review.focus();
+      const switchHost = document.getElementById("tomcat-switch-host");
+      if (report.ready && switchHost) {
+        await tomcatSwitch.renderReady(switchHost, {
+          fromVersion: report.from_version,
+          targetVersion: report.target_version,
+          lineChange: report.line_change,
+          javaxConversion: report.javax_conversion,
+          hasOwnApps: report.own_apps.length > 0,
+          javaxAcknowledged: tomcatPrepareState.javaxAcknowledged,
+          serviceNames: services,
+        });
+      } else {
+        switchHost?.replaceChildren();
+      }
     });
+    return section;
+  }
+
+  /** Only the open update's panel, for an install whose tomcat folder is gone. */
+  function renderMissingTomcat(open: TomcatUpdateStatus): HTMLElement {
+    const section = document.createElement("section");
+    section.className = "other-component";
+    section.dataset.component = "tomcat";
+    section.setAttribute("aria-labelledby", "other-heading-tomcat");
+    const heading = document.createElement("h3");
+    heading.id = "other-heading-tomcat";
+    heading.textContent = "Apache Tomcat";
+    const note = document.createElement("p");
+    note.className = "callout warning-notice";
+    note.textContent = "Warning: there's no tomcat folder in your XAMPP folder right now.";
+    const host = document.createElement("div");
+    host.className = "other-update";
+    host.dataset.tomcatUpdate = "1";
+    tomcatSwitch.renderOpen(host, open);
+    section.append(heading, note, host);
     return section;
   }
 
@@ -873,7 +947,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
   }
 
   /** Reads the check and draws a section per component. */
-  async function load(moveFocus: boolean) {
+  async function load(moveFocus: boolean, waitForTomcat = false) {
     const status = $("other-status");
     status.textContent = "Reading the components…";
     try {
@@ -884,7 +958,20 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       const checks = Array.isArray(raw) ? raw : [];
       $("other-admin-needed").hidden = elevated || checks.length === 0;
       const list = $("other-list");
-      list.replaceChildren(...checks.map(renderComponent));
+      pendingFills = [];
+      const sections = checks.map(renderComponent);
+      // A swap that stopped between moving the old Tomcat aside and putting
+      // the new one in place leaves no tomcat folder to detect, but the
+      // update is still open and must be recoverable.
+      if (!checks.some((c) => c.component.id === "tomcat")) {
+        const open = await invoke<TomcatUpdateStatus>("tomcat_update_status").catch(() => null);
+        if (open?.journal || open?.journal_unreadable) sections.push(renderMissingTomcat(open));
+      }
+      list.replaceChildren(...sections);
+      if (waitForTomcat) {
+        await Promise.all(pendingFills);
+        tomcatSwitch.applyFocus();
+      }
       status.textContent = checks.length
         ? `${checks.length} component${checks.length === 1 ? "" : "s"} found in ${xamppRoot}.`
         : "No FileZilla Server, Mercury or Tomcat folder was found in your XAMPP folder.";

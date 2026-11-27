@@ -2767,6 +2767,24 @@ async function offerResumeOnLaunch() {
 
   if (!$("phpmyadmin-app").hidden) return;
 
+  // A Tomcat update that stopped part-way, or is waiting to be finished: found
+  // from the work folder alone, so it's offered even if the settings can't say.
+  const tomcat = records.find((r) => r.file === "tomcat-update-journal.json");
+  if (tomcat && hasXamppRoot) {
+    const finished = tomcat.detail === "switched";
+    const ok = await confirmResume(
+      "Resume Tomcat update?",
+      finished
+        ? "A Tomcat update has switched and is waiting to be finished. Open Update other components to finish it, or to put the old Tomcat back?"
+        : "A Tomcat update didn't finish, and Tomcat may be stopped. Open Update other components to recover it?",
+    );
+    if (ok) {
+      showMode("other", false);
+      await otherComponents.enter();
+      return;
+    }
+  }
+
   // An interrupted Turn off / Turn back on: the same command again finishes it.
   const power = records.find((r) => r.file.startsWith("extra-components"));
   if (power && hasXamppRoot) {

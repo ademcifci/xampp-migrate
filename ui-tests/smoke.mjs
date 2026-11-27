@@ -2674,6 +2674,328 @@ async function testOtherComponents(browser) {
   await page.close();
 }
 
+// The production half of the Tomcat update: Ready to switch, Switching,
+// Finished (roll back, finalize) and Recover.
+async function tomcatSwitchMock(cmd, args, state) {
+  const waitFor = async (key) => {
+    while (!state[key]) await new Promise((r) => setTimeout(r, 30));
+  };
+  const probe = (status = 200) => ({ url: "http://localhost:8080/blog/", status, tomcat_error: false, error: null });
+  const journal = () => state.step ? ({
+    xampp_root: "D:\\xampp", mode: state.noService ? "control_panel" : "service", from_version: "8.5.96", to_version: "9.0.124",
+    from_major: 8, to_major: 9, line_change: true, javax_conversion: false,
+    service: state.noService ? null : { name: "Tomcat9" },
+    previous_dir: "D:\\xampp\\tomcat-previous-8.5.96",
+    failed_dir: state.step === "rolled_back" && state.hadFailure ? "D:\\xampp\\tomcat-failed-9.0.124" : null,
+    auto_rollback: true, step: state.step, verified: null, message: state.message ?? null,
+  }) : null;
+  switch (cmd) {
+    case "get_settings": return {
+      work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+      rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
+      skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+      allow_production_cutover: false, allow_production_readonly_access: false,
+    };
+    case "get_elevation_status": return state.elevated !== false;
+    case "cutover_wizard_list_steps": return [];
+    case "autopilot_get_run": return null;
+    case "plugin:event|listen":
+      if (args.event === "job-progress") state.progressHandler = args.handler;
+      return 1;
+    case "recovery_records":
+      return state.step && state.step !== "rolled_back"
+        ? [{ what: "Tomcat update", file: "tomcat-update-journal.json", detail: state.step }] : [];
+    case "extra_components_detected":
+      return [{ id: "tomcat", name: "Apache Tomcat", folder: "tomcat", version: "8.5.96", status: "end_of_life", note: "x" }];
+    case "extra_components_check":
+      return [{
+        component: { id: "tomcat", name: "Apache Tomcat", folder: "tomcat", version: state.step === "switched" ? "9.0.124" : "8.5.96", status: "end_of_life", note: "x" },
+        services: state.noService ? [] : [{ name: "Tomcat9", start_type: "automatic", running: true }],
+        control_panel_processes: [], autostart: "1", power_journal_state: null, support_warning: null,
+      }];
+    case "tomcat_check": {
+      const java = { path: "C:\\Java\\jdk-17", version: "17.0.9", feature: 17, read_from: "release file" };
+      return {
+        installed: true, line: "8.5",
+        control_panel_java: { key: null, variable: "JAVA_HOME", environment_home: null, java },
+        service_java: [], unseen_java: [],
+        ajp: { state: "absent" }, own_webapps: ["blog"],
+        targets: [
+          { line: "9.0", kind: "newer_line", available: true, refusal: null, java_needed: 8, latest_known: "9.0.124", javax_conversion: false, own_webapps: [], warning: null },
+          { line: "10.1", kind: "newer_line", available: true, refusal: null, java_needed: 11, latest_known: "10.1.62", javax_conversion: true, own_webapps: ["blog"],
+            warning: "Tomcat 10.1 uses the jakarta namespace. Test each app after the update." },
+        ],
+        findings: [],
+      };
+    }
+    case "tomcat_list_versions":
+      return { choices: [{ line: "10.1", version: "10.1.62", pinned: false }, { line: "9.0", version: "9.0.124", pinned: false }], online_error: null };
+    case "tomcat_download":
+      return { version: args.version, zip_name: "x.zip", sha512: "ab".repeat(64), archive_bytes: 1, archive_path: "x", extracted_to: "y" };
+    case "tomcat_prepare": {
+      const javax = args.version.startsWith("10.");
+      return {
+        from_version: "8.5.96", target_version: args.version, line_change: true, javax_conversion: javax,
+        prepared_dir: "D:\\xampp-toolbox-work\\tomcat-prepared\\" + args.version, carried: [], replaced_conf: [],
+        own_apps: [{ name: "blog", entries: ["blog"], destination: javax ? "webapps-javaee" : "webapps", note: null }],
+        review: [], server_xml_mode: "carried", service_script_note: null, java: null, configtest: null,
+        test: { started: true, http_port: 31234, root_status: 200, apps: [], notes: [], logs_saved_to: null },
+        own_apps_not_run_note: null, deploy_own_apps: false, blockers: [], warnings: [], ready: true, report_path: null,
+      };
+    }
+    case "tomcat_update_status":
+      return {
+        xampp_root: "D:\\xampp", error: state.unreadable ? "the Tomcat recovery journal is unreadable" : null,
+        current_version: state.step === "switched" ? "9.0.124" : "8.5.96",
+        previous_dir: "D:\\xampp\\tomcat-previous-8.5.96", journal: state.unreadable ? null : journal(),
+        journal_unreadable: !!state.unreadable, ready_to_switch: [],
+      };
+    case "tomcat_switch": {
+      state.switchArgs = args;
+      state.started = true;
+      if (state.holdSwitch) await waitFor("releaseSwitch");
+      const o = state.outcome ?? "switched";
+      const reason = "Tomcat didn't answer on its port";
+      state.step = o === "switched" ? "switched" : o === "rolled_back" ? "rolled_back" : "tomcat_started";
+      state.message = o === "switched" ? null : reason;
+      state.hadFailure = o === "rolled_back";
+      return {
+        from_version: "8.5.96", to_version: args.version, mode: state.noService ? "control_panel" : "service",
+        service: state.noService ? null : "Tomcat9",
+        outcome: o === "switched" ? { outcome: "switched" } : { outcome: o, reason },
+        root_file_changes: ["xampp-control.ini: the Tomcat entries point at Tomcat9"],
+        service_changes: state.noService ? [] : ["Tomcat8 service replaced by Tomcat9"],
+        baseline: [probe()], after: [probe(o === "switched" ? 200 : 503)],
+        regressions: o === "switched" ? [] : ["http://localhost:8080/blog/ stopped working"],
+        verification: state.noService ? { started: true, http_port: 31999, probes: [probe()], severe: [] } : null,
+        warnings: [], previous_dir: "D:\\xampp\\tomcat-previous-8.5.96", journal: journal(),
+      };
+    }
+    case "tomcat_rollback":
+      state.rollbackArgs = args;
+      if (state.holdRollback) await waitFor("releaseRollback");
+      state.step = "rolled_back"; state.message = null; state.hadFailure = true;
+      return journal();
+    case "tomcat_recover":
+      state.recoverArgs = args;
+      state.step = "rolled_back"; state.hadFailure = true;
+      return { action: "rolled_back", message: "Tomcat 8.5.96 was put back.", rollback: null };
+    case "tomcat_finalize":
+      state.finalizeArgs = args;
+      state.step = null;
+      return {
+        deleted: args.deleteOld ? ["D:\\xampp\\tomcat-previous-8.5.96"] : [],
+        kept: args.deleteOld ? [] : ["D:\\xampp\\tomcat-previous-8.5.96"], journal_archived_to: "x",
+      };
+    default: return null;
+  }
+}
+
+async function tomcatToReady(page, version = "9.0.124") {
+  await page.click("#mode-other");
+  await page.waitForSelector('[id="tomcat-version-' + version + '"]');
+  await page.check('[id="tomcat-version-' + version + '"]');
+  await page.click("#tomcat-download");
+  await page.waitForSelector("#tomcat-prepare");
+  if (version.startsWith("10.")) await page.check("#tomcat-prepare-javax-ack");
+  await page.click("#tomcat-prepare");
+  await page.waitForSelector("#tomcat-switch-run");
+}
+
+const tomcatDialogs = (page) =>
+  page.evaluate(() => window.__invokeLog.filter((c) => c.cmd === "plugin:dialog|message").map((c) => c.args.message));
+
+async function testTomcatSwitch(browser) {
+  console.log("Tomcat switch: ready to switch, switching, finished, roll back, finalize, recover, launch prompt");
+  const newPage = async (state) => {
+    const p = await browser.newPage({ viewport: { width: 1100, height: 1000 } });
+    p.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+    await withMockedTauri(p, tomcatSwitchMock, state);
+    await p.goto(BASE_URL, { waitUntil: "networkidle" });
+    await p.waitForTimeout(300);
+    return p;
+  };
+
+  // Ready to switch, a service, held in the middle.
+  let page = await newPage({ holdSwitch: true });
+  await tomcatToReady(page);
+  check("Ready to switch has its heading", (await page.textContent("#tomcat-switch-heading")) === "Ready to switch");
+  const summary = await page.textContent("#tomcat-switch-summary");
+  check("summary says from and to", summary.includes("8.5.96 to 9.0.124"));
+  check("summary names the service", summary.includes("the Windows service Tomcat9"));
+  check("summary says what the downtime is", summary.includes("Tomcat stops while its folder is swapped; Apache and MariaDB keep running"));
+  check("summary says it is a line change and what changes outside the folder", summary.includes("A change of Tomcat line") && summary.includes("xampp-control.ini and catalina_service.bat") && summary.includes("program and display name"));
+  check("summary says where the old Tomcat is kept", summary.includes("D:\\xampp\\tomcat-previous-8.5.96"));
+  check("no Control Panel note for a service", (await page.$("#tomcat-switch-cp-note")) === null);
+  check("auto-rollback is checked by default", await page.isChecked("#tomcat-switch-auto-rollback"));
+  check("no javax checkbox for 9.0", (await page.$("#tomcat-switch-javax-ack")) === null);
+  check("Switch is disabled before the folder is typed", await page.isDisabled("#tomcat-switch-run"));
+  check("no administrator notice when elevated", await page.isHidden("#tomcat-switch-admin-needed"));
+  await page.fill("#tomcat-switch-confirm", "D:\\xamp");
+  check("Switch stays disabled for a wrong folder", await page.isDisabled("#tomcat-switch-run"));
+  await page.fill("#tomcat-switch-confirm", "d:/XAMPP/");
+  check("Switch is enabled when elevated and the folder matches", await page.isEnabled("#tomcat-switch-run"));
+  await page.uncheck("#tomcat-switch-auto-rollback");
+  await page.click("#tomcat-switch-run");
+  await page.waitForFunction(() => window.__mockState.started);
+  const sw = await page.evaluate(() => window.__mockState.switchArgs);
+  check("switch passes the version, typed folder, javax choice and the auto-rollback value (unchecked here)",
+    sw.version === "9.0.124" && sw.typedPath === "d:/XAMPP/" && sw.autoRollback === false && sw.acceptJavaxConversion === false);
+  check("switching shows its heading and focuses it", (await page.textContent("#tomcat-switching-heading")).includes("Switching to Tomcat 9.0.124") && (await focusedId(page)) === "tomcat-switching-heading");
+  check("progress is a polite status region", (await page.getAttribute("#tomcat-switching-progress", "aria-live")) === "polite" && (await page.getAttribute("#tomcat-switching-progress", "role")) === "status");
+  check("every control is locked while the switch runs", await page.isDisabled("#other-change-mode") && await page.isDisabled("#other-off-tomcat"));
+  const emit = (payload) => page.evaluate((p) => window.__callbacks?.[window.__mockState.progressHandler]?.({ event: "job-progress", id: 1, payload: p }), payload);
+  await emit("Copying the new Tomcat next to the current one (Tomcat keeps running)");
+  check("progress text follows the job", (await page.textContent("#tomcat-switching-progress")).includes("Copying the new Tomcat"));
+  check("Cancel is available before the point of no return", await page.isVisible("#other-cancel") && await page.isEnabled("#other-cancel"));
+  check("no point-of-no-return note yet", await page.isHidden("#tomcat-switching-ponr"));
+  await emit("Stopping the Tomcat9 service");
+  check("Cancel is disabled past the point of no return", await page.isDisabled("#other-cancel"));
+  check("the point of no return is said in words", (await page.textContent("#tomcat-switching-ponr")).includes("Past the point where it can be cancelled"));
+  await page.evaluate(() => (window.__mockState.releaseSwitch = true));
+  await page.waitForSelector("#tomcat-finish");
+  check("Finished panel shows the outcome in words", (await page.textContent("#tomcat-finish-heading")) === "Tomcat 9.0.124 is running.");
+  check("Finished panel gets focus", (await focusedId(page)) === "tomcat-finish");
+  const health = await page.textContent("#tomcat-health");
+  check("health results are text: each URL before and after", health.includes("http://localhost:8080/blog/: before the switch answered 200; after answered 200"));
+  const fin = await page.textContent("#tomcat-finish");
+  check("Finished says where the old Tomcat is kept", fin.includes("Your old Tomcat is kept inD:\\xampp\\tomcat-previous-8.5.96"));
+  check("Finished lists changes outside the folder", fin.includes("xampp-control.ini: the Tomcat entries point at Tomcat9") && fin.includes("Tomcat8 service replaced by Tomcat9"));
+  check("Finished offers Put my old Tomcat back and Finish", await page.isVisible("#tomcat-rollback-run") && await page.isVisible("#tomcat-finalize"));
+  check("Download and Prepare are gone while an update is open", (await page.$("#tomcat-download")) === null);
+  check("keep the old Tomcat is the default", await page.isChecked("#tomcat-finalize-keep") && !(await page.isChecked("#tomcat-finalize-delete")));
+  check("the typed folder is not asked for when keeping", await page.isHidden("#tomcat-finalize-typed") && await page.isEnabled("#tomcat-finalize"));
+  await page.check("#tomcat-finalize-delete");
+  check("deleting asks for the typed folder", await page.isVisible("#tomcat-finalize-confirm"));
+  check("Finish is disabled until the folder is typed", await page.isDisabled("#tomcat-finalize"));
+  await page.fill("#tomcat-finalize-confirm", "D:\\xampp");
+  check("Finish is enabled once the folder matches", await page.isEnabled("#tomcat-finalize"));
+  await page.click("#tomcat-finalize");
+  await page.waitForSelector("#tomcat-finalized");
+  const dialogs = await tomcatDialogs(page);
+  check("deleting asks for confirmation naming the folder", dialogs.some((m) => m.includes("Delete D:\\xampp\\tomcat-previous-8.5.96? This can't be undone.")));
+  const fa = await page.evaluate(() => window.__mockState.finalizeArgs);
+  check("delete passes deleteOld and the typed folder", fa.deleteOld === true && fa.typedPath === "D:\\xampp");
+  check("finishing says what happened and gets focus", (await page.textContent("#tomcat-finalized")).includes("Deleted: D:\\xampp\\tomcat-previous-8.5.96") && (await focusedId(page)) === "tomcat-finalized");
+  check("the page re-read the check after finalizing", await page.evaluate(() => window.__invokeLog.filter((c) => c.cmd === "extra_components_check").length >= 2));
+  await page.close();
+
+  // Keeping, from a switched update found on load.
+  page = await newPage({ step: "switched" });
+  await page.waitForSelector("#tomcat-finish");
+  check("status on load: a switched update shows the Finished panel", (await page.textContent("#tomcat-finish-heading")) === "Tomcat 9.0.124 is running.");
+  check("without this session's report it says the checks aren't available", (await page.textContent("#tomcat-finish-lead")).includes("aren't available in this session"));
+  await page.click("#tomcat-finalize");
+  await page.waitForSelector("#tomcat-finalized");
+  const keepArgs = await page.evaluate(() => window.__mockState.finalizeArgs);
+  check("keep passes deleteOld false and no folder", keepArgs.deleteOld === false && keepArgs.typedPath === null);
+  check("keep says the old Tomcat was kept", (await page.textContent("#tomcat-finalized")).includes("Kept: D:\\xampp\\tomcat-previous-8.5.96"));
+  await page.close();
+
+  // Rolling back from a finished switch.
+  page = await newPage({ step: "switched", holdRollback: true });
+  await page.waitForSelector("#tomcat-rollback-run");
+  check("Put my old Tomcat back is disabled until the folder is typed", await page.isDisabled("#tomcat-rollback-run"));
+  await page.fill("#tomcat-rollback-confirm", "D:\\xampp");
+  await page.click("#tomcat-rollback-run");
+  await page.waitForFunction(() => window.__mockState.rollbackArgs);
+  check("rolling back asks first", (await tomcatDialogs(page)).some((m) => m.includes("Put Tomcat 8.5.96 back?")));
+  check("rolling back passes the typed folder", (await page.evaluate(() => window.__mockState.rollbackArgs.typedPath)) === "D:\\xampp");
+  check("Cancel is hidden during a rollback", await page.isHidden("#other-cancel"));
+  await page.evaluate(() => (window.__mockState.releaseRollback = true));
+  await page.waitForFunction(() => document.querySelector("#tomcat-finish-heading")?.textContent === "Tomcat 8.5.96 was put back.");
+  check("after rolling back the panel says the old Tomcat is back and takes focus", (await focusedId(page)) === "tomcat-finish");
+  check("no second rollback is offered", (await page.$("#tomcat-rollback-run")) === null);
+  await page.close();
+
+  // Outcomes: rolled back automatically, needs rollback.
+  page = await newPage({ outcome: "rolled_back" });
+  await tomcatToReady(page);
+  await page.fill("#tomcat-switch-confirm", "D:\\xampp");
+  await page.click("#tomcat-switch-run");
+  await page.waitForSelector("#tomcat-finish");
+  check("an automatic rollback is stated with its reason", (await page.textContent("#tomcat-finish-lead")).includes("Tomcat 8.5.96 was put back. Tomcat didn't answer on its port."));
+  check("auto-rollback was passed as checked", (await page.evaluate(() => window.__mockState.switchArgs.autoRollback)) === true);
+  check("the failed folder is shown", (await page.textContent("#tomcat-finish-summary")).includes("tomcat-failed-9.0.124"));
+  check("the health results say what stopped", (await page.textContent("#tomcat-health")).includes("after answered 503") && (await page.textContent("#tomcat-health")).includes("Stopped working"));
+  check("a rolled-back update can only be finished", (await page.$("#tomcat-rollback-run")) === null && await page.isVisible("#tomcat-finalize"));
+  await page.close();
+
+  page = await newPage({ outcome: "needs_rollback" });
+  await tomcatToReady(page);
+  await page.fill("#tomcat-switch-confirm", "D:\\xampp");
+  await page.click("#tomcat-switch-run");
+  await page.waitForSelector("#tomcat-finish");
+  check("needs rollback says so in the heading", (await page.textContent("#tomcat-finish-heading")).includes("needs to be rolled back"));
+  check("needs rollback gives the reason", (await page.textContent("#tomcat-finish-lead")).includes("Tomcat didn't answer on its port"));
+  check("needs rollback offers the rollback button", await page.isVisible("#tomcat-rollback-run"));
+  check("needs rollback offers no recover button", (await page.$("#tomcat-recover-run")) === null);
+  await page.close();
+
+  // Not elevated, no service (Control Panel mode), javax acknowledgement.
+  page = await newPage({ elevated: false, noService: true });
+  await tomcatToReady(page, "10.1.62");
+  check("the Control Panel note is shown without a service", (await page.textContent("#tomcat-switch-cp-note")).includes("Start it from the XAMPP Control Panel when you want it."));
+  check("the summary says it starts from the Control Panel", (await page.textContent("#tomcat-switch-summary")).includes("started from the XAMPP Control Panel"));
+  check("the administrator notice and button are shown", await page.isVisible("#tomcat-switch-admin-needed") && await page.isVisible("#tomcat-switch-relaunch"));
+  check("the javax acknowledgement is carried and required", await page.isChecked("#tomcat-switch-javax-ack") && (await page.getAttribute("#tomcat-switch-javax-ack", "aria-required")) === "true");
+  await page.fill("#tomcat-switch-confirm", "D:\\xampp");
+  check("Switch stays disabled when not elevated", await page.isDisabled("#tomcat-switch-run"));
+  await page.close();
+
+  page = await newPage({});
+  await tomcatToReady(page, "10.1.62");
+  await page.fill("#tomcat-switch-confirm", "D:\\xampp");
+  check("Switch is enabled with the acknowledgement carried", await page.isEnabled("#tomcat-switch-run"));
+  await page.uncheck("#tomcat-switch-javax-ack");
+  check("Switch is disabled without the javax acknowledgement", await page.isDisabled("#tomcat-switch-run"));
+  await page.check("#tomcat-switch-javax-ack");
+  await page.click("#tomcat-switch-run");
+  await page.waitForSelector("#tomcat-finish");
+  check("the javax acknowledgement is passed", (await page.evaluate(() => window.__mockState.switchArgs.acceptJavaxConversion)) === true);
+  await page.close();
+
+  // A Control Panel switch shows the app's own start-and-check in words.
+  page = await newPage({ noService: true });
+  await tomcatToReady(page);
+  await page.fill("#tomcat-switch-confirm", "D:\\xampp");
+  await page.click("#tomcat-switch-run");
+  await page.waitForSelector("#tomcat-finish");
+  check("a Control Panel switch says the app started and stopped the new Tomcat", (await page.textContent("#tomcat-health-test")).includes("port 31999") && (await page.textContent("#tomcat-health-test")).includes("then stopped it again"));
+  await page.close();
+
+  // Status on load: stopped part-way shows Recover.
+  page = await newPage({ step: "swapped", message: "Tomcat didn't start" });
+  await page.waitForSelector("#tomcat-recover");
+  check("a stopped update shows the Recover panel", (await page.textContent("#tomcat-recover-heading")) === "An update to Tomcat 9.0.124 didn't finish.");
+  check("Recover explains what it does", (await page.textContent("#tomcat-recover-explain")).includes("puts your previous Tomcat 8.5.96 back, unless the switch had already completed"));
+  check("Recover says where it stopped", (await page.textContent("#tomcat-recover")).includes("after the new Tomcat was put in place"));
+  check("Recover is disabled until the folder is typed", await page.isDisabled("#tomcat-recover-run"));
+  await page.fill("#tomcat-recover-confirm", "D:\\xampp");
+  await page.click("#tomcat-recover-run");
+  await page.waitForSelector("#tomcat-finish");
+  check("Recover calls tomcat_recover with the typed folder", (await page.evaluate(() => window.__mockState.recoverArgs.typedPath)) === "D:\\xampp");
+  check("after recovering the result is shown and focused", (await page.textContent("#tomcat-finish-note")).includes("Recovery: Tomcat 8.5.96 was put back.") && (await focusedId(page)) === "tomcat-finish");
+  await page.close();
+
+  // Launch prompt.
+  page = await newPage({ step: "swapped" });
+  const prompted = await page.evaluate(() =>
+    window.__invokeLog.some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Resume Tomcat update?"));
+  check("an open Tomcat update is offered on launch", prompted);
+  check("the launch prompt opens the Recover panel", await page.isVisible("#other-app") && await page.isVisible("#tomcat-recover-run"));
+  await page.close();
+
+  page = await newPage({ step: "switched" });
+  check("a switched update on launch opens the Finished panel", await page.isVisible("#tomcat-finish") && await page.isVisible("#tomcat-finalize"));
+  await page.close();
+
+  page = await newPage({ unreadable: true, step: "swapped" });
+  await page.waitForTimeout(300);
+  check("an unreadable record is said in words with no actions", (await page.textContent("#tomcat-journal-unreadable")).includes("can't be read") && (await page.$("#tomcat-switch-run")) === null);
+  await page.close();
+}
+
 async function testMariaDbCheck(browser) {
   console.log("MariaDB check: read-only report, targets, blockers, errors, back navigation");
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
@@ -5036,6 +5358,7 @@ async function main() {
       await testKeepDespiteSiteCheck(browser);
       await testPhpCheck(browser);
       await testOtherComponents(browser);
+      await testTomcatSwitch(browser);
       await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);
       await testMariaDbTablespaceRepair(browser);
