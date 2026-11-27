@@ -30,6 +30,7 @@ function allowsEditMenu(target: EventTarget | null): boolean {
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
 import { initPhpMyAdminUpdate } from "./phpmyadmin-update";
 import { initMariaDbUpdate } from "./mariadb-update";
+import { initOtherComponents, refreshOtherComponentsCard } from "./other-components";
 import { initHttps } from "./https";
 import { initSites } from "./sites";
 import { initRecovery, type RecoveryOverview } from "./recovery-copy";
@@ -1601,11 +1602,12 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "parts" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
+type Mode = "choose" | "parts" | "other" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   choose: { app: "mode-app", main: "mode-main" },
   parts: { app: "parts-app", main: "parts-main" },
+  other: { app: "other-app", main: "other-main" },
   mariadb: { app: "mariadb-app", main: "mariadb-main" },
   phpmyadmin: { app: "phpmyadmin-app", main: "phpmyadmin-main" },
   auto: { app: "auto-app", main: "auto-main" },
@@ -1636,6 +1638,7 @@ function showMode(mode: Mode, moveFocus = true) {
   }
   $("skip-link").setAttribute("href", `#${MODE_ROOTS[mode].main}`);
   if (mode === "choose") {
+    void refreshOtherComponentsCard();
     document.title = `What do you want to do? — ${APP_TITLE}`;
     if (moveFocus) ($("mode-title") as HTMLHeadingElement).focus();
   } else if (mode === "parts") {
@@ -1677,6 +1680,7 @@ const phpUpdate = initPhpUpdate({
   },
 });
 
+const otherComponents = initOtherComponents({ changeMode() { showMode("choose"); } });
 const phpMyAdminUpdate = initPhpMyAdminUpdate({ changeMode() { openParts(); } });
 const mariaDbUpdate = initMariaDbUpdate({
   changeMode() { openParts(); },
@@ -1764,6 +1768,12 @@ function initModes() {
   });
   $("mode-advanced").addEventListener("click", () => showMode("advanced"));
   $("mode-parts").addEventListener("click", openParts);
+  $("mode-other").addEventListener("click", () => {
+    showMode("other", false);
+    otherComponents.enter().catch((e) => setStatusMessage(String(e), "error"));
+  });
+  window.addEventListener("toolbox:operation-ended", () => { void refreshOtherComponentsCard(); });
+  window.addEventListener("toolbox:stack-refresh", () => { void refreshOtherComponentsCard(); });
   $("parts-back").addEventListener("click", () => showMode("choose"));
   $("mode-mariadb").addEventListener("click", () => {
     showMode("mariadb");
@@ -2572,6 +2582,7 @@ listen<string>("job-progress", (e) => {
   onJumpJobProgress(e.payload);
   autopilot.onProgress(e.payload);
   phpUpdate.onProgress(e.payload);
+  otherComponents.onProgress(e.payload);
   phpMyAdminUpdate.onProgress(e.payload);
   mariaDbUpdate.onProgress(e.payload);
   https.onProgress(e.payload);
@@ -2604,7 +2615,7 @@ async function offerResumeOnLaunch() {
   const records = await invoke<{ what: string; file: string; detail: string }[]>("recovery_records").then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
   const canCheck = hasXamppRoot || records.length > 0;
   const showRecordsIfUnopened = () => {
-    if (!records.length || !$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden || !$("phpmyadmin-app").hidden) return;
+    if (!records.length || !$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden || !$("phpmyadmin-app").hidden || !$("other-app").hidden) return;
     reportAppError(
       `This work folder has unfinished recovery records: ${records.map((r) => `${r.what} (${r.detail})`).join("; ")}. ` +
         "If no screen opened for them, check Settings: the XAMPP folder must be the install they belong to. Don't delete these files.",
@@ -2755,6 +2766,22 @@ async function offerResumeOnLaunch() {
   }
 
   if (!$("phpmyadmin-app").hidden) return;
+
+  // An interrupted Turn off / Turn back on: the same command again finishes it.
+  const power = records.find((r) => r.file.startsWith("extra-components"));
+  if (power && hasXamppRoot) {
+    const ok = await confirmResume(
+      `Finish "${power.what}"?`,
+      `${power.what} was interrupted, so a Windows service or the Control Panel setting may be half-changed. ` +
+        "Open Update other components to resume it?",
+    );
+    if (ok) {
+      showMode("other", false);
+      await otherComponents.enter();
+      return;
+    }
+  }
+
   if (!hasXamppRoot) {
     showRecordsIfUnopened();
     return;

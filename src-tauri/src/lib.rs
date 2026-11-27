@@ -2,6 +2,7 @@ mod autopilot_commands;
 mod commands;
 mod diagnostic_commands;
 mod elevated_launch;
+mod extra_components_commands;
 mod https_commands;
 mod mariadb_update_commands;
 mod php_update_commands;
@@ -184,6 +185,10 @@ pub fn run() {
             commands::work_root_lock_status,
             commands::break_work_root_lock_cmd,
             autopilot_commands::autopilot_suggest_inputs,
+            extra_components_commands::extra_components_detected,
+            extra_components_commands::extra_components_check,
+            extra_components_commands::extra_components_turn_off,
+            extra_components_commands::extra_components_turn_on,
             php_update_commands::php_check,
             php_update_commands::php_security_note,
             php_update_commands::php_update_status,

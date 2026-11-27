@@ -2,7 +2,8 @@
 //! Toolbox doesn't manage. Detection reads installed files only (no process,
 //! network or command execution), so the current-stack view stays read-only.
 //! `running` is the one exception, used by pre-flight, and it only lists.
-use serde::Serialize;
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -13,10 +14,158 @@ use std::{
 /// "which version" pages). Releases made after this date aren't known.
 pub const RECORDED: &str = "2026-11-27";
 
-const FILEZILLA_CURRENT: (u32, u32, u32) = (1, 12, 6);
-const MERCURY_CURRENT: (u32, u32, u32) = (4, 91, 0);
+const OVERRIDE_FILENAME: &str = "extra-components-support.json";
 const MAX_JAR_BYTES: u64 = 64 * 1024 * 1024;
 const SERVER_INFO_ENTRY: &str = "org/apache/catalina/util/ServerInfo.properties";
+
+/// One release line of one component. The built-in table is
+/// [`builtin_support`]; `extra-components-support.json` in the work folder
+/// (same shape: a JSON array of these) replaces entries line by line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineSupport {
+    /// `filezilla`, `mercury` or `tomcat`.
+    pub component: String,
+    /// FileZilla and Mercury: the major version (`0`, `1`, `4`). Tomcat: the
+    /// line (`9.0`, `10.1`).
+    pub line: String,
+    /// Last day of security support, when one is announced.
+    #[serde(default)]
+    pub end_of_life: Option<NaiveDate>,
+    /// The line has ended, with or without a known date.
+    #[serde(default)]
+    pub ended: bool,
+    /// Newest release of the line known on `recorded`.
+    #[serde(default)]
+    pub latest_known: Option<String>,
+    /// Replaces the generated sentence for an ended line.
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    pub recorded: NaiveDate,
+}
+
+fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(y, m, d).expect("valid built-in date")
+}
+
+/// Recorded 2026-11-27 from the FileZilla Server, Mercury (pmail.com) and
+/// Apache Tomcat download and "which version" pages.
+pub fn builtin_support() -> Vec<LineSupport> {
+    let recorded = date(2026, 11, 27);
+    let entry = |component: &str,
+                 line: &str,
+                 eol: Option<NaiveDate>,
+                 ended: bool,
+                 latest: Option<&str>,
+                 note: Option<&str>,
+                 url: &str| LineSupport {
+        component: component.into(),
+        line: line.into(),
+        end_of_life: eol,
+        ended,
+        latest_known: latest.map(str::to_owned),
+        note: note.map(str::to_owned),
+        source_url: Some(url.into()),
+        recorded,
+    };
+    let fz = "https://filezilla-project.org/download.php?type=server";
+    let mercury = "https://www.pmail.com/downloads_s3.htm";
+    let tomcat = "https://tomcat.apache.org/whichversion.html";
+    vec![
+        entry(
+            "filezilla",
+            "0",
+            None,
+            true,
+            None,
+            Some(
+                "FileZilla Server 0.9 is no longer updated; the project moved to a rewritten 1.x \
+                 line (1.12.6 as of May 2026).",
+            ),
+            fz,
+        ),
+        entry("filezilla", "1", None, false, Some("1.12.6"), None, fz),
+        entry("mercury", "4", None, false, Some("4.91"), None, mercury),
+        entry(
+            "tomcat",
+            "8.5",
+            Some(date(2024, 3, 31)),
+            false,
+            None,
+            None,
+            tomcat,
+        ),
+        entry(
+            "tomcat",
+            "9.0",
+            Some(date(2027, 3, 31)),
+            false,
+            Some("9.0.124"),
+            None,
+            tomcat,
+        ),
+        entry(
+            "tomcat",
+            "10.0",
+            Some(date(2022, 10, 31)),
+            false,
+            None,
+            None,
+            tomcat,
+        ),
+        entry("tomcat", "10.1", None, false, Some("10.1.62"), None, tomcat),
+        entry("tomcat", "11.0", None, false, Some("11.0.29"), None, tomcat),
+    ]
+}
+
+pub fn support_override_path(work_root: &Path) -> PathBuf {
+    work_root.join(OVERRIDE_FILENAME)
+}
+
+/// Why the work folder's override file can't be used, or `None` when it
+/// doesn't exist or parses. The built-in table is used instead and the file
+/// is left as it is.
+pub fn override_problem(work_root: &Path) -> Option<String> {
+    let path = support_override_path(work_root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => return Some(override_message(&path, &e.to_string())),
+    };
+    match serde_json::from_str::<Vec<LineSupport>>(&text) {
+        Ok(_) => None,
+        Err(e) => Some(override_message(&path, &e.to_string())),
+    }
+}
+
+fn override_message(path: &Path, error: &str) -> String {
+    format!(
+        "{} can't be read ({error}); the built-in table recorded {RECORDED} was used instead, and the file was left as it is. Fix it or move it aside.",
+        path.display()
+    )
+}
+
+/// Built-in table with the override file's entries replacing the built-in
+/// entry for the same component and line. An unreadable override is ignored
+/// (see [`override_problem`]) and never rewritten.
+pub fn load_support(work_root: Option<&Path>) -> Vec<LineSupport> {
+    let mut table = builtin_support();
+    let overrides: Vec<LineSupport> = work_root
+        .and_then(|w| std::fs::read_to_string(support_override_path(w)).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    for entry in overrides {
+        match table
+            .iter_mut()
+            .find(|e| e.component == entry.component && e.line == entry.line)
+        {
+            Some(existing) => *existing = entry,
+            None => table.push(entry),
+        }
+    }
+    table
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -120,9 +269,34 @@ fn tomcat_version_from_jar(jar: &Path) -> Option<String> {
         .map(|c| c[1].to_owned())
 }
 
-/// Support status for a component's installed version, from the built-in
-/// data recorded on [`RECORDED`].
-fn classify(id: &str, version: Option<&str>) -> (ExtraStatus, String) {
+fn display_name(id: &str) -> &'static str {
+    match id {
+        "filezilla" => "FileZilla Server",
+        "mercury" => "Mercury",
+        _ => "Tomcat",
+    }
+}
+
+fn day_text(d: NaiveDate) -> String {
+    d.format("%-d %B %Y").to_string()
+}
+
+/// The table's line key for an installed version.
+fn line_key(id: &str, v: (u32, u32, u32)) -> String {
+    match id {
+        "tomcat" => format!("{}.{}", v.0, v.1),
+        _ => v.0.to_string(),
+    }
+}
+
+/// Support status for a component's installed version against `table`, as of
+/// `today`.
+fn classify(
+    id: &str,
+    version: Option<&str>,
+    table: &[LineSupport],
+    today: NaiveDate,
+) -> (ExtraStatus, String) {
     let unreadable = || {
         (
             ExtraStatus::Unknown,
@@ -135,48 +309,52 @@ fn classify(id: &str, version: Option<&str>) -> (ExtraStatus, String) {
     let Some(v) = parse_triplet(text) else {
         return unreadable();
     };
-    match id {
-        "filezilla" if v.0 == 0 => (
+    let name = display_name(id);
+    if id == "tomcat" && (v.0, v.1) < (8, 5) {
+        return (
             ExtraStatus::EndOfLife,
-            "FileZilla Server 0.9 is no longer updated; the project moved to a rewritten 1.x \
-             line (1.12.6 as of May 2026)."
-                .into(),
-        ),
-        "filezilla" if v >= FILEZILLA_CURRENT => (
-            ExtraStatus::Current,
-            format!("FileZilla Server {text} is the current release or newer."),
-        ),
-        "filezilla" => (
-            ExtraStatus::Outdated,
-            format!("FileZilla Server {text} is older than 1.12.6."),
-        ),
-        "mercury" if v >= MERCURY_CURRENT => (
-            ExtraStatus::Current,
-            format!("Mercury {text} is the current release or newer."),
-        ),
-        "mercury" => (
-            ExtraStatus::Outdated,
-            format!("Mercury {text} is older than the current release, 4.91."),
-        ),
-        "tomcat" if (v.0, v.1) <= (8, 5) => (
-            ExtraStatus::EndOfLife,
-            "Tomcat 8.5 reached end of life on 31 March 2024 and gets no security fixes.".into(),
-        ),
-        "tomcat" if (v.0, v.1) == (9, 0) => (
-            ExtraStatus::Outdated,
-            "Tomcat 9.0's support ends on 31 March 2027.".into(),
-        ),
-        "tomcat" if (v.0, v.1) == (10, 0) => (
-            ExtraStatus::EndOfLife,
-            "Tomcat 10.0 reached end of life in October 2022 and gets no security fixes.".into(),
-        ),
-        "tomcat" => (
-            ExtraStatus::Current,
-            format!("Tomcat {}.{} is a supported release line.", v.0, v.1),
-        ),
-        _ => (
+            format!(
+                "Tomcat {}.{} is long past end of life and gets no security fixes.",
+                v.0, v.1
+            ),
+        );
+    }
+    let key = line_key(id, v);
+    let Some(entry) = table.iter().find(|e| e.component == id && e.line == key) else {
+        return (
             ExtraStatus::Unknown,
             "Its support status isn't known.".into(),
+        );
+    };
+    let ended_on = entry.end_of_life.filter(|d| today > *d);
+    if entry.ended || ended_on.is_some() {
+        let note = entry.note.clone().unwrap_or_else(|| match ended_on {
+            Some(d) => format!(
+                "{name} {key} reached end of life on {} and gets no security fixes.",
+                day_text(d)
+            ),
+            None => format!("{name} {key} has reached end of life and gets no security fixes."),
+        });
+        return (ExtraStatus::EndOfLife, note);
+    }
+    let latest = entry.latest_known.as_deref();
+    let behind = latest
+        .and_then(parse_triplet)
+        .is_some_and(|latest| v < latest);
+    if let Some(eol) = entry.end_of_life {
+        return (
+            ExtraStatus::Outdated,
+            format!("{name} {key}'s support ends on {}.", day_text(eol)),
+        );
+    }
+    match (behind, latest) {
+        (true, Some(latest)) => (
+            ExtraStatus::Outdated,
+            format!("{name} {text} is older than the current release, {latest}."),
+        ),
+        _ => (
+            ExtraStatus::Current,
+            format!("{name} {text} is a supported release line."),
         ),
     }
 }
@@ -186,8 +364,10 @@ fn build(
     name: &'static str,
     folder: &'static str,
     version: Option<String>,
+    table: &[LineSupport],
+    today: NaiveDate,
 ) -> ExtraComponent {
-    let (status, note) = classify(id, version.as_deref());
+    let (status, note) = classify(id, version.as_deref(), table, today);
     ExtraComponent {
         id,
         name,
@@ -199,8 +379,20 @@ fn build(
 }
 
 /// The components whose folder exists under `root`, in the order FileZilla,
-/// Mercury, Tomcat. Reads files only.
+/// Mercury, Tomcat, judged against the built-in support data only. Reads
+/// files only.
 pub fn detect(root: &Path) -> Vec<ExtraComponent> {
+    detect_with(root, None)
+}
+
+/// [`detect`] with the work folder's `extra-components-support.json`
+/// override applied (when `work_root` is given and the file is readable).
+pub fn detect_with(root: &Path, work_root: Option<&Path>) -> Vec<ExtraComponent> {
+    let table = load_support(work_root);
+    detect_on(root, &table, chrono::Local::now().date_naive())
+}
+
+fn detect_on(root: &Path, table: &[LineSupport], today: NaiveDate) -> Vec<ExtraComponent> {
     let mut found = Vec::new();
     if root.join("FileZillaFTP").is_dir() {
         let version = exe_version(&root.join("FileZillaFTP").join("FileZilla server.exe"))
@@ -210,6 +402,8 @@ pub fn detect(root: &Path) -> Vec<ExtraComponent> {
             "FileZilla Server",
             "FileZillaFTP",
             version,
+            table,
+            today,
         ));
     }
     if root.join("MercuryMail").is_dir() {
@@ -220,6 +414,8 @@ pub fn detect(root: &Path) -> Vec<ExtraComponent> {
             "Mercury mail server",
             "MercuryMail",
             version,
+            table,
+            today,
         ));
     }
     if root.join("tomcat").is_dir() {
@@ -228,9 +424,85 @@ pub fn detect(root: &Path) -> Vec<ExtraComponent> {
             "Apache Tomcat",
             "tomcat",
             tomcat_version(&root.join("tomcat")),
+            table,
+            today,
         ));
     }
     found
+}
+
+/// The ports Tomcat's `conf\server.xml` declares that matter for telling
+/// whether it is running.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TomcatPorts {
+    /// `<Server port="8005">`, the shutdown port.
+    pub shutdown: Option<u16>,
+    /// The first HTTP `<Connector>` that isn't commented out.
+    pub http: Option<u16>,
+}
+
+fn strip_xml_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        match rest[start + 4..].find("-->") {
+            Some(end) => rest = &rest[start + 4 + end + 3..],
+            // An unterminated comment hides the rest of the file.
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Reads the shutdown and first HTTP connector ports, skipping comments and
+/// `port="-1"`.
+pub fn parse_tomcat_ports(text: &str) -> TomcatPorts {
+    let text = strip_xml_comments(text);
+    let port_attr = regex::Regex::new(r#"\sport\s*=\s*"(\d+)""#).unwrap();
+    let protocol_attr = regex::Regex::new(r#"\sprotocol\s*=\s*"([^"]*)""#).unwrap();
+    let port_of = |tag: &str| {
+        port_attr
+            .captures(tag)
+            .and_then(|c| c[1].parse::<u16>().ok())
+    };
+    let server = regex::Regex::new(r"<Server\b[^>]*>").unwrap();
+    let connector = regex::Regex::new(r"<Connector\b[^>]*>").unwrap();
+    let shutdown = server.find(&text).and_then(|m| port_of(m.as_str()));
+    let http = connector
+        .find_iter(&text)
+        .filter(|m| {
+            protocol_attr
+                .captures(m.as_str())
+                .is_none_or(|c| c[1].to_ascii_uppercase().contains("HTTP"))
+        })
+        .find_map(|m| port_of(m.as_str()));
+    TomcatPorts { shutdown, http }
+}
+
+/// True when something accepts a TCP connection on loopback (IPv4 or IPv6)
+/// within a short timeout. Connects only; nothing is sent.
+pub fn port_answers(port: u16) -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    let timeout = std::time::Duration::from_millis(300);
+    [
+        SocketAddr::from(([127, 0, 0, 1], port)),
+        SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port)),
+    ]
+    .iter()
+    .any(|addr| TcpStream::connect_timeout(addr, timeout).is_ok())
+}
+
+/// The port that answers for a Tomcat in `root`: the shutdown port, else the
+/// first HTTP connector port. `probe` does the connecting (injectable).
+pub fn tomcat_listening_port(root: &Path, probe: &dyn Fn(u16) -> bool) -> Option<u16> {
+    let text = read_small(&root.join("tomcat").join("conf").join("server.xml"))?;
+    let ports = parse_tomcat_ports(&text);
+    [ports.shutdown, ports.http]
+        .into_iter()
+        .flatten()
+        .find(|p| probe(*p))
 }
 
 /// Which of the detected components are running or registered as a Windows
@@ -258,6 +530,13 @@ pub fn running(root: &Path, components: &[ExtraComponent]) -> Vec<RunningExtra> 
                 .collect();
             processes.sort();
             processes.dedup();
+            // A Tomcat started by the Control Panel runs java.exe from the
+            // Java folder, not from tomcat\; its ports give it away.
+            if c.id == "tomcat" && processes.is_empty() {
+                if let Some(port) = tomcat_listening_port(root, &port_answers) {
+                    processes.push(format!("listening on port {port}"));
+                }
+            }
             (!service_names.is_empty() || !processes.is_empty()).then_some(RunningExtra {
                 id: c.id,
                 services: service_names,
@@ -271,6 +550,10 @@ pub fn running(root: &Path, components: &[ExtraComponent]) -> Vec<RunningExtra> 
 mod tests {
     use super::*;
     use std::io::Write;
+
+    fn today() -> NaiveDate {
+        date(2026, 11, 27)
+    }
 
     fn temp_root() -> PathBuf {
         let root =
@@ -332,7 +615,7 @@ mod tests {
             .write_all(b"server.info=Apache Tomcat/9.0.124\nserver.number=9.0.124.0\n")
             .unwrap();
         writer.finish().unwrap();
-        let found = detect(&root);
+        let found = detect_on(&root, &builtin_support(), today());
         assert_eq!(found[0].version.as_deref(), Some("9.0.124"));
         assert_eq!(found[0].status, ExtraStatus::Outdated);
         std::fs::remove_dir_all(root).unwrap();
@@ -347,7 +630,11 @@ mod tests {
         ] {
             let text = mercury_display(stamp.0, stamp.1, stamp.2);
             assert_eq!(text, shown);
-            assert_eq!(classify("mercury", Some(&text)).0, status, "{shown}");
+            assert_eq!(
+                classify("mercury", Some(&text), &builtin_support(), today()).0,
+                status,
+                "{shown}"
+            );
         }
         assert_eq!(mercury_display(4, 63, 0), "4.63");
     }
@@ -366,7 +653,113 @@ mod tests {
             ("tomcat", None, ExtraStatus::Unknown),
         ];
         for (id, version, expected) in cases {
-            assert_eq!(classify(id, version).0, expected, "{id} {version:?}");
+            assert_eq!(
+                classify(id, version, &builtin_support(), today()).0,
+                expected,
+                "{id} {version:?}"
+            );
         }
+    }
+
+    #[test]
+    fn override_replaces_a_line_and_damage_is_reported_not_overwritten() {
+        let work = temp_root();
+        let mut custom = builtin_support()
+            .into_iter()
+            .find(|e| e.component == "tomcat" && e.line == "9.0")
+            .unwrap();
+        custom.latest_known = Some("9.0.200".into());
+        custom.end_of_life = None;
+        std::fs::write(
+            support_override_path(&work),
+            serde_json::to_vec(&[custom]).unwrap(),
+        )
+        .unwrap();
+        let table = load_support(Some(&work));
+        assert_eq!(
+            classify("tomcat", Some("9.0.124"), &table, today()).0,
+            ExtraStatus::Outdated
+        );
+        assert!(classify("tomcat", Some("9.0.124"), &table, today())
+            .1
+            .contains("9.0.200"));
+        assert_eq!(override_problem(&work), None);
+
+        let damaged = b"{ not json";
+        std::fs::write(support_override_path(&work), damaged).unwrap();
+        assert!(override_problem(&work).unwrap().contains("left as it is"));
+        assert_eq!(load_support(Some(&work)), builtin_support());
+        assert_eq!(
+            std::fs::read(support_override_path(&work)).unwrap(),
+            damaged
+        );
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn support_after_eol_date_flips_to_end_of_life() {
+        let later = date(2027, 4, 1);
+        let (status, note) = classify("tomcat", Some("9.0.124"), &builtin_support(), later);
+        assert_eq!(status, ExtraStatus::EndOfLife);
+        assert!(note.contains("31 March 2027"), "{note}");
+        let (status, note) = classify("tomcat", Some("8.5.96"), &builtin_support(), today());
+        assert_eq!(status, ExtraStatus::EndOfLife);
+        assert_eq!(
+            note,
+            "Tomcat 8.5 reached end of life on 31 March 2024 and gets no security fixes."
+        );
+    }
+
+    const STOCK_SERVER_XML: &str = r#"<?xml version="1.0"?>
+<Server port="8005" shutdown="SHUTDOWN">
+  <!-- <Connector port="9999" protocol="HTTP/1.1" /> -->
+  <Service name="Catalina">
+    <Connector port="8080" protocol="HTTP/1.1"
+               connectionTimeout="20000"
+               redirectPort="8443" />
+    <!--
+    <Connector port="8443" protocol="org.apache.coyote.http11.Http11NioProtocol" SSLEnabled="true" />
+    <Connector protocol="AJP/1.3" address="::1" port="8009" redirectPort="8443" />
+    -->
+    <Connector port="-1" protocol="HTTP/1.1" />
+  </Service>
+</Server>"#;
+
+    #[test]
+    fn tomcat_ports_come_from_uncommented_tags_only() {
+        assert_eq!(
+            parse_tomcat_ports(STOCK_SERVER_XML),
+            TomcatPorts {
+                shutdown: Some(8005),
+                http: Some(8080)
+            }
+        );
+        // AJP is never the HTTP port; a disabled shutdown port is ignored.
+        let text = r#"<Server port="-1"><Connector protocol="AJP/1.3" port="8009"/>
+            <Connector port="8081"/></Server>"#;
+        assert_eq!(
+            parse_tomcat_ports(text),
+            TomcatPorts {
+                shutdown: None,
+                http: Some(8081)
+            }
+        );
+        assert_eq!(
+            parse_tomcat_ports("<!-- <Server port=\"1\"> "),
+            TomcatPorts::default()
+        );
+    }
+
+    #[test]
+    fn listening_port_prefers_shutdown_then_http_and_needs_the_file() {
+        let root = temp_root();
+        assert_eq!(tomcat_listening_port(&root, &|_| true), None);
+        let conf = root.join("tomcat").join("conf");
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::write(conf.join("server.xml"), STOCK_SERVER_XML).unwrap();
+        assert_eq!(tomcat_listening_port(&root, &|_| true), Some(8005));
+        assert_eq!(tomcat_listening_port(&root, &|p| p == 8080), Some(8080));
+        assert_eq!(tomcat_listening_port(&root, &|_| false), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

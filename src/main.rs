@@ -171,6 +171,12 @@ enum Commands {
         #[command(subcommand)]
         command: MariaDbCommands,
     },
+    /// FileZilla Server, Mercury and Tomcat: check them, turn one off (stop it,
+    /// disable its service, stop the Control Panel starting it) or back on
+    Other {
+        #[command(subcommand)]
+        command: OtherCommands,
+    },
     /// Read the databases of the install a rollback moved aside, from a copy
     /// in the work folder (the moved-aside folder is only read)
     RecoveryCopy {
@@ -603,6 +609,46 @@ enum PhpMyAdminReleaseCommands {
         version: String,
         #[arg(long)]
         approve: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum OtherCommands {
+    /// Read-only: each detected component's version, support status, Windows
+    /// services (start type, running), programs started from the Control
+    /// Panel and its Autostart setting
+    Check {
+        /// filezilla, mercury or tomcat (default: every one that is installed)
+        #[arg(long)]
+        component: Option<String>,
+        /// Print JSON instead of readable text
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop a component, set its Windows service to Disabled and clear its
+    /// Control Panel Autostart flag. Nothing is deleted. Needs administrator
+    /// rights and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1. Repeat it to finish
+    /// an interrupted run.
+    TurnOff {
+        /// filezilla, mercury or tomcat
+        component: String,
+        /// Required
+        #[arg(long)]
+        approve: bool,
+        /// The XAMPP folder, typed again
+        #[arg(long)]
+        confirm_root: String,
+    },
+    /// Put back what turn-off recorded: start type, running state, Autostart
+    TurnOn {
+        /// filezilla, mercury or tomcat
+        component: String,
+        /// Required
+        #[arg(long)]
+        approve: bool,
+        /// The XAMPP folder, typed again
+        #[arg(long)]
+        confirm_root: String,
     },
 }
 
@@ -1588,6 +1634,64 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             }
         }
+        Commands::Other { command } => match command {
+            OtherCommands::Check { component, json } => {
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                let reports = match &component {
+                    Some(id) => vec![
+                        xampp_toolbox::component_power::check(&root, &work_root, id)?.ok_or_else(
+                            || anyhow::anyhow!("{id} isn't installed in {}", root.display()),
+                        )?,
+                    ],
+                    None => xampp_toolbox::component_power::check_all(&root, &work_root),
+                };
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&reports)?);
+                } else {
+                    print_other_check(&root, &reports);
+                }
+            }
+            OtherCommands::TurnOff {
+                component,
+                approve,
+                confirm_root,
+            } => {
+                if !approve {
+                    anyhow::bail!("this changes the install; re-run with --approve");
+                }
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                let report = xampp_toolbox::component_power::turn_off(
+                    xampp_toolbox::component_power::PowerOptions {
+                        xampp_root: Some(&root),
+                        work_root: &work_root,
+                        id: &component,
+                        typed_root: &confirm_root,
+                        allow_production_writes: production_writes_allowed(approve),
+                    },
+                )?;
+                println!("{}", report.message);
+            }
+            OtherCommands::TurnOn {
+                component,
+                approve,
+                confirm_root,
+            } => {
+                if !approve {
+                    anyhow::bail!("this changes the install; re-run with --approve");
+                }
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                let report = xampp_toolbox::component_power::turn_on(
+                    xampp_toolbox::component_power::PowerOptions {
+                        xampp_root: Some(&root),
+                        work_root: &work_root,
+                        id: &component,
+                        typed_root: &confirm_root,
+                        allow_production_writes: production_writes_allowed(approve),
+                    },
+                )?;
+                println!("{}", report.message);
+            }
+        },
         Commands::MariaDb { command } => match command {
             MariaDbCommands::Check => {
                 let report = xampp_toolbox::mariadb_update::inventory::check(
@@ -2599,6 +2703,58 @@ fn status_label_rehearse(s: &xampp_toolbox::rehearse::CheckStatus) -> &'static s
         CheckStatus::Review => "REVIEW",
         CheckStatus::Blocker => "BLOCK",
         CheckStatus::Info => "INFO",
+    }
+}
+
+fn print_other_check(
+    root: &std::path::Path,
+    reports: &[xampp_toolbox::component_power::ComponentCheck],
+) {
+    println!("XAMPP folder: {}", root.display());
+    if reports.is_empty() {
+        println!("No FileZilla Server, Mercury or Tomcat folder found.");
+    }
+    for r in reports {
+        let c = &r.component;
+        println!();
+        println!(
+            "{}: {}",
+            c.name,
+            c.version.as_deref().unwrap_or("version unknown")
+        );
+        println!("  Support: {:?}. {}", c.status, c.note);
+        if r.services.is_empty() {
+            println!("  Windows service: none registered from {}", c.folder);
+        }
+        for s in &r.services {
+            println!(
+                "  Windows service {}: start type {}, {}",
+                s.name,
+                s.start_type.map_or("unknown", |t| t.label()),
+                match s.running {
+                    Some(true) => "running",
+                    Some(false) => "stopped",
+                    None => "state unknown",
+                }
+            );
+        }
+        for p in &r.control_panel_processes {
+            println!("  Running outside a service (Control Panel): {p}");
+        }
+        println!(
+            "  Starts with the Control Panel: {}",
+            match r.autostart.as_deref() {
+                Some("0") => "no",
+                Some(_) => "yes",
+                None => "not set",
+            }
+        );
+        if let Some(state) = r.power_journal_state {
+            println!("  Turn off record: {state:?}");
+        }
+        if let Some(w) = &r.support_warning {
+            println!("  Warning: {w}");
+        }
     }
 }
 

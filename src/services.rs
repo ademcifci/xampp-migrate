@@ -213,7 +213,7 @@ pub(crate) fn service_runs_from(service: &crate::discover::ServiceInfo, root: &P
 /// spaces (`D:\My Dev\xampp\mysql\bin\mysqld.exe --defaults-file=...`)
 /// still names a program in that folder. Missing it would treat a real
 /// install as a test instance, so this reads up to the first `.exe`.
-fn service_executable_lenient(command: &str) -> Option<PathBuf> {
+pub(crate) fn service_executable_lenient(command: &str) -> Option<PathBuf> {
     let command = command.trim();
     if command.starts_with('"') {
         return service_executable(command);

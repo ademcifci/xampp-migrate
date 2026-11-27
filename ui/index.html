@@ -53,6 +53,14 @@
             </p>
             <button type="button" id="mode-parts" class="secondary">Update part of XAMPP</button>
           </li>
+          <li class="card mode-choice" id="mode-other-card" hidden>
+            <h3>Update other components</h3>
+            <p id="mode-other-text">
+              FileZilla Server, Mercury or Tomcat is in your XAMPP folder. Check how old it is, or
+              turn it off if you don't use it.
+            </p>
+            <button type="button" id="mode-other" class="secondary">Update other components</button>
+          </li>
           <li class="card mode-choice">
             <h3>Local HTTPS</h3>
             <p>
@@ -911,6 +919,51 @@
             <p id="https-job-progress" class="hint"></p>
           </div>
           <p id="https-live" class="sr-only" role="status"></p>
+        </section>
+      </main>
+    </div>
+
+    <!-- Update other components: docs/EXTRA_COMPONENTS_UPDATE_PLAN.md §4 -->
+    <div class="app narrow-app" id="other-app" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <h1 class="brand-title">XAMPP Toolbox</h1>
+          <p class="subtitle">Update other components</p>
+        </div>
+        <button type="button" id="other-change-mode" class="secondary">Change mode</button>
+      </header>
+
+      <main id="other-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="other-title">
+          <h2 id="other-title" class="page-title" tabindex="-1">Update other components</h2>
+
+          <div id="other-error" class="error-summary" tabindex="-1" hidden>
+            <h3 class="error-summary-title">There's a problem</h3>
+            <p id="other-error-text"></p>
+          </div>
+
+          <p class="lead" id="other-lead">
+            Turning a component off stops it, sets its Windows service to Disabled and stops the XAMPP
+            Control Panel starting it. Nothing is deleted. Turn back on puts every setting back.
+          </p>
+          <p id="other-status" class="result-line" role="status"></p>
+
+          <div id="other-admin-needed" class="callout safe-banner" hidden>
+            <p>
+              Turning a component off or on changes a Windows service, so it needs administrator
+              rights. The app restarts as administrator; choose Update other components again.
+            </p>
+            <button type="button" id="other-relaunch" class="secondary">Restart as administrator</button>
+          </div>
+
+          <div id="other-list"></div>
+
+          <div id="other-job-row" class="job-row" hidden>
+            <progress class="operation-progressbar" aria-label="Operation in progress"></progress>
+            <p id="other-job-progress" class="hint"></p>
+            <button type="button" id="other-cancel" class="secondary">Cancel</button>
+          </div>
+          <p id="other-live" class="sr-only" role="status"></p>
         </section>
       </main>
     </div>

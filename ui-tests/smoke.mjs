@@ -2429,6 +2429,114 @@ async function testPhpCheck(browser) {
   await page.close();
 }
 
+async function testOtherComponents(browser) {
+  console.log("Update other components: card visibility, typed-folder gate, turn off and on, refusal");
+  const handler = (cmd, args, state) => {
+    const tomcat = (journal) => ({
+      component: { id: "tomcat", name: "Apache Tomcat", folder: "tomcat", version: "8.5.96", status: "end_of_life",
+        note: "Tomcat 8.5 reached end of life on 31 March 2024 and gets no security fixes." },
+      services: [{ name: "Tomcat8", start_type: journal === "off" ? "disabled" : "automatic_delayed", running: journal !== "off" }],
+      control_panel_processes: [],
+      autostart: journal === "off" ? "0" : "1",
+      power_journal_state: journal,
+      support_warning: null,
+    });
+    switch (cmd) {
+      case "get_settings": return {
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [],
+        backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
+        skip_stage_backup_check: false, service_backup_names: [],
+        allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+      case "get_elevation_status": return true;
+      case "cutover_wizard_list_steps": return [];
+      case "plugin:dialog|ask": return true;
+      case "extra_components_detected":
+        return state.detected ?? [];
+      case "extra_components_check":
+        return [tomcat(state.journal ?? null)];
+      case "extra_components_turn_off":
+        if (state.refuse) throw "Apache Tomcat is running from the XAMPP Control Panel (java.exe). Stop it there first, then turn it off; XAMPP Toolbox doesn't end programs it didn't start.";
+        state.journal = "off";
+        return { id: "tomcat", name: "Apache Tomcat", changed: true, message: "Apache Tomcat is turned off: 1 service(s) stopped and disabled. Nothing was deleted.", state: "off" };
+      case "extra_components_turn_on":
+        state.journal = "on";
+        return { id: "tomcat", name: "Apache Tomcat", changed: true, message: "Apache Tomcat is turned back on: 1 service(s) restored.", state: "on" };
+      default: return null;
+    }
+  };
+
+  // No extras: the card is hidden.
+  let page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, handler, { detected: [] });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  check("card hidden when none of the three folders exists", await page.isHidden("#mode-other-card"));
+  await page.close();
+
+  // One extra: the card shows.
+  page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+  await withMockedTauri(page, handler, {
+    detected: [{ id: "tomcat", name: "Apache Tomcat", folder: "tomcat", version: "8.5.96", status: "end_of_life", note: "x" }],
+  });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  check("card shown when one folder exists", await page.isVisible("#mode-other-card"));
+  check("card names the component", (await page.textContent("#mode-other-text")).includes("Apache Tomcat"));
+  await page.focus("#mode-other");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  check("keyboard Enter opens the page", await page.isVisible("#other-app"));
+  check("focus moves to the heading", (await focusedId(page)) === "other-title");
+  check("page explains what turning off does", (await page.textContent("#other-lead")).includes("Nothing is deleted. Turn back on puts every setting back."));
+  check("component has its own heading", (await page.textContent("#other-heading-tomcat")) === "Apache Tomcat");
+  const summary = await page.textContent('[data-component="tomcat"] dl');
+  check("version, support, services and autostart are listed in words",
+    summary.includes("8.5.96") && summary.includes("End of life") && summary.includes("Tomcat8: Automatic (delayed start), running") && summary.includes("Starts with the Control PanelYes"));
+  check("update placeholder", (await page.textContent(".other-update")).includes("Updates for Apache Tomcat come in a later step."));
+  check("Turn off disabled before typing", await page.isDisabled("#other-off-tomcat"));
+  check("Turn back on disabled when not off", await page.isDisabled("#other-on-tomcat"));
+  await page.fill("#other-confirm-tomcat", "D:\\xamp");
+  check("Turn off still disabled with a wrong folder", await page.isDisabled("#other-off-tomcat"));
+  await page.fill("#other-confirm-tomcat", "d:/XAMPP/");
+  check("Turn off enabled when the folder matches", await page.isEnabled("#other-off-tomcat"));
+  check("Turn back on still disabled", await page.isDisabled("#other-on-tomcat"));
+
+  // Refusal is shown as text.
+  await page.evaluate(() => (window.__mockState.refuse = true));
+  await page.click("#other-off-tomcat");
+  await page.waitForTimeout(300);
+  check("refusal shown in the error summary", (await page.textContent("#other-error-text")).includes("running from the XAMPP Control Panel (java.exe). Stop it there first"));
+  check("focus moves to the error summary", (await focusedId(page)) === "other-error");
+  check("typed folder cleared after the attempt", (await page.inputValue("#other-confirm-tomcat")) === "");
+
+  // Success.
+  await page.evaluate(() => (window.__mockState.refuse = false));
+  await page.fill("#other-confirm-tomcat", "D:\\xampp");
+  await page.click("#other-off-tomcat");
+  await page.waitForTimeout(300);
+  check("error cleared on success", await page.isHidden("#other-error"));
+  check("result message rendered", (await page.textContent("#other-result-tomcat")).includes("is turned off"));
+  check("result gets focus", (await focusedId(page)) === "other-result-tomcat");
+  check("page now shows the service disabled", (await page.textContent('[data-component="tomcat"] dl')).includes("Tomcat8: Disabled, stopped"));
+  check("Turn off not applicable once off", await page.isDisabled("#other-off-tomcat"));
+  await page.fill("#other-confirm-tomcat", "D:\\xampp");
+  check("Turn back on enabled once off and typed", await page.isEnabled("#other-on-tomcat"));
+  await page.click("#other-on-tomcat");
+  await page.waitForTimeout(300);
+  check("turn back on result rendered", (await page.textContent("#other-result-tomcat")).includes("turned back on"));
+  const calls = await page.evaluate(() => window.__invokeLog.filter(c => c.cmd.startsWith("extra_components_turn")).map(c => `${c.cmd}:${c.args.component}`));
+  check("commands called with the component", calls.join() === "extra_components_turn_off:tomcat,extra_components_turn_off:tomcat,extra_components_turn_on:tomcat");
+
+  await page.click("#other-change-mode");
+  await page.waitForTimeout(200);
+  check("Change mode returns to the chooser", await page.isVisible("#mode-app"));
+  await page.close();
+}
+
 async function testMariaDbCheck(browser) {
   console.log("MariaDB check: read-only report, targets, blockers, errors, back navigation");
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
@@ -2993,7 +3101,7 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
     }
   }, {});
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
-  check("first chooser keeps seven cards", (await page.$$("#mode-main .mode-choice")).length === 7);
+  check("first chooser keeps seven cards when no extra component is installed", (await page.$$("#mode-main .mode-choice:not([hidden])")).length === 7);
   await page.click("#mode-parts");
   await page.waitForTimeout(200);
   check("component chooser has three cards", (await page.$$("#parts-main .mode-choice")).length === 3);
@@ -4790,6 +4898,7 @@ async function main() {
       await testAutoRollbackAndRecovery(browser);
       await testKeepDespiteSiteCheck(browser);
       await testPhpCheck(browser);
+      await testOtherComponents(browser);
       await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);
       await testMariaDbTablespaceRepair(browser);

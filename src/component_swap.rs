@@ -151,6 +151,7 @@ pub fn open_records(work: &Path) -> Vec<OpenRecord> {
             });
         }
     }
+    out.extend(crate::component_power::open_records(work));
     if crate::local_config::pending(work) {
         out.push(OpenRecord {
             what: "Local HTTPS or Local domains change".into(),

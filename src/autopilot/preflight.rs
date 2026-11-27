@@ -233,20 +233,29 @@ fn package_mariadb(
 /// out of date, unreadable, running or set up as a service. Read-only.
 fn extra_components_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
     use crate::extra_components as extra;
-    let found = extra::detect(&inputs.production_root);
+    let work = Some(inputs.work_root.as_path());
+    let found = extra::detect_with(&inputs.production_root, work);
     if found.is_empty() {
         return None;
     }
     let staged_root = crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version);
-    let staged = staged_root.is_dir().then(|| extra::detect(&staged_root));
+    let staged = staged_root
+        .is_dir()
+        .then(|| extra::detect_with(&staged_root, work));
     let running = extra::running(&inputs.production_root, &found);
-    let (status, detail) = extra_components_detail(
+    let (mut status, mut detail) = extra_components_detail(
         &found,
         staged
             .as_deref()
             .map(|s| (inputs.staged_version.as_str(), s)),
         &running,
     );
+    if let Some(problem) = extra::override_problem(&inputs.work_root) {
+        if status == CheckStatus::Pass {
+            status = CheckStatus::Warn;
+        }
+        detail = format!("{detail} {problem}");
+    }
     Some(PreflightCheck::new(
         "extra_components",
         "FileZilla, Mercury and Tomcat",
@@ -788,7 +797,7 @@ pub fn component_support_notes(
         .map(|note| {
             format!("{note} Use Update MariaDB only to move to a supported long-term release.")
         });
-    let extras = crate::extra_components::detect(root)
+    let extras = crate::extra_components::detect_with(root, Some(work_root))
         .into_iter()
         .filter(|c| {
             matches!(
