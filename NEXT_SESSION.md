@@ -1,6 +1,6 @@
 # Pick-up notes
 
-## 3.0 in progress: B1–B5 done (Tomcat complete), B6–B8 to do
+## 3.0 in progress: B1–B5 and B7 done (Tomcat and FileZilla complete), B6 and B8 to do
 
 Branch `feature/v3-components` (local only, not pushed), built on
 `feature/extra-components` (2.0.42). The version is still **2.0.42**; B8
@@ -32,12 +32,14 @@ gated before committing: fmt, clippy `-D warnings`, `cargo test`,
 | B3 | `e662761` | Prepare in `<work>\tomcat-prepared\<ver>`: conf carried (patch) or merged (line change), own apps carried (to `webapps-javaee` on 10.1+), XAMPP scripts carried with the service name rewritten; `configtest` through `java.exe Bootstrap`; a `server.xml` fallback with the old ports; a test instance on free ports (own apps opt-in). Real run on a copy: 9.0.124 ready, `/` answered 200 |
 | B4 | `acb128f` | Switch, rollback, recover and finalize (`Component::Tomcat`, `tomcat-update-journal.json`). Line change: `xampp-control.ini [BinaryNames]` and `catalina_service.bat` rewritten with byte backups; the service is **repointed in place** (ImagePath to `tomcat<N>.exe //RS//<name>`, display name, `Options9`). Control Panel mode test-starts the new Tomcat and leaves it stopped. Automatic rollback on regression. Rollback deletes nothing. Administrator rights in both modes. Full-upgrade downgrade warning. Real run on a copy: switch, rollback (byte-identical), switch, finalize |
 | B5 | `731c8a9` | Tomcat GUI: Ready to switch, Switching, Finished, Recover, launch prompt |
+| Fixes | `8077690` | Interrupted-swap detection in the library; the Ready panel rebuilt from the saved prepare report after Restart as administrator; Turn off / Turn back on refuse while an update is open |
+| B7 | `d6475b3` | FileZilla guided migration: 0.9 settings read without password hashes; a private settings copy; a guide written from this install's facts ("turning it off is enough" when FileZilla is unused); a verify that requires `filezilla-server.exe` to hold the FTP port (another program fails with its name and PID). CLI `filezilla check / save-settings / guide / verify`. The real run against `D:\xampp` was correct and wrote nothing there. Gate: 1,312 library tests passed, 0 failed |
 
 Gate at B5: 1,272 library tests passed, 0 failed, 17 ignored; UI smoke
 and packaging passed. `D:\xampp` was never written; real runs used copies
 under `.local-work\v3-b*\fakeroot`.
 
-### Next: B6, B7, B8 (see plan §15)
+### Next: B6 and B8 (see plan §15). B7 is done (`d6475b3`)
 
 - **B6 Mercury:** check; pin (AR-5, an "Unverified first pin" note and
   an optional expected SHA-256); the Inno installer run with
