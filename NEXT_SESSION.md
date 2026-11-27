@@ -233,6 +233,67 @@ repair extensions as jobs with `guard_live_php`.
   it restores the `php.ini` bytes; a mismatched Xdebug DLL is refused
   without an error box.
 
+**Logs in one place.** Every server log in one window, each with a
+count of its recent errors. Lines are split into time, level and
+message, and a timeline shows when things went wrong.
+
+Design notes. This is read-only, so it needs no authorization beyond
+reading the files. It shares the parsing and bounded reading with B8
+item 1 (error-log tail in failure reports), so build that first and
+reuse it.
+- **Sources,** found from the install, not hard-coded:
+  - Apache `ErrorLog` from `httpd.conf` and vhosts (default
+    `apache\logs\error.log`). `access.log` is optional and off by
+    default (large, and holds visitor IPs).
+  - PHP `error_log` from `php.ini`.
+  - MariaDB `log_error` from `my.ini` (default
+    `mysql\data\mysql_error.log`).
+  - Tomcat `logs\catalina.<date>.log` and `localhost.<date>.log`.
+  - Mercury `LOGS\` and the FileZilla 0.9 logs if enabled.
+  - XAMPP Toolbox's own diagnostic log.
+  
+  Missing or unreadable files are listed with the reason, not hidden.
+- **Parsing per format into time, level and message:** Apache 2.4
+  (`[Wed Nov 27 10:00:00.123 2026] [core:error] [pid …]`), PHP
+  (`[27-Nov-2026 10:00:00 Europe/…] PHP Fatal error: …`), MariaDB
+  (`2026-11-27 10:00:00 0 [ERROR] …`) and Tomcat JULI
+  (`27-Nov-2026 10:00:00.000 SEVERE [main] …`).
+  - Unparsed lines attach to the previous entry, which covers stack
+    traces.
+  - Map each format's levels onto one scale: error, warning, notice,
+    info.
+  - Show the file's own time and say which timezone it is in. PHP
+    writes `date.timezone`; others write local time.
+- **Bounded reading:**
+  - Read the last N MB of each file, never the whole of a multi-GB
+    log. Say when older lines were skipped.
+  - Decode text as UTF-8 with an ANSI fallback.
+  - **Follow mode** polls for growth and picks up rotated or truncated
+    files.
+- **Error counts and timeline:**
+  - Each source shows its error and warning counts for the last 24
+    hours (and 7 days).
+  - The timeline is hourly buckets of errors and warnings across all
+    sources. Clicking a bucket filters to it.
+  - It must have a text or table equivalent and a non-colour encoding
+    for level (WCAG). Use the dataviz skill when building it.
+- **Filters:** source, level (a "Problems" preset is errors plus
+  warnings), time range, and text search.
+- **Privacy:** viewing is local. Copy and export go through the
+  diagnostics redaction, since logs can hold passwords in URLs, SQL or
+  paths.
+- **Links from elsewhere:** failure reports (B8 item 1) link to the
+  matching source and time in this window.
+- **CLI:** `logs list`, and
+  `logs show <source> [--level error|warning] [--since 24h] [--grep text]`.
+- **Performance:** parse in a background job, and keep the UI
+  responsive with a 100k-line window.
+
+**Order across the three requests:** "Logs in one place" reuses B8 item
+1 and is read-only, so it is the cheapest and lowest-risk. Then "PHP
+settings and Xdebug", then "Several PHP versions", which changes the
+most.
+
 ### VM checklist additions for 3.0 (nothing here can be proven locally)
 
 - **Turn off / on** against real services: start-type changes including
