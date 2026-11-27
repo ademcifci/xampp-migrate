@@ -5,6 +5,7 @@
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
+import { openHttpUrl } from "./safe-open";
 import { initTomcatSwitch, normalizePath, type TomcatUpdateStatus } from "./tomcat-switch";
 
 type ExtraComponent = {
@@ -37,6 +38,27 @@ type PowerReport = {
   changed: boolean;
   message: string;
   state: PowerState | null;
+};
+
+type FzStep = {
+  id: string;
+  title: string;
+  body: string[];
+  list: string[];
+  done: boolean | null;
+  url: string | null;
+};
+
+type FzGuideView = {
+  in_use: boolean;
+  check: { installed: boolean; ftp_port: number };
+  steps: FzStep[];
+};
+
+type FzVerifyView = {
+  items: { id: string; label: string; ok: boolean; detail: string; required: boolean }[];
+  migrated: boolean;
+  summary: string;
 };
 
 type JavaHome = { path: string; version: string | null; feature: number | null; read_from: string };
@@ -843,6 +865,219 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     return section;
   }
 
+  /** The FileZilla section's guided move to 1.x: the steps, written from this
+   *  install's own check. The app never downloads or installs 1.x. */
+  function renderFileZillaGuide(): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.className = "other-update";
+    wrap.dataset.filezillaGuide = "1";
+    const heading = document.createElement("h4");
+    heading.id = "fz-heading";
+    heading.textContent = "Move to FileZilla Server 1.x";
+    const intro = document.createElement("p");
+    intro.textContent =
+      "FileZilla Server 1.x is a different program from the 0.9 that XAMPP bundles. XAMPP Toolbox can't " +
+      "update 0.9 in place, so this page guides you through moving to 1.x, then checks the result.";
+    const status = document.createElement("p");
+    status.id = "fz-status";
+    status.setAttribute("role", "status");
+    status.textContent = "Reading FileZilla and writing the guide…";
+    const body = document.createElement("div");
+    body.id = "fz-body";
+    wrap.append(heading, intro, status, body);
+    pendingFills.push(
+      fillFileZilla(body, status).catch((e) => {
+        status.textContent = `Couldn't write the guide: ${String(e)}`;
+      }),
+    );
+    return wrap;
+  }
+
+  /** Moves focus to the Turn off control of the FileZilla section. */
+  function focusTurnOff() {
+    const candidates = ["other-confirm-filezilla", "other-off-filezilla", "other-relaunch", "other-heading-filezilla"];
+    for (const id of candidates) {
+      const el = document.getElementById(id) as HTMLElement | null;
+      if (!el || el.closest("[hidden]")) continue;
+      if (id === "other-off-filezilla" && (el as HTMLButtonElement).disabled) continue;
+      el.focus();
+      return;
+    }
+  }
+
+  function renderFzStep(step: FzStep, n: number, view: FzGuideView, host: HTMLElement): HTMLElement {
+    const li = document.createElement("li");
+    li.id = `fz-step-${step.id}`;
+    const h = document.createElement("h5");
+    h.id = `fz-step-${step.id}-title`;
+    h.textContent = step.title;
+    li.append(h);
+    if (step.done !== null) {
+      const state = document.createElement("p");
+      state.className = "fz-state";
+      state.id = `fz-step-${step.id}-state`;
+      state.textContent = `Step ${n}: ${step.done ? "Done" : "To do"}`;
+      li.append(state);
+    }
+    for (const line of step.body) {
+      const p = document.createElement("p");
+      p.textContent = line;
+      li.append(p);
+    }
+    if (step.list.length) {
+      const ul = document.createElement("ul");
+      ul.id = "fz-users";
+      for (const line of step.list) {
+        const item = document.createElement("li");
+        item.textContent = line;
+        ul.append(item);
+      }
+      li.append(ul);
+    }
+    if (step.id === "copy") {
+      const save = document.createElement("button");
+      save.type = "button";
+      save.id = "fz-save-copy";
+      save.className = "secondary";
+      save.textContent = "Save a copy";
+      save.disabled = !view.check.installed;
+      save.addEventListener("click", () => void saveCopy(host).catch((e) => showError(String(e))));
+      li.append(save);
+    }
+    if (step.id === "off" && step.done === false) {
+      const go = document.createElement("button");
+      go.type = "button";
+      go.id = "fz-goto-off";
+      go.className = "secondary";
+      go.textContent = "Go to Turn off";
+      go.addEventListener("click", focusTurnOff);
+      li.append(go);
+    }
+    if (step.id === "download" && step.url) {
+      const url = step.url;
+      const link = document.createElement("a");
+      link.id = "fz-download-link";
+      link.href = url;
+      link.textContent = "Open the FileZilla Server download page (opens in your browser)";
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        void openHttpUrl(url).catch((e) => showError(String(e)));
+      });
+      const p = document.createElement("p");
+      p.append(link);
+      li.append(p);
+    }
+    if (step.id === "check") {
+      const result = document.createElement("div");
+      result.id = "fz-result";
+      result.className = "callout";
+      result.tabIndex = -1;
+      result.hidden = true;
+      const verify = document.createElement("button");
+      verify.type = "button";
+      verify.id = "fz-verify";
+      verify.textContent = "Check the result";
+      verify.addEventListener("click", () => void verifyResult(result).catch((e) => showError(String(e))));
+      li.append(verify, result);
+    }
+    return li;
+  }
+
+  async function fillFileZilla(host: HTMLElement, status: HTMLElement, copyNote?: string) {
+    const view = await invoke<FzGuideView>("filezilla_guide");
+    host.replaceChildren();
+    const list = document.createElement("ol");
+    list.className = "fz-steps";
+    list.id = "fz-steps";
+    view.steps.forEach((step, i) => list.append(renderFzStep(step, i + 1, view, host)));
+    if (view.in_use) {
+      host.append(list);
+    } else {
+      const note = document.createElement("p");
+      note.id = "fz-unused";
+      note.className = "callout safe-banner";
+      note.textContent = "You don't seem to use FileZilla. Turning it off is enough; you don't need 1.x.";
+      const details = document.createElement("details");
+      details.id = "fz-details";
+      details.open = !!copyNote;
+      const summary = document.createElement("summary");
+      summary.textContent = "Show the guide to moving to 1.x anyway";
+      details.append(summary, list);
+      host.append(note, details);
+    }
+    status.textContent = "";
+    if (copyNote) {
+      const done = document.createElement("p");
+      done.id = "fz-copy-result";
+      done.className = "callout safe-banner";
+      done.tabIndex = -1;
+      done.textContent = copyNote;
+      document.getElementById("fz-step-copy")?.append(done);
+      announce(copyNote);
+      done.focus();
+    }
+  }
+
+  async function saveCopy(host: HTMLElement) {
+    clearError();
+    if (!setBusy(true, "Saving a copy of the FileZilla settings…", false)) return;
+    let path: string | null = null;
+    let error: string | null = null;
+    try {
+      path = await invoke<string>("filezilla_save_copy");
+    } catch (e) {
+      error = String(e);
+    } finally {
+      setBusy(false);
+    }
+    if (error) {
+      showError(error);
+      announce(`The copy wasn't saved. ${error}`);
+      return;
+    }
+    const status = document.getElementById("fz-status") ?? document.createElement("p");
+    await fillFileZilla(host, status, `A copy of your FileZilla 0.9 settings is saved in ${path}.`);
+  }
+
+  async function verifyResult(result: HTMLElement) {
+    clearError();
+    if (!setBusy(true, "Checking FileZilla…", false)) return;
+    let view: FzVerifyView | null = null;
+    let error: string | null = null;
+    try {
+      view = await invoke<FzVerifyView>("filezilla_verify");
+    } catch (e) {
+      error = String(e);
+    } finally {
+      setBusy(false);
+    }
+    if (error || !view) {
+      showError(error ?? "The check returned nothing.");
+      announce(`The check didn't run. ${error ?? ""}`);
+      return;
+    }
+    result.replaceChildren();
+    const summary = document.createElement("p");
+    summary.id = "fz-result-summary";
+    const strong = document.createElement("strong");
+    strong.textContent = view.summary;
+    summary.append(strong);
+    const ul = document.createElement("ul");
+    ul.id = "fz-result-items";
+    for (const item of view.items) {
+      const li = document.createElement("li");
+      li.dataset.item = item.id;
+      const state = document.createElement("strong");
+      state.textContent = item.ok ? "Done" : item.required ? "Not yet" : "Not yet (not required)";
+      li.append(state, `: ${item.label}. ${item.detail}`);
+      ul.append(li);
+    }
+    result.append(summary, ul);
+    result.hidden = false;
+    announce(view.summary);
+    result.focus();
+  }
+
   function renderComponent(c: ComponentCheck): HTMLElement {
     const id = c.component.id;
     const section = document.createElement("section");
@@ -1002,6 +1237,10 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
 
     if (id === "tomcat") {
       section.append(renderTomcatUpdate(c));
+      return section;
+    }
+    if (id === "filezilla") {
+      section.append(renderFileZillaGuide());
       return section;
     }
     const update = document.createElement("div");

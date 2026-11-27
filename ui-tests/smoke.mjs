@@ -2674,6 +2674,147 @@ async function testOtherComponents(browser) {
   await page.close();
 }
 
+// The guided move from FileZilla 0.9 to 1.x on the Update other components page.
+async function testFileZillaGuide(browser) {
+  console.log("Update other components: FileZilla guide (unused note, users, save a copy, download link, check the result)");
+  const handler = (cmd, args, state) => {
+    const url = "https://filezilla-project.org/download.php?type=server";
+    const guide = () => {
+      const used = !state.unused;
+      return {
+        in_use: used,
+        check: { installed: true, ftp_port: 21 },
+        steps: [
+          { id: "copy", title: "Save a copy of your FileZilla 0.9 settings",
+            body: [state.saved ? "Done. A copy is saved in D:\\xampp-toolbox-work\\filezilla-migration\\settings-1." : "Not done yet."],
+            list: [], done: !!state.saved, url: null },
+          { id: "off", title: "Turn off FileZilla 0.9",
+            body: ["Turning FileZilla 0.9 off stops it and frees FTP port 21 for 1.x.", used ? "Not done yet. Its service FileZillaServer is running." : "Done. FileZilla 0.9 is turned off."],
+            list: [], done: !used, url: null },
+          { id: "download", title: "Download FileZilla Server 1.x",
+            body: [`Download it from the official page, ${url}.`, "XAMPP Toolbox doesn't download or install it."],
+            list: [], done: null, url },
+          { id: "install", title: "Install it", body: ["Make 1.x listen on FTP port 21."], list: [], done: false, url: null },
+          { id: "users", title: "Bring your users across",
+            body: used
+              ? ["FileZilla 0.9.41 stored passwords in a form 1.x can't use, so set a new password for each user.", "If the import doesn't work, create these users in 1.x yourself. This is what 0.9 had:"]
+              : ["Your FileZilla 0.9 has no users, so there's nothing to import."],
+            list: used ? ["alice: home C:\\ftp\\alice (read, write, delete, create folders, list); also D:\\shared (read, list)."] : [],
+            done: null, url: null },
+          { id: "check", title: "Check the result", body: ["Choose Check the result."], list: [], done: !!state.migrated, url: null },
+        ],
+      };
+    };
+    switch (cmd) {
+      case "get_settings": return {
+        work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+        rollback_root: "", allow_partial_backup: false, backup_databases: [],
+        backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "",
+        skip_stage_backup_check: false, service_backup_names: [],
+        allow_production_cutover: false, allow_production_readonly_access: false,
+      };
+      case "get_elevation_status": return true;
+      case "cutover_wizard_list_steps": return [];
+      case "plugin:dialog|ask": return true;
+      case "plugin:opener|open_url": state.opened = args.url; return null;
+      case "extra_components_detected":
+        return [{ id: "filezilla", name: "FileZilla Server", folder: "FileZillaFTP", version: "0.9.41", status: "end_of_life", note: "x" }];
+      case "extra_components_check":
+        return [{
+          component: { id: "filezilla", name: "FileZilla Server", folder: "FileZillaFTP", version: "0.9.41", status: "end_of_life",
+            note: "FileZilla Server 0.9 is no longer updated." },
+          services: [], control_panel_processes: [], autostart: "0", power_journal_state: null, support_warning: null,
+        }];
+      case "filezilla_guide": return guide();
+      case "filezilla_save_copy":
+        if (state.saveFails) throw "there is no FileZilla Server.xml, so there's nothing to save";
+        state.saved = true;
+        return "D:\\xampp-toolbox-work\\filezilla-migration\\settings-1";
+      case "filezilla_verify":
+        return state.migrated
+          ? { migrated: true, summary: "FileZilla Server 1.x is answering on port 21 and 0.9 is turned off.",
+              items: [
+                { id: "copy", label: "A copy of your FileZilla 0.9 settings is saved", ok: true, detail: "Saved in X.", required: false },
+                { id: "off", label: "FileZilla 0.9 is turned off", ok: true, detail: "It isn't running and isn't set to start.", required: true },
+                { id: "v1", label: "FileZilla Server 1.x is installed and running", ok: true, detail: "The Windows service filezilla-server is running.", required: true },
+                { id: "port", label: "FTP port 21 is answered by FileZilla 1.x", ok: true, detail: "FTP port 21 answers, and it isn't 0.9. Its greeting was: 220 hi", required: true },
+              ] }
+          : { migrated: false, summary: "Not finished yet. Still to do: FileZilla 0.9 is turned off; FileZilla Server 1.x is installed and running.",
+              items: [
+                { id: "off", label: "FileZilla 0.9 is turned off", ok: false, detail: "Its service FileZillaServer is running.", required: true },
+                { id: "v1", label: "FileZilla Server 1.x is installed and running", ok: false, detail: "No FileZilla Server 1.x Windows service was found.", required: true },
+                { id: "settings", label: "FileZilla Server 1.x has its settings folder", ok: false, detail: "No settings folder was found under ProgramData yet.", required: false },
+              ] };
+      default: return null;
+    }
+  };
+  const open = async (state) => {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+    page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+    await withMockedTauri(page, handler, state);
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.waitForTimeout(300);
+    await page.focus("#mode-other");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(500);
+    return page;
+  };
+
+  // Not used: the note comes first and the guide is collapsed.
+  let page = await open({ unused: true });
+  check("FileZilla section has the move heading", (await page.textContent("#fz-heading")) === "Move to FileZilla Server 1.x");
+  check("intro explains 0.9 can't be updated in place", (await page.textContent('[data-filezilla-guide] > p')).includes("XAMPP Toolbox can't update 0.9 in place, so this page guides you through moving to 1.x, then checks the result."));
+  check("the old placeholder is gone", !(await page.textContent("#other-list")).includes("come in a later step"));
+  check("unused note is shown", (await page.textContent("#fz-unused")) === "You don't seem to use FileZilla. Turning it off is enough; you don't need 1.x.");
+  check("the note comes before the guide", await page.evaluate(() => !!(document.getElementById("fz-unused").compareDocumentPosition(document.getElementById("fz-details")) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  check("the guide is collapsed under a disclosure", !(await page.evaluate(() => document.getElementById("fz-details").open)));
+  check("no users: nothing to import", (await page.textContent("#fz-step-users")).includes("Your FileZilla 0.9 has no users, so there's nothing to import."));
+  await page.close();
+
+  // Used: users in words, save a copy, link, check.
+  page = await open({});
+  check("no unused note when FileZilla is in use", (await page.$("#fz-unused")) === null);
+  check("six steps in an ordered list", (await page.$$("ol#fz-steps > li")).length === 6);
+  check("step state is in words", (await page.textContent("#fz-step-copy-state")) === "Step 1: To do" && (await page.textContent("#fz-step-off-state")) === "Step 2: To do");
+  check("user listed with folder permissions in words", (await page.textContent("#fz-users")).includes("alice: home C:\\ftp\\alice (read, write, delete, create folders, list); also D:\\shared (read, list)."));
+  check("password sentence shown", (await page.textContent("#fz-step-users")).includes("set a new password for each user"));
+  check("step 3 says the app doesn't download", (await page.textContent("#fz-step-download")).includes("XAMPP Toolbox doesn't download or install it."));
+
+  await page.click("#fz-goto-off");
+  check("Go to Turn off moves focus to the typed-folder field", (await focusedId(page)) === "other-confirm-filezilla");
+
+  await page.evaluate(() => (window.__mockState.saveFails = true));
+  await page.click("#fz-save-copy");
+  await page.waitForTimeout(300);
+  check("a failed save shows the error summary", (await page.textContent("#other-error-text")).includes("nothing to save"));
+  await page.evaluate(() => (window.__mockState.saveFails = false));
+  await page.click("#fz-save-copy");
+  await page.waitForTimeout(300);
+  check("save copy shows the path", (await page.textContent("#fz-copy-result")).includes("D:\\xampp-toolbox-work\\filezilla-migration\\settings-1"));
+  check("save copy result gets focus", (await focusedId(page)) === "fz-copy-result");
+  check("step 1 is marked Done", (await page.textContent("#fz-step-copy-state")) === "Step 1: Done");
+
+  await page.click("#fz-download-link");
+  await page.waitForTimeout(100);
+  check("download link opens the official page through safe-open", (await page.evaluate(() => window.__mockState.opened)) === "https://filezilla-project.org/download.php?type=server");
+  check("download link keeps its address as href", (await page.getAttribute("#fz-download-link", "href")) === "https://filezilla-project.org/download.php?type=server");
+
+  check("result hidden before checking", await page.isHidden("#fz-result"));
+  await page.click("#fz-verify");
+  await page.waitForTimeout(300);
+  check("check result shows each item as text", (await page.textContent("#fz-result-items")).includes("Not yet: FileZilla 0.9 is turned off. Its service FileZillaServer is running."));
+  check("a non-required item says so", (await page.textContent('[data-item="settings"]')).startsWith("Not yet (not required)"));
+  check("overall line says what is missing", (await page.textContent("#fz-result-summary")).startsWith("Not finished yet. Still to do:"));
+  check("check result gets focus", (await focusedId(page)) === "fz-result");
+  await page.evaluate(() => (window.__mockState.migrated = true));
+  await page.click("#fz-verify");
+  await page.waitForTimeout(300);
+  check("migrated line names the port", (await page.textContent("#fz-result-summary")) === "FileZilla Server 1.x is answering on port 21 and 0.9 is turned off.");
+  check("done items say Done", (await page.textContent('[data-item="port"]')).startsWith("Done: FTP port 21 is answered by FileZilla 1.x"));
+  check("the commands were called", await page.evaluate(() => ["filezilla_guide", "filezilla_save_copy", "filezilla_verify"].every((c) => window.__invokeLog.some((l) => l.cmd === c))));
+  await page.close();
+}
+
 // The production half of the Tomcat update: Ready to switch, Switching,
 // Finished (roll back, finalize) and Recover.
 async function tomcatSwitchMock(cmd, args, state) {
@@ -5397,6 +5538,7 @@ async function main() {
       await testKeepDespiteSiteCheck(browser);
       await testPhpCheck(browser);
       await testOtherComponents(browser);
+      await testFileZillaGuide(browser);
       await testTomcatSwitch(browser);
       await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);

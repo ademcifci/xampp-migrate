@@ -3,6 +3,7 @@ mod commands;
 mod diagnostic_commands;
 mod elevated_launch;
 mod extra_components_commands;
+mod filezilla_commands;
 mod https_commands;
 mod mariadb_update_commands;
 mod php_update_commands;
@@ -190,6 +191,10 @@ pub fn run() {
             extra_components_commands::extra_components_check,
             extra_components_commands::extra_components_turn_off,
             extra_components_commands::extra_components_turn_on,
+            filezilla_commands::filezilla_check,
+            filezilla_commands::filezilla_guide,
+            filezilla_commands::filezilla_save_copy,
+            filezilla_commands::filezilla_verify,
             tomcat_update_commands::tomcat_check,
             tomcat_update_commands::tomcat_list_versions,
             tomcat_update_commands::tomcat_download,

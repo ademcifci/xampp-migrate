@@ -183,6 +183,14 @@ enum Commands {
         #[command(subcommand)]
         command: OtherCommands,
     },
+    /// FileZilla Server: a guided move from XAMPP's 0.9 to 1.x (the app never
+    /// downloads, installs or configures 1.x): check, save a settings copy,
+    /// print the guide, check the result
+    #[command(name = "filezilla")]
+    FileZilla {
+        #[command(subcommand)]
+        command: FileZillaCommands,
+    },
     /// Read the databases of the install a rollback moved aside, from a copy
     /// in the work folder (the moved-aside folder is only read)
     RecoveryCopy {
@@ -616,6 +624,24 @@ enum PhpMyAdminReleaseCommands {
         #[arg(long)]
         approve: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum FileZillaCommands {
+    /// Read-only: FileZilla 0.9 (version, services, settings summary), any
+    /// FileZilla Server 1.x service, and what answers on the FTP port
+    Check {
+        /// Print JSON instead of readable text
+        #[arg(long)]
+        json: bool,
+    },
+    /// Copy 0.9's settings file into a private folder in the work folder
+    /// (it holds password hashes); reads the install, never overwrites
+    SaveSettings,
+    /// Print the numbered steps for moving to FileZilla Server 1.x
+    Guide,
+    /// Check the move: exit 0 when 1.x answers and 0.9 is off, 2 otherwise
+    Verify,
 }
 
 #[derive(Subcommand)]
@@ -1791,6 +1817,65 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 println!("{}", report.message);
             }
         },
+        Commands::FileZilla { command } => {
+            use xampp_toolbox::filezilla_update as fz;
+            let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+            match command {
+                FileZillaCommands::Check { json } => {
+                    let check = fz::check(&root, &work_root)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&check)?);
+                    } else {
+                        print_filezilla_check(&check);
+                    }
+                }
+                FileZillaCommands::SaveSettings => {
+                    let dir = fz::save_settings_copy(&root, &work_root)?;
+                    println!(
+                        "Saved a copy of your FileZilla 0.9 settings in {}.",
+                        dir.display()
+                    );
+                    println!("It holds password hashes, so the folder is private to your account and administrators.");
+                }
+                FileZillaCommands::Guide => {
+                    let check = fz::check(&root, &work_root)?;
+                    if !check.installed {
+                        println!("No FileZillaFTP folder in {}.", root.display());
+                    } else if !check.in_use() {
+                        println!("You don't seem to use FileZilla. Turning it off is enough; you don't need 1.x.");
+                    }
+                    for (i, step) in fz::guide::guide(&check).steps.iter().enumerate() {
+                        println!();
+                        let state = match step.done {
+                            Some(true) => " [Done]",
+                            Some(false) => " [To do]",
+                            None => "",
+                        };
+                        println!("{}. {}{state}", i + 1, step.title);
+                        for line in &step.body {
+                            println!("   {line}");
+                        }
+                        for line in &step.list {
+                            println!("     - {line}");
+                        }
+                    }
+                }
+                FileZillaCommands::Verify => {
+                    let check = fz::check(&root, &work_root)?;
+                    let items = fz::verify::after_check(&check);
+                    for item in &items {
+                        let state = if item.ok { "Done" } else { "Not yet" };
+                        println!("{state}: {}", item.label);
+                        println!("    {}", item.detail);
+                    }
+                    println!();
+                    println!("{}", fz::verify::overall_line(&check, &items));
+                    if !fz::verify::is_migrated(&items) {
+                        diagnostic_exit(2, "FileZilla 1.x is not answering or 0.9 is still on");
+                    }
+                }
+            }
+        }
         Commands::Tomcat { command } => match command {
             TomcatCommands::Check { json } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
@@ -3030,6 +3115,115 @@ fn status_label_rehearse(s: &xampp_toolbox::rehearse::CheckStatus) -> &'static s
         CheckStatus::Review => "REVIEW",
         CheckStatus::Blocker => "BLOCK",
         CheckStatus::Info => "INFO",
+    }
+}
+
+fn print_filezilla_check(c: &xampp_toolbox::filezilla_update::FileZillaCheck) {
+    println!("XAMPP folder: {}", c.xampp_root.display());
+    if !c.installed {
+        println!("FileZilla 0.9: no FileZillaFTP folder");
+    } else {
+        println!(
+            "FileZilla 0.9: {}",
+            c.version.as_deref().unwrap_or("version unknown")
+        );
+        if c.services.is_empty() {
+            println!("  Windows service: none registered from FileZillaFTP");
+        }
+        for s in &c.services {
+            println!(
+                "  Windows service {}: start type {}, {}",
+                s.name,
+                s.start_type.map_or("unknown", |t| t.label()),
+                match s.running {
+                    Some(true) => "running",
+                    Some(false) => "stopped",
+                    None => "state unknown",
+                }
+            );
+        }
+        for p in &c.control_panel_processes {
+            println!("  Running outside a service (Control Panel): {p}");
+        }
+        println!(
+            "  Starts with the Control Panel: {}",
+            match c.autostart.as_deref().map(str::trim) {
+                Some("1") => "yes",
+                Some(_) => "no",
+                None => "not set",
+            }
+        );
+        match (&c.settings, &c.settings_error) {
+            (Some(s), _) => {
+                let ports: Vec<String> = s.ftp_ports.iter().map(u16::to_string).collect();
+                println!(
+                    "  FTP port(s): {}; admin port: {}",
+                    ports.join(", "),
+                    s.admin_port
+                );
+                if s.pasv.on {
+                    println!(
+                        "  Passive ports: {}-{}",
+                        s.pasv.min.map_or("?".into(), |p| p.to_string()),
+                        s.pasv.max.map_or("?".into(), |p| p.to_string())
+                    );
+                }
+                println!("  TLS: {}", if s.ssl.enabled { "on" } else { "off" });
+                println!("  Users: {}; groups: {}", s.users.len(), s.groups.len());
+            }
+            (None, Some(e)) => println!("  Settings: couldn't be read ({e})"),
+            (None, None) => println!("  Settings: no settings file"),
+        }
+    }
+    if c.v1_services.is_empty() {
+        println!("FileZilla Server 1.x: no Windows service found");
+    }
+    for s in &c.v1_services {
+        println!(
+            "FileZilla Server 1.x service {}: start type {}, {}, version {}, {}",
+            s.name,
+            s.start_type.map_or("unknown", |t| t.label()),
+            match s.running {
+                Some(true) => "running",
+                Some(false) => "stopped",
+                None => "state unknown",
+            },
+            s.version.as_deref().unwrap_or("unknown"),
+            s.image_path
+        );
+    }
+    match &c.v1_settings_dir {
+        Some(p) => println!("1.x settings folder: {}", p.display()),
+        None => println!("1.x settings folder: not found"),
+    }
+    match &c.saved_copy {
+        Some(p) => println!("Saved copy of the 0.9 settings: {}", p.display()),
+        None => {
+            println!("Saved copy of the 0.9 settings: none yet (run `filezilla save-settings`)")
+        }
+    }
+    match &c.ftp_banner {
+        Some(b) => println!("FTP port {} answers: {b}", c.ftp_port),
+        None => println!("FTP port {}: nothing answers", c.ftp_port),
+    }
+    match &c.ftp_holder {
+        xampp_toolbox::filezilla_update::verify::PortHolder::Programs(list) => {
+            for p in list {
+                println!(
+                    "FTP port {} is held by PID {} ({})",
+                    c.ftp_port,
+                    p.pid,
+                    p.exe.as_deref().unwrap_or("program not identified")
+                );
+            }
+        }
+        xampp_toolbox::filezilla_update::verify::PortHolder::Unknown => {
+            println!(
+                "FTP port {}: the listening program couldn't be read",
+                c.ftp_port
+            )
+        }
+        xampp_toolbox::filezilla_update::verify::PortHolder::Nobody => {}
     }
 }
 

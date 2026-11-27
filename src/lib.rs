@@ -21,6 +21,7 @@ pub mod elevation;
 pub mod error;
 pub mod extra_components;
 pub mod file_inventory;
+pub mod filezilla_update;
 pub mod hash;
 pub mod health;
 pub mod htdocs_links;
