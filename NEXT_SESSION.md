@@ -173,6 +173,66 @@ PHP-only mode rather than add a second switcher.
   extensions; a line change with a same-line extension carry; crash
   mid-switch; antivirus holding DLLs during the rename.
 
+**PHP settings and Xdebug.** The settings people actually change,
+extensions as checkboxes, and Xdebug installed with one click in the
+build that matches your PHP.
+
+Design notes. Build on what exists: `php_update/extensions.rs`,
+`extension_repair.rs` and `ui/src/php-extensions.ts` already enable and
+repair extensions as jobs with `guard_live_php`.
+- **Settings:** a short, fixed list:
+  - `memory_limit`, `upload_max_filesize`, `post_max_size`,
+    `max_execution_time`, `max_input_time`, `max_input_vars`
+  - `display_errors`, `error_reporting`, `date.timezone`
+  - `opcache.enable`, `opcache.validate_timestamps`
+  
+  Each gets a validated input: sizes like `128M`, numbers in range, a
+  timezone from PHP's list. Warn when `post_max_size` is smaller than
+  `upload_max_filesize`.
+  - Edits go through the existing literal `php.ini` parser, which
+    refuses syntax it can't edit safely (launch gate M8). Edit only the
+    one line, preserving every other byte. Back up `php.ini` first.
+  - Apply means: `php -n -c <new ini> -m` startup test, then `httpd -t`,
+    then an Apache restart with a health check and automatic rollback,
+    the same path as extension changes.
+- **Extensions as checkboxes:** every DLL in the active PHP's `ext\`,
+  with its current state. A DLL that doesn't fit the build (wrong
+  TS/NTS, VC++ version or API) shows as unavailable with the reason
+  (the pass 38 check, with no error box). Changes are batched into one
+  Apply.
+- **Xdebug, one click:**
+  - Pick the DLL matching the active PHP's version, TS/NTS, VC++
+    version and x64. Read these from the active `php.exe` / `php -i`,
+    as the PHP check already does.
+  - Download it from xdebug.org over HTTPS.
+  - R0: does xdebug.org publish a SHA-256 for each Windows DLL? If so,
+    pin against it, as for PHP. If not, it's trust on first use, which
+    needs owner acceptance as a new AR item, like AR-5.
+  - Copy it into `ext\` as `php_xdebug.dll`. Add
+    `zend_extension=xdebug` plus `xdebug.mode=debug`,
+    `xdebug.client_port=9003` and `xdebug.start_with_request=trigger`.
+  - Then the same Apply path. Offer **Remove Xdebug**, which takes the
+    lines out, keeps the DLL until removed, and restarts.
+  - Warn that Xdebug slows every request, and that `mode=debug` should
+    be off on anything reachable from other computers.
+  - A new PHP version from the PHP-only update or the side-by-side
+    feature needs a new Xdebug build. Its prepare step should say so
+    rather than carry an incompatible DLL.
+- **Interactions:**
+  - Refuse while any PHP update journal is open.
+  - Settings and extensions are per installed PHP version once the
+    side-by-side feature exists.
+  - The full upgrade's `php.ini` carry-forward already compares
+    settings, so these edits are carried or shown for review.
+- **CLI:** `php settings show | set <name> <value>`,
+  `php extensions list | enable | disable`,
+  `php xdebug install | remove | status`, with the same authorization
+  as other production writes.
+- **VM:** each setting round-trips; a bad value is refused before
+  restart; Xdebug installs on 8.2 TS x64 and breaks nothing; removing
+  it restores the `php.ini` bytes; a mismatched Xdebug DLL is refused
+  without an error box.
+
 ### VM checklist additions for 3.0 (nothing here can be proven locally)
 
 - **Turn off / on** against real services: start-type changes including
