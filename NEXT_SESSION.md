@@ -1,5 +1,47 @@
 # Pick-up notes
 
+## 2.0.41 built and verified (pass 40 fix)
+
+Source commit: `3d71d62a8106b219b915d2c7100d8a00504c2d5d` (clean, branch
+`audit/pass-30`). Built with `scripts\build-gui-release.ps1`, without
+`-SkipTests` or `-AllowDirty`, using the repo's `target` directory, from `D:\`,
+first attempt. `release-hashes.json` records version 2.0.41, commit `3d71d62`,
+`dirty: false` and `msi_payload_matches_exe: true`. All five hashes were
+recomputed and match. The portable GUI and CLI match `target/release` byte for
+byte, and the CLI reports `xampp-toolbox 2.0.41`. The 2.0.40 files moved to
+`release archive/superseded-2.0.41-20261127-181610/`. Build log:
+`.local-work/release-2.0.41/build.log`. Nothing was pushed, published or
+installed. `scripts\release-status.ps1` reports CURRENT.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.41.exe` | `253BCDF87DD4FF8A15C71D99585D94152811EF2792F63BA06E927B8B98134FEF` |
+| `XAMPP Toolbox_2.0.41_x64_en-US.msi` | `0957F699736504C1654A040137E7B849043C04AB9F782DD127D7C6F8C4E71C4A` |
+| `xampp-toolbox-2.0.41.exe` | `C02AB5377FC42EE55A8046119E706EB92D4F5C18C52667A36CFB803FDE855799` |
+| `XAMPP-Toolbox-2.0.41-x64-setup.exe` | `48FD0081487193A75D8E07A8062878DF24E9E09B930F1AA7E11ACCFCB61A95FC` |
+| `THIRD-PARTY-NOTICES.txt` | `1D1215A7D47CAE98AE31B1A2453D58D95F6787D0BD63C98344C6090FD86F3B1C` |
+
+2.0.40 is superseded by 2.0.41 and is not to be published.
+
+Pass 40 (`docs/PRODUCTION-READINESS-AUDIT-2026-11-27-pass40.md`) audited 2.0.40
+as built and found 1 MEDIUM, fixed in 2.0.41:
+
+- M1: the 2.0.40 ASCII work-folder rule refused the default work folder for
+  accounts whose profile path isn't ASCII. The default now falls back to
+  `%ProgramData%\xampp-toolbox-work\<SID>`, created private, when
+  `%LOCALAPPDATA%\xampp-toolbox-work` isn't ASCII and doesn't exist yet. An
+  existing legacy folder is kept. The refusal names where to change the folder.
+
+Gate (the release build): fmt and clippy clean; 1,130 library tests passed, 0
+failed, 17 ignored; UI smoke and packaging regressions passed.
+
+Next: VM-qualify **2.0.41** instead of 2.0.40, MSI first. It carries all the
+2.0.40 checks below, plus one new check: sign in with a local account named,
+say, `Müller`, install the MSI, check that the app picks
+`%ProgramData%\xampp-toolbox-work\<SID>` with only SYSTEM, Administrators and
+that account in `icacls`, then run a backup and the full-upgrade pre-flight
+with default settings.
+
 ## 2.0.40 built and verified (pass 39 fixes)
 
 Source commit: `3cdae9355d7b94b112bc287ee31567b2d8c3b221` (clean, branch
