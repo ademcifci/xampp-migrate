@@ -308,7 +308,7 @@ fn exe_name(path: &str) -> String {
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-fn live_context<'a>(
+pub(crate) fn live_context<'a>(
     id: &str,
     root: &Path,
     folder: &Path,
@@ -342,6 +342,17 @@ fn live_context<'a>(
         tomcat_port,
         ini_path: root.join(CONTROL_INI),
     })
+}
+
+/// Why Tomcat counts as running from the XAMPP Control Panel (a program
+/// from its folder that no service runs, or an answering port with no
+/// running service), in words for a refusal; `None` when it doesn't. The
+/// same test Turn off applies.
+pub fn tomcat_running_from_control_panel(ctx: &Context) -> Option<String> {
+    if let Some(exe) = foreign_processes(ctx).first() {
+        return Some(format!("it runs {}", exe_name(exe)));
+    }
+    panel_tomcat_port(ctx).map(|port| format!("it answers on port {port}"))
 }
 
 // ---- the check -------------------------------------------------------------

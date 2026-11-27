@@ -73,6 +73,7 @@ pub(crate) fn explicit_xampp_root_setting(state: &AppState) -> Result<PathBuf, S
     let recovering = [
         xampp_toolbox::component_swap::Component::Php,
         xampp_toolbox::component_swap::Component::MariaDb,
+        xampp_toolbox::component_swap::Component::Tomcat,
     ]
     .into_iter()
     .any(|c| xampp_toolbox::component_swap::recovery_root(Some(&path), &work, c).is_ok());

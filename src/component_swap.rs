@@ -39,6 +39,22 @@ pub fn recovery_root(root: Option<&Path>, work: &Path, component: Component) -> 
                 "mysql",
             )
         }
+        Component::Tomcat => {
+            let j = crate::tomcat_update::switch::load_journal(work)?
+                .filter(|j| j.is_open())
+                .ok_or_else(|| {
+                    MigrateError::GateBlocked("no open Tomcat recovery journal".into())
+                })?;
+            (
+                j.xampp_root,
+                vec![
+                    j.previous_dir,
+                    j.incoming_dir,
+                    j.failed_dir.unwrap_or_default(),
+                ],
+                "tomcat",
+            )
+        }
         _ => {
             return Err(MigrateError::GateBlocked(
                 "unsupported recovery component".into(),
@@ -72,6 +88,7 @@ pub enum Component {
     Php,
     PhpMyAdmin,
     MariaDb,
+    Tomcat,
     StorageRepair,
     TablespaceRepair,
 }
@@ -82,16 +99,18 @@ impl Component {
             Self::Php => "php-update-journal.json",
             Self::PhpMyAdmin => "phpmyadmin-update-journal.json",
             Self::MariaDb => "mariadb-update-journal.json",
+            Self::Tomcat => crate::tomcat_update::switch::JOURNAL_FILE,
             Self::StorageRepair => crate::phpmyadmin_update::storage_repair::JOURNAL,
             Self::TablespaceRepair => crate::mariadb_update::tablespaces::JOURNAL_FILE,
         }
     }
 
-    pub fn all() -> [Component; 5] {
+    pub fn all() -> [Component; 6] {
         [
             Component::Php,
             Component::PhpMyAdmin,
             Component::MariaDb,
+            Component::Tomcat,
             Component::StorageRepair,
             Component::TablespaceRepair,
         ]
@@ -127,6 +146,7 @@ pub fn open_records(work: &Path) -> Vec<OpenRecord> {
             Component::Php => "PHP update",
             Component::PhpMyAdmin => "phpMyAdmin update",
             Component::MariaDb => "MariaDB update",
+            Component::Tomcat => "Tomcat update",
             Component::StorageRepair => "phpMyAdmin storage repair",
             Component::TablespaceRepair => "MariaDB tablespace repair",
         };

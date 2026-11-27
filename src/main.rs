@@ -684,6 +684,53 @@ enum TomcatCommands {
         #[arg(long)]
         deploy_own_apps: bool,
     },
+    /// Install a prepared Tomcat: the current folder is kept as
+    /// tomcat-previous-<version>, the service (if any) is repointed on a line
+    /// change, and the pages are checked; a failed check rolls back
+    Switch {
+        /// A prepared version (9.0.124)
+        version: String,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+        /// Tomcat 10 and newer use jakarta: your javax web apps are converted
+        /// when Tomcat starts and some may not work
+        #[arg(long)]
+        accept_javax_conversion: bool,
+        /// On a failed check, stop and leave the journal open instead of
+        /// rolling back
+        #[arg(long)]
+        no_auto_rollback: bool,
+    },
+    /// Put the previous Tomcat back after a switch (finished or not); also
+    /// how an interrupted switch is recovered
+    Rollback {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    /// Finish an interrupted update: a switched one is kept (the service is
+    /// started if it should run), any other is rolled back
+    Recover {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    /// Archive a finished update; deleting the previous Tomcat folder needs
+    /// --delete-old with the folder typed again
+    Finalize {
+        #[arg(long)]
+        delete_old: bool,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: Option<String>,
+    },
+    /// Show the update in progress, if any, and the prepared versions
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -1768,6 +1815,165 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 print_tomcat_prepare(&report);
                 if !report.ready {
                     diagnostic_exit(2, "Tomcat preparation is not ready; inspect its report");
+                }
+            }
+            TomcatCommands::Switch {
+                version,
+                approve,
+                confirm_root,
+                accept_javax_conversion,
+                no_auto_rollback,
+            } => {
+                use xampp_toolbox::tomcat_update::switch;
+                if !approve {
+                    anyhow::bail!("switching Tomcat changes the install; re-run with --approve");
+                }
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
+                let report = switch::run_tomcat_switch(switch::SwitchOptions {
+                    xampp_root: Some(&root),
+                    work_root: &work_root,
+                    version: &version,
+                    auto_rollback: !no_auto_rollback,
+                    accept_javax_conversion,
+                    typed_root: &confirm_root,
+                    allow_production_writes: production_writes_allowed(approve),
+                })?;
+                print_tomcat_switch(&report);
+                match &report.outcome {
+                    switch::SwitchOutcome::Switched => {}
+                    switch::SwitchOutcome::RolledBack { reason } => diagnostic_exit(2, reason),
+                    switch::SwitchOutcome::NeedsRollback { reason } => diagnostic_exit(3, reason),
+                }
+            }
+            TomcatCommands::Rollback {
+                approve,
+                confirm_root,
+            } => {
+                if !approve {
+                    anyhow::bail!("rolling back changes the install; re-run with --approve");
+                }
+                let root = xampp_toolbox::component_swap::recovery_root(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                    xampp_toolbox::component_swap::Component::Tomcat,
+                )?;
+                xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
+                let (journal, report) = xampp_toolbox::tomcat_update::switch::rollback_on(
+                    &xampp_toolbox::tomcat_update::env::LiveEnv::new(),
+                    Some(&root),
+                    &work_root,
+                    &confirm_root,
+                    production_writes_allowed(approve),
+                )?;
+                println!(
+                    "Tomcat {} is back; {} was moved aside.",
+                    journal.from_version, journal.to_version
+                );
+                for line in &report.restored {
+                    println!("  {line}");
+                }
+                if let Some(failed) = &report.failed_dir {
+                    println!(
+                        "The new Tomcat is kept in {} (finalize never deletes it).",
+                        failed.display()
+                    );
+                }
+                println!("Run `tomcat finalize --approve` to close the record.");
+            }
+            TomcatCommands::Recover {
+                approve,
+                confirm_root,
+            } => {
+                if !approve {
+                    anyhow::bail!("recovering changes the install; re-run with --approve");
+                }
+                let root = xampp_toolbox::component_swap::recovery_root(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                    xampp_toolbox::component_swap::Component::Tomcat,
+                )?;
+                xampp_toolbox::component_swap::confirm_typed_root(&confirm_root, &root)?;
+                let report = xampp_toolbox::tomcat_update::switch::recover(
+                    Some(&root),
+                    &work_root,
+                    &confirm_root,
+                    production_writes_allowed(approve),
+                )?;
+                println!("{}", report.message);
+                if let Some(r) = &report.rollback {
+                    for line in &r.restored {
+                        println!("  {line}");
+                    }
+                }
+            }
+            TomcatCommands::Finalize {
+                delete_old,
+                confirm_root,
+                approve,
+            } => {
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                if delete_old {
+                    let typed = confirm_root.as_deref().ok_or_else(|| anyhow::anyhow!(
+                        "deleting the previous Tomcat ends the rollback window; pass --confirm-root <folder>"
+                    ))?;
+                    xampp_toolbox::component_swap::confirm_typed_root(typed, &root)?;
+                }
+                let report = xampp_toolbox::tomcat_update::switch::finalize(
+                    Some(&root),
+                    &work_root,
+                    confirm_root.as_deref(),
+                    delete_old,
+                    production_writes_allowed(approve),
+                )?;
+                for d in &report.deleted {
+                    println!("Deleted {}", d.display());
+                }
+                for k in &report.kept {
+                    println!("Kept {}", k.display());
+                }
+                println!(
+                    "Journal archived to {}",
+                    report.journal_archived_to.display()
+                );
+            }
+            TomcatCommands::Status => {
+                let status = xampp_toolbox::tomcat_update::switch::update_status(
+                    cli.xampp_root.as_deref(),
+                    &work_root,
+                );
+                if let Some(e) = &status.error {
+                    println!("Problem: {e}");
+                }
+                if let Some(v) = &status.current_version {
+                    println!("Installed Tomcat: {v}");
+                }
+                match &status.journal {
+                    Some(j) => {
+                        println!(
+                            "Tomcat {} -> {} in {}: {:?} ({})",
+                            j.from_version,
+                            j.to_version,
+                            j.xampp_root.display(),
+                            j.step,
+                            match j.mode {
+                                xampp_toolbox::tomcat_update::switch::RunMode::Service =>
+                                    "Windows service",
+                                xampp_toolbox::tomcat_update::switch::RunMode::ControlPanel =>
+                                    "Control Panel",
+                            }
+                        );
+                        if let Some(m) = &j.message {
+                            println!("Last message: {m}");
+                        }
+                    }
+                    None => println!("No Tomcat update in progress."),
+                }
+                if !status.ready_to_switch.is_empty() {
+                    println!(
+                        "Prepared and ready to switch: {}",
+                        status.ready_to_switch.join(", ")
+                    );
                 }
             }
             TomcatCommands::Release { command } => match command {
@@ -2988,6 +3194,66 @@ fn print_tomcat_prepare(r: &xampp_toolbox::tomcat_update::prepare::TomcatPrepare
     println!("Ready to switch: {}", if r.ready { "yes" } else { "no" });
     if let Some(p) = &r.report_path {
         println!("Report: {}", p.display());
+    }
+}
+
+fn print_tomcat_switch(r: &xampp_toolbox::tomcat_update::switch::SwitchReport) {
+    use xampp_toolbox::tomcat_update::switch::{RunMode, SwitchOutcome};
+    println!(
+        "Tomcat {} -> {} ({})",
+        r.from_version,
+        r.to_version,
+        match (&r.mode, &r.service) {
+            (RunMode::Service, Some(name)) => format!("Windows service {name}"),
+            _ => "started from the XAMPP Control Panel".to_owned(),
+        }
+    );
+    for c in &r.root_file_changes {
+        println!("  Changed {c}");
+    }
+    for c in &r.service_changes {
+        println!("  Changed service {c}");
+    }
+    if !r.baseline.is_empty() || !r.after.is_empty() {
+        println!(
+            "  Pages answering before: {}, after: {}",
+            xampp_toolbox::tomcat_update::watch::passing_count(&r.baseline),
+            xampp_toolbox::tomcat_update::watch::passing_count(&r.after)
+        );
+    }
+    if let Some(v) = &r.verification {
+        println!(
+            "  Test start of the new Tomcat on port {}: {}",
+            v.http_port.map_or("?".into(), |p| p.to_string()),
+            v.probes
+                .iter()
+                .map(|p| format!("{} -> {}", p.url, p.describe()))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+        for s in &v.severe {
+            println!("  SEVERE: {s}");
+        }
+    }
+    for w in &r.warnings {
+        println!("  Note: {w}");
+    }
+    for g in &r.regressions {
+        println!("  Regression: {g}");
+    }
+    match &r.outcome {
+        SwitchOutcome::Switched => {
+            println!(
+                "Switched. The previous Tomcat is kept in {}.",
+                r.previous_dir.display()
+            );
+            println!("Run `tomcat finalize --delete-old --approve --confirm-root <folder>` once you're happy, or `tomcat rollback --approve --confirm-root <folder>` to go back.");
+        }
+        SwitchOutcome::RolledBack { reason } => println!("Failed and rolled back: {reason}"),
+        SwitchOutcome::NeedsRollback { reason } => {
+            println!("Failed and NOT rolled back: {reason}");
+            println!("Run `tomcat rollback --approve --confirm-root <folder>` to put the previous Tomcat back.");
+        }
     }
 }
 

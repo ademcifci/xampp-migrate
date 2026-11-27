@@ -173,6 +173,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     if let Some(check) = mariadb_downgrade_check(inputs) {
         checks.push(check);
     }
+    if let Some(check) = tomcat_downgrade_check(inputs) {
+        checks.push(check);
+    }
     if let Some(check) = extra_components_check(inputs) {
         checks.push(check);
     }
@@ -845,6 +848,41 @@ pub(crate) fn php_downgrade_message(
     })
 }
 
+/// After a Tomcat-only update, the install's Tomcat can be newer than the one
+/// in the XAMPP being installed. A full upgrade would put Tomcat back.
+fn tomcat_downgrade_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
+    let staged_root = crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version);
+    tomcat_downgrade_message(
+        &inputs.production_root,
+        &staged_root,
+        &inputs.staged_version,
+    )
+    .map(|message| {
+        PreflightCheck::new(
+            "tomcat_downgrade",
+            "Tomcat version after the upgrade",
+            CheckStatus::Warn,
+            message,
+        )
+    })
+}
+
+pub(crate) fn tomcat_downgrade_message(
+    production_root: &Path,
+    staged_root: &Path,
+    xampp_version: &str,
+) -> Option<String> {
+    use crate::component_version::ComponentVersion;
+    let installed = crate::extra_components::tomcat_version(&production_root.join("tomcat"))?;
+    let staged = crate::extra_components::tomcat_version(&staged_root.join("tomcat"))?;
+    (ComponentVersion::parse_release(&staged)? < ComponentVersion::parse_release(&installed)?)
+        .then(|| {
+            format!(
+                "This install runs Tomcat {installed}, but XAMPP {xampp_version} brings Tomcat {staged}, so Tomcat would                  go back to an older version. Upgrade anyway and run Update other components again afterwards, or                  don't upgrade XAMPP."
+            )
+        })
+}
+
 fn audit_check(inputs: &AutopilotInputs, secrets: &Secrets) -> PreflightCheck {
     let password = secrets
         .db_password
@@ -985,6 +1023,40 @@ mod tests {
             "{}",
             check.detail
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_newer_installed_tomcat_than_the_staged_xampps_is_warned_about() {
+        let base = std::env::temp_dir().join(format!(
+            "xampp-tomcat-downgrade-{:016x}",
+            rand::random::<u64>()
+        ));
+        let notes = |root: &Path, version: &str| {
+            std::fs::create_dir_all(root.join("tomcat")).unwrap();
+            std::fs::write(
+                root.join("tomcat").join("RELEASE-NOTES"),
+                format!(
+                    "Apache Tomcat Version {version}
+"
+                ),
+            )
+            .unwrap();
+        };
+        let (installed, staged) = (base.join("installed"), base.join("staged"));
+        notes(&installed, "9.0.124");
+        notes(&staged, "8.5.96");
+        let message = tomcat_downgrade_message(&installed, &staged, "8.2.12").unwrap();
+        assert!(
+            message.contains("runs Tomcat 9.0.124")
+                && message.contains("XAMPP 8.2.12 brings Tomcat 8.5.96")
+                && message.contains("Update other components again"),
+            "{message}"
+        );
+        // Same or newer in the package, or no Tomcat on either side: nothing to say.
+        assert!(tomcat_downgrade_message(&staged, &installed, "9.0.124").is_none());
+        assert!(tomcat_downgrade_message(&installed, &installed, "9.0.124").is_none());
+        assert!(tomcat_downgrade_message(&installed, &base.join("none"), "8.2.12").is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 

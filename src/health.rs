@@ -633,7 +633,7 @@ const MAX_SCANNED_CONFIGS: usize = 200;
 /// wildcards and folders too, followed through the included files), and
 /// `httpd-vhosts.conf`. Sites defined in a conf of the operator's own, such
 /// as `extra/httpd-mysites.conf`, are then probed like any other.
-fn apache_config_files_to_scan(production_root: &Path) -> Vec<PathBuf> {
+pub(crate) fn apache_config_files_to_scan(production_root: &Path) -> Vec<PathBuf> {
     let apache = production_root.join("apache");
     let srvroot = apache.to_string_lossy().replace('\\', "/");
     let mut queue = vec![apache.join("conf").join("httpd.conf")];

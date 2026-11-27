@@ -7,8 +7,14 @@ use std::path::PathBuf;
 use tauri::{AppHandle, State};
 use xampp_toolbox::tomcat_update::inventory::{self, TomcatCheck};
 use xampp_toolbox::tomcat_update::release;
+use xampp_toolbox::tomcat_update::switch::{
+    self, FinalizeReport, RecoverReport, SwitchJournal, SwitchOptions, SwitchReport,
+    TomcatUpdateStatus,
+};
 
-use crate::commands::{explicit_xampp_root_setting, map_err, run_job};
+use crate::commands::{
+    component_allow_production_writes, explicit_xampp_root_setting, map_err, run_job,
+};
 use crate::state::AppState;
 
 /// The read-only check: Java, services, AJP, own web apps, update targets.
@@ -169,6 +175,132 @@ pub async fn tomcat_prepare(
             version: &version,
             deploy_own_apps,
         })
+        .map_err(map_err)
+    })
+    .await
+}
+
+/// What the page needs to choose between "switch", "finished, finalize" and
+/// "unfinished, recover": the update in progress, the prepared versions and
+/// where the current Tomcat will be kept.
+#[tauri::command]
+pub async fn tomcat_update_status(
+    state: State<'_, AppState>,
+) -> Result<TomcatUpdateStatus, String> {
+    let work_root = state.work_root();
+    let root = explicit_xampp_root_setting(&state).ok();
+    tauri::async_runtime::spawn_blocking(move || switch::update_status(root.as_deref(), &work_root))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The folder a typed confirmation has to match: the open update's install,
+/// else the saved XAMPP folder.
+fn install_root(state: &AppState, work_root: &std::path::Path) -> Result<PathBuf, String> {
+    if let Some(j) = switch::load_journal(work_root)
+        .map_err(map_err)?
+        .filter(SwitchJournal::is_open)
+    {
+        return Ok(j.xampp_root);
+    }
+    explicit_xampp_root_setting(state)
+}
+
+/// The switch. The typed folder stands in for the CLI's production opt-in;
+/// it's checked here and not kept. From the moment the service is stopped the
+/// job can't be cancelled: it runs to the end or rolls back.
+#[tauri::command]
+pub async fn tomcat_switch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    typed_path: String,
+    auto_rollback: bool,
+    accept_javax_conversion: bool,
+) -> Result<SwitchReport, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state, &work_root)?;
+    let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
+    run_job(app, &state, move || {
+        switch::run_tomcat_switch(SwitchOptions {
+            xampp_root: Some(&root),
+            work_root: &work_root,
+            version: &version,
+            auto_rollback,
+            accept_javax_conversion,
+            typed_root: &typed_path,
+            allow_production_writes: allow_writes,
+        })
+        .map_err(map_err)
+    })
+    .await
+}
+
+/// Puts the previous Tomcat back, after a finished switch or one that
+/// stopped part-way. Same confirmation as the switch.
+#[tauri::command]
+pub async fn tomcat_rollback(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+) -> Result<SwitchJournal, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state, &work_root)?;
+    let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
+    run_job(app, &state, move || {
+        switch::rollback(Some(&root), &work_root, &typed_path, allow_writes).map_err(map_err)
+    })
+    .await
+}
+
+/// Finishes an interrupted update: one that had switched is kept, any other
+/// is rolled back.
+#[tauri::command]
+pub async fn tomcat_recover(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    typed_path: String,
+) -> Result<RecoverReport, String> {
+    let work_root = state.work_root();
+    let root = install_root(&state, &work_root)?;
+    let allow_writes = component_allow_production_writes(&state, &work_root, &typed_path, &root)?;
+    run_job(app, &state, move || {
+        switch::recover(Some(&root), &work_root, &typed_path, allow_writes).map_err(map_err)
+    })
+    .await
+}
+
+/// Ends the update; with `delete_old`, deletes the previous Tomcat folder
+/// (only one this app made inside the install; a failed folder is never
+/// deleted).
+#[tauri::command]
+pub async fn tomcat_finalize(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    delete_old: bool,
+    typed_path: Option<String>,
+) -> Result<FinalizeReport, String> {
+    let work_root = state.work_root();
+    let root = match switch::load_journal(&work_root).map_err(map_err)? {
+        Some(j) => j.xampp_root,
+        None => return Err("there's no Tomcat update to finalize".into()),
+    };
+    let allowed = delete_old
+        && component_allow_production_writes(
+            &state,
+            &work_root,
+            typed_path.as_deref().unwrap_or(""),
+            &root,
+        )?;
+    let typed = typed_path;
+    run_job(app, &state, move || {
+        switch::finalize(
+            Some(&root),
+            &work_root,
+            typed.as_deref(),
+            delete_old,
+            allowed,
+        )
         .map_err(map_err)
     })
     .await
