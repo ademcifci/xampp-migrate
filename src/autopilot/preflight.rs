@@ -173,6 +173,9 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
     if let Some(check) = mariadb_downgrade_check(inputs) {
         checks.push(check);
     }
+    if let Some(check) = extra_components_check(inputs) {
+        checks.push(check);
+    }
 
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Measuring the current install to estimate disk space");
@@ -223,6 +226,95 @@ fn package_mariadb(
             inputs.archive_path.as_deref(),
         ),
     }
+}
+
+/// FileZilla, Mercury and Tomcat: not managed by XAMPP Toolbox, replaced by
+/// the new XAMPP's copies in a full upgrade. Never fails; warns when any is
+/// out of date, unreadable, running or set up as a service. Read-only.
+fn extra_components_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
+    use crate::extra_components as extra;
+    let found = extra::detect(&inputs.production_root);
+    if found.is_empty() {
+        return None;
+    }
+    let staged_root = crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version);
+    let staged = staged_root.is_dir().then(|| extra::detect(&staged_root));
+    let running = extra::running(&inputs.production_root, &found);
+    let (status, detail) = extra_components_detail(
+        &found,
+        staged
+            .as_deref()
+            .map(|s| (inputs.staged_version.as_str(), s)),
+        &running,
+    );
+    Some(PreflightCheck::new(
+        "extra_components",
+        "FileZilla, Mercury and Tomcat",
+        status,
+        detail,
+    ))
+}
+
+/// Pure builder for [`extra_components_check`], so it can be tested without
+/// services or a staged tree.
+fn extra_components_detail(
+    found: &[crate::extra_components::ExtraComponent],
+    staged: Option<(&str, &[crate::extra_components::ExtraComponent])>,
+    running: &[crate::extra_components::RunningExtra],
+) -> (CheckStatus, String) {
+    use crate::extra_components::ExtraStatus;
+    let mut warn = !running.is_empty();
+    let mut parts = Vec::new();
+    for c in found {
+        warn |= c.status != ExtraStatus::Current;
+        let shown = match &c.version {
+            Some(v) => format!("{} {v}", c.name),
+            None => format!("{} (version unknown)", c.name),
+        };
+        parts.push(format!("{shown}: {}", c.note));
+        if let Some((staged_version, staged_found)) = staged {
+            match staged_found.iter().find(|s| s.id == c.id) {
+                Some(s) => match &s.version {
+                    Some(v) => parts.push(format!(
+                        "After the upgrade it will be {v} (from XAMPP {staged_version})."
+                    )),
+                    None => parts.push(format!(
+                        "XAMPP {staged_version} includes it, but its version couldn't be read."
+                    )),
+                },
+                None => parts.push(format!(
+                    "XAMPP {staged_version} doesn't include it, so its folder is left in the rollback folder."
+                )),
+            }
+        }
+        if let Some(r) = running.iter().find(|r| r.id == c.id) {
+            let what = match (r.processes.is_empty(), r.services.is_empty()) {
+                (false, true) => format!("is running ({})", r.processes.join(", ")),
+                (true, false) => {
+                    format!("is set up as a Windows service ({})", r.services.join(", "))
+                }
+                _ => format!(
+                    "is running ({}) and set up as a Windows service ({})",
+                    r.processes.join(", "),
+                    r.services.join(", ")
+                ),
+            };
+            parts.push(format!(
+                "{} {what}. Close it before upgrading. If you don't use it, set its service to \
+                 Disabled; an out-of-date FTP or mail server shouldn't stay reachable.",
+                c.name
+            ));
+        }
+    }
+    parts.push("XAMPP Toolbox doesn't update these; it only reports them.".into());
+    (
+        if warn {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Pass
+        },
+        parts.join(" "),
+    )
 }
 
 /// Blockers that no choice on the page where a preparation stopped can
@@ -696,7 +788,24 @@ pub fn component_support_notes(
         .map(|note| {
             format!("{note} Use Update MariaDB only to move to a supported long-term release.")
         });
-    php.into_iter().chain(mariadb).collect()
+    let extras = crate::extra_components::detect(root)
+        .into_iter()
+        .filter(|c| {
+            matches!(
+                c.status,
+                crate::extra_components::ExtraStatus::EndOfLife
+                    | crate::extra_components::ExtraStatus::Outdated
+            )
+        })
+        .map(|c| {
+            format!(
+                "{} {} is out of date ({}). XAMPP Toolbox doesn't update it.",
+                c.name,
+                c.version.as_deref().unwrap_or("(version unknown)"),
+                c.note
+            )
+        });
+    php.into_iter().chain(mariadb).chain(extras).collect()
 }
 
 /// After a PHP-only update, the install's PHP can be newer than the XAMPP
@@ -1185,6 +1294,26 @@ mod support_note_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn an_out_of_date_tomcat_gets_a_support_note() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-support-notes-extra-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(root.join("tomcat")).unwrap();
+        std::fs::write(
+            root.join("tomcat").join("RELEASE-NOTES"),
+            "Apache Tomcat Version 8.5.96\n",
+        )
+        .unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        let notes = super::component_support_notes(&root, &root, today);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("Apache Tomcat 8.5.96 is out of date"));
+        assert!(notes[0].ends_with("XAMPP Toolbox doesn't update it."));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn mdb(s: &str) -> crate::mariadb_update::MariaDbVersion {
         crate::mariadb_update::MariaDbVersion::parse_release(s).unwrap()
     }
@@ -1259,5 +1388,135 @@ mod support_note_tests {
             .count();
         assert_eq!(leftovers, 0);
         let _ = std::fs::remove_dir_all(&work);
+    }
+}
+
+#[cfg(test)]
+mod extra_components_tests {
+    use super::*;
+    use crate::extra_components::{ExtraComponent, ExtraStatus, RunningExtra};
+
+    fn comp(
+        id: &'static str,
+        name: &'static str,
+        version: &str,
+        status: ExtraStatus,
+        note: &str,
+    ) -> ExtraComponent {
+        ExtraComponent {
+            id,
+            name,
+            folder: "x",
+            version: Some(version.into()),
+            status,
+            note: note.into(),
+        }
+    }
+
+    #[test]
+    fn nothing_detected_means_no_check() {
+        let root =
+            std::env::temp_dir().join(format!("xampp-extra-none-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&root).unwrap();
+        let inputs = AutopilotInputs {
+            work_root: root.clone(),
+            production_root: root.clone(),
+            rollback_root: root.clone(),
+            staged_version: "8.2.12".into(),
+            archive_path: None,
+            databases: vec![],
+            exclude_databases: vec![],
+            allow_partial_backup: false,
+            wordpress_sites: vec![],
+            preserve_acls: false,
+            keep_test_stack_running: false,
+            rollback_on_http_regression: true,
+            extra_health_urls: vec![],
+            accept_weak_baseline: false,
+        };
+        assert!(extra_components_check(&inputs).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_end_of_life_tomcat_warns_with_its_note() {
+        let tomcat = comp(
+            "tomcat",
+            "Apache Tomcat",
+            "8.5.96",
+            ExtraStatus::EndOfLife,
+            "Tomcat 8.5 reached end of life on 31 March 2024 and gets no security fixes.",
+        );
+        let (status, detail) = extra_components_detail(&[tomcat], None, &[]);
+        assert_eq!(status, CheckStatus::Warn);
+        assert!(detail.contains("Apache Tomcat 8.5.96: Tomcat 8.5 reached end of life"));
+        assert!(detail.ends_with("XAMPP Toolbox doesn't update these; it only reports them."));
+    }
+
+    #[test]
+    fn a_running_filezilla_warns_and_names_its_service() {
+        let fz = comp(
+            "filezilla",
+            "FileZilla Server",
+            "1.12.6",
+            ExtraStatus::Current,
+            "ok.",
+        );
+        let running = [RunningExtra {
+            id: "filezilla",
+            services: vec!["FileZilla Server".into()],
+            processes: vec![],
+        }];
+        let (status, detail) = extra_components_detail(&[fz], None, &running);
+        assert_eq!(status, CheckStatus::Warn);
+        assert!(detail.contains(
+            "FileZilla Server is set up as a Windows service (FileZilla Server). Close it"
+        ));
+        assert!(!detail.contains("no process found"));
+        for (processes, services, expected) in [
+            (vec!["FileZilla server.exe"], vec![], "FileZilla Server is running (FileZilla server.exe). Close it"),
+            (vec!["FileZilla server.exe"], vec!["FileZilla Server"], "is running (FileZilla server.exe) and set up as a Windows service (FileZilla Server). Close it"),
+        ] {
+            let running = [RunningExtra {
+                id: "filezilla",
+                services: services.into_iter().map(String::from).collect(),
+                processes: processes.into_iter().map(String::from).collect(),
+            }];
+            let fz = comp("filezilla", "FileZilla Server", "1.12.6", ExtraStatus::Current, "ok.");
+            let (_, detail) = extra_components_detail(&[fz], None, &running);
+            assert!(detail.contains(expected), "{detail}");
+        }
+    }
+
+    #[test]
+    fn all_current_and_idle_passes_and_staged_versions_are_reported() {
+        let fz = comp(
+            "filezilla",
+            "FileZilla Server",
+            "1.12.6",
+            ExtraStatus::Current,
+            "ok.",
+        );
+        let mercury = comp(
+            "mercury",
+            "Mercury mail server",
+            "4.91",
+            ExtraStatus::Current,
+            "ok.",
+        );
+        let staged = [comp(
+            "filezilla",
+            "FileZilla Server",
+            "0.9.41",
+            ExtraStatus::EndOfLife,
+            "old.",
+        )];
+        let (status, detail) =
+            extra_components_detail(&[fz, mercury], Some(("8.2.12", &staged)), &[]);
+        assert_eq!(status, CheckStatus::Pass);
+        assert!(detail.contains("After the upgrade it will be 0.9.41 (from XAMPP 8.2.12)."));
+        assert!(detail.contains(
+            "XAMPP 8.2.12 doesn't include it, so its folder is left in the rollback folder."
+        ));
     }
 }

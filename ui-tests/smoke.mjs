@@ -4375,7 +4375,7 @@ async function testLocalConfigurationRecovery(browser) {
 async function testCurrentStackFooter(browser) {
   console.log("Current stack: shared footer, installed versions and refresh after operations/settings");
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
-  await withMockedTauri(page, sitesMock, { stackSnapshot: { root: "D:\\xampp", xampp: "8.2.0", php: "8.2.35", mariadb: "10.11.19", phpmyadmin: "5.2.3" } });
+  await withMockedTauri(page, sitesMock, { stackSnapshot: { root: "D:\\xampp", xampp: "8.2.0", php: "8.2.35", mariadb: "10.11.19", phpmyadmin: "5.2.3", extras: [] } });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.locator("#current-stack-php").filter({ hasText: "8.2.35" }).waitFor();
   check("panel is beside app identity and shows actual component versions", (await page.textContent("#app-version-status")).includes("v2.0.0") && (await page.textContent("#current-stack-xampp")) === "8.2.0" && (await page.textContent("#current-stack-mariadb")) === "10.11.19" && (await page.textContent("#current-stack-phpmyadmin")) === "5.2.3");
@@ -4409,6 +4409,19 @@ async function testCurrentStackFooter(browser) {
   await page.waitForTimeout(100);
   check("settings changes replace the folder and ignore an older in-flight snapshot", (await page.textContent("#current-stack-root")) === "E:\\xampp" && (await page.textContent("#current-stack-php")) === "8.4.1");
   check("missing metadata is not presented as an installed version", (await page.textContent("#current-stack-phpmyadmin")) === "Not detected");
+  check("no extras: neither an extra row nor the extras hint is shown", await page.isHidden("#current-stack-extras") && await page.isHidden("#current-stack-extras-hint"));
+  await page.evaluate(() => {
+    window.__mockState.stackSnapshot = { ...window.__mockState.stackSnapshot, extras: [{ id: "tomcat", name: "Apache Tomcat", folder: "tomcat", version: "8.5.96", status: "end_of_life", note: "Tomcat 8.5 reached end of life on 31 March 2024 and gets no security fixes." }] };
+    window.dispatchEvent(new Event("toolbox:stack-refresh"));
+  });
+  await page.locator("#current-stack-extras li").filter({ hasText: "Apache Tomcat" }).waitFor();
+  check("an end-of-life Tomcat shows its row text and the hint", (await page.textContent("#current-stack-extras")).includes("Apache Tomcat — Installed: 8.5.96. Not managed by XAMPP Toolbox. Tomcat 8.5 reached end of life") && await page.isVisible("#current-stack-extras-hint") && (await page.textContent("#current-stack-extras-hint")).includes("doesn't update FileZilla, Mercury or Tomcat"));
+  await page.evaluate(() => {
+    window.__mockState.stackSnapshot = { ...window.__mockState.stackSnapshot, extras: [] };
+    window.dispatchEvent(new Event("toolbox:stack-refresh"));
+  });
+  await page.locator("#current-stack-extras").waitFor({ state: "hidden" });
+  check("extras: [] renders neither the row nor the hint", await page.isHidden("#current-stack-extras-hint") && (await page.locator("#current-stack-extras li").count()) === 0);
   await page.setViewportSize({ width: 600, height: 600 });
   await page.locator("#current-stack").screenshot({ path: ".local-work/current-stack-footer-600.png" });
   check("small-window stack panel stays within the viewport", await page.locator("#current-stack").evaluate(el => el.getBoundingClientRect().right <= window.innerWidth));

@@ -1,11 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { operationInProgress } from "./operation-lock";
 
-type Stack = { root: string; xampp: string | null; php: string | null; mariadb: string | null; phpmyadmin: string | null };
+type Extra = { id: string; name: string; version: string | null; status: "end_of_life" | "outdated" | "current" | "unknown"; note: string };
+type Stack = { root: string; xampp: string | null; php: string | null; mariadb: string | null; phpmyadmin: string | null; extras?: Extra[] };
 
 export function initCurrentStack() {
   const note = document.getElementById("current-stack-note")!;
   const root = document.getElementById("current-stack-root")!;
+  const extrasList = document.getElementById("current-stack-extras")!;
+  const extrasHint = document.getElementById("current-stack-extras-hint")!;
   let request = 0;
   let timer: number | undefined;
   const clear = () => {
@@ -14,6 +17,20 @@ export function initCurrentStack() {
     }
     root.textContent = "";
     root.hidden = true;
+    extrasList.replaceChildren();
+    extrasList.hidden = true;
+    extrasHint.hidden = true;
+  };
+  // Status is plain text in each row (the note), never colour alone.
+  const showExtras = (extras: Extra[]) => {
+    for (const extra of extras) {
+      const item = document.createElement("li");
+      const version = extra.version ? extra.version : "version unknown";
+      item.textContent = `${extra.name} — Installed: ${version}. Not managed by XAMPP Toolbox. ${extra.note}`;
+      extrasList.append(item);
+    }
+    extrasList.hidden = extras.length === 0;
+    extrasHint.hidden = !extras.some(e => e.status === "end_of_life" || e.status === "outdated");
   };
   async function refresh() {
     const current = ++request;
@@ -35,6 +52,7 @@ export function initCurrentStack() {
       for (const key of ["xampp", "php", "mariadb", "phpmyadmin"] as const) {
         document.getElementById(`current-stack-${key}`)!.textContent = snapshot[key] || "Not detected";
       }
+      showExtras(snapshot.extras ?? []);
       note.textContent = "Installed file versions; running services may differ. XAMPP is the bundle version.";
     } catch (error) {
       if (current !== request || operationInProgress()) return;

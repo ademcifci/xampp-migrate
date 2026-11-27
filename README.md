@@ -8,6 +8,8 @@ Windows desktop app and CLI for upgrading and maintaining a XAMPP install. It ha
 - **phpMyAdmin only**: install a newer official release, keeping your configuration and checking its configuration storage.
 - **Local HTTPS and local domains**: a locally trusted certificate for `https://localhost`, and folders served at names such as `mysite.test`.
 
+FileZilla Server, Mercury and Tomcat, which XAMPP also bundles, aren't updated by any mode: the app shows their versions and support status, and a full upgrade replaces them with the copies in the new XAMPP.
+
 Production changes use journals and retained copies to support recovery. Releases are pinned and hash-verified before use, and nothing is hard-coded to a drive or folder.
 
 The desktop app also has a sixth, non-operational **Settings** screen: every field of the shared settings struct on one page, in addition to (not instead of) where each already appears in Advanced mode. See [docs/GUI.md](docs/GUI.md).

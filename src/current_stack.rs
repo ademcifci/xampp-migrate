@@ -13,6 +13,8 @@ pub struct CurrentStack {
     pub php: Option<String>,
     pub mariadb: Option<String>,
     pub phpmyadmin: Option<String>,
+    /// FileZilla, Mercury and Tomcat if their folders exist (files only).
+    pub extras: Vec<crate::extra_components::ExtraComponent>,
 }
 
 fn read_small(path: &Path) -> Option<String> {
@@ -56,6 +58,7 @@ pub fn read(root: &Path) -> CurrentStack {
             .iter()
             .find_map(|name| binary_version(&root.join(name))),
         phpmyadmin,
+        extras: crate::extra_components::detect(root),
     }
 }
 

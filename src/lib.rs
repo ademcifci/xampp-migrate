@@ -17,6 +17,7 @@ pub mod discover;
 pub mod disk;
 pub mod elevation;
 pub mod error;
+pub mod extra_components;
 pub mod file_inventory;
 pub mod hash;
 pub mod health;
