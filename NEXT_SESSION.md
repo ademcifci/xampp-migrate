@@ -40,9 +40,35 @@ Gate at B5: 1,272 library tests passed, 0 failed, 17 ignored; UI smoke
 and packaging passed. `D:\xampp` was never written; real runs used copies
 under `.local-work\v3-b*\fakeroot`.
 
-### Next: finish B6b, then B8 (see plan §15)
+### Next: B6c, then B8 (see plan §15)
 
-**Stopped mid-B6b on 2026-11-28 at a safe point.** The B6b library work is
+**B6b finished 2026-11-28** (on top of the WIP commit, not squashed):
+- `834ae5d`: review fixes (rollback sets aside the new version's
+  `mailpit.db*` before the database copy goes back, so a stray WAL can't
+  be replayed onto the old database; the backup's running check fails
+  closed; versions that can't be compared are refused),
+  `available_update()`, `src-tauri/src/mailpit_commands.rs` (11
+  commands), README.
+- `c6d83ef`: GUI (`ui/src/mailpit.ts`), launch prompt, current-stack row,
+  backup "Include Mailpit's messages", `testMailpit` smoke. Full gate
+  passed (library 1,466 passed, 0 failed; UI smoke; packaging).
+- Real run on `.local-work\v3-b6\fakeroot` (ports 2525/18025): set up
+  1.34.0, 3 messages sent, same-version update (4 before, 4 after),
+  `finalize --delete-old`, stop; no `mailpit.exe` left; `D:\xampp`
+  fingerprint unchanged. 1.34.0 is still the newest release on GitHub.
+- Found in the real run: the detached `mailpit.exe` inherited the CLI's
+  stdout pipe, so a caller reading the CLI's output hung until Mailpit
+  stopped. Fix in progress (`module_process::start_detached`).
+- GUI gaps noted by the agent: no admin-rights hint gating in the block
+  (backend refusals show); the empty-page text still says "No FileZilla
+  Server, Mercury or Tomcat folder was found".
+
+**B6c (owner decisions 2026-11-28):** full-upgrade checkbox "carry
+Mailpit's messages" (off by default; needs Mailpit stopped before the
+preview), and the upgrade re-applies Local Service access to the new
+`data\`/`logs\` when the task exists.
+
+**History: stopped mid-B6b on 2026-11-28 at a safe point.** The B6b library work is
 committed as a WIP commit (see `git log`): fmt, clippy `-D warnings` and
 `cargo test --workspace` pass (library 1,462 passed, 0 failed, 17 ignored).
 `npm run build`, `npm run test:ui` and `tests\packaging_regression.ps1` were
@@ -61,7 +87,12 @@ Done in the WIP commit (library and CLI):
   `.bat` files and `mailpit.json`, but **not** messages or logs (empty
   `data\`, `logs\`). Pre-flight note; tells the user to turn Start with
   Windows off and on afterwards so Local Service gets access again.
-  **Decide:** is not carrying messages right? (They stay in the old install.)
+  **Decided (owner, 2026-11-28):** ask each time: a checkbox on the
+  full-upgrade review page, off by default, to carry Mailpit's messages
+  (needs Mailpit stopped before the preview is built). And the upgrade
+  re-applies Local Service access to the new `data\` and `logs\` itself
+  (journalled, existing icacls code) instead of telling the user to turn
+  Start with Windows off and on. Both still to build (B6c).
 - Backups leave out `mailpit.db`, `-wal`, `-shm`, `-journal` by default
   (robocopy `/XF` won't take a wildcard in a full path); CLI
   `backup --include-mailpit-messages`, refused while Mailpit runs.
