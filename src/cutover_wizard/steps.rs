@@ -1683,6 +1683,18 @@ fn promote_after_rename(
         &promote_incomplete_marker_path(session),
         crate::component_swap::FILE_LOCK_TIMEOUT,
     )?;
+    // The new install is in place: Mailpit's task runs as Local Service, which
+    // needs its new folders again. A failure is a warning, never a failed or
+    // rolled-back upgrade.
+    let mailpit_note = crate::mailpit_update::carry::regrant_after_upgrade(
+        &crate::mailpit_update::env::LiveEnv::new(&session.work_root),
+        &prod,
+    )
+    .unwrap_or_else(|e| {
+        Some(format!(
+            "Warning: could not check Mailpit's folder access ({e}). If Mailpit does not start with              Windows, turn Start with Windows off and on again in Update other components."
+        ))
+    });
     let snapshot_age = snapshot_newest_mtime(db_snapshot)
         .map(|t| {
             format!(
@@ -1701,7 +1713,7 @@ fn promote_after_rename(
             } else {
                 format!("; {} htdocs link(s) made again", htdocs_links.len())
             }
-        ),
+        ) + &mailpit_note.map(|n| format!(". {n}")).unwrap_or_default(),
         dry_run: false,
         report_path: None,
         planned_commands: planned,

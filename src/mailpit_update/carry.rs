@@ -48,11 +48,39 @@ pub fn preflight_note(root: &Path) -> Option<String> {
     );
     if json.task_name.is_some() {
         text.push_str(
-            " After the upgrade, turn Start with Windows off and on again so Mailpit can write its \
-             folders as Local Service.",
+            " Start with Windows keeps working: the upgrade gives Local Service access to \
+             Mailpit's folders in the new install again automatically.",
         );
     }
     Some(text)
+}
+
+/// After the new install is in place: gives Local Service access to the new
+/// `mailpit\data` and `mailpit\logs` when Mailpit is ours and starts with
+/// Windows. Does nothing otherwise. Safe to repeat. A failure is returned as
+/// a sentence for the report, never as an error.
+pub fn regrant_after_upgrade(env: &dyn super::env::Env, root: &Path) -> Result<Option<String>> {
+    let Some(json) = recognised(root) else {
+        return Ok(None);
+    };
+    if json.task_name.is_none() {
+        return Ok(None);
+    }
+    for sub in [layout::data_dir(root), layout::logs_dir(root)] {
+        let done = std::fs::create_dir_all(&sub)
+            .map_err(MigrateError::from)
+            .and_then(|()| env.grant_local_service(&sub));
+        if let Err(e) = done {
+            return Ok(Some(format!(
+                "Warning: could not give Local Service access to {} ({e}). Mailpit may not start with \
+                 Windows until you turn Start with Windows off and on again in Update other components.",
+                sub.display()
+            )));
+        }
+    }
+    Ok(Some(
+        "Mailpit's folders in the new install are open to Local Service again.".to_owned(),
+    ))
 }
 
 /// Copies Mailpit from `production` into `preview`. Returns what was
@@ -200,10 +228,52 @@ mod tests {
         assert!(plain.contains("Mercury stays turned off"));
         assert!(!plain.contains("Start with Windows"));
         fake_install(&prod, true);
-        assert!(preflight_note(&prod)
-            .unwrap()
-            .contains("Start with Windows"));
+        let with_task = preflight_note(&prod).unwrap();
+        assert!(with_task.contains("Start with Windows"));
+        assert!(with_task.contains("automatically"));
+        assert!(!with_task.contains("off and on"));
         let _ = std::fs::remove_dir_all(prod);
+    }
+
+    #[test]
+    fn regrant_covers_data_and_logs_only_with_a_task_and_our_mailpit() {
+        use crate::mailpit_update::env::fake::FakeEnv;
+        let root = temp("regrant");
+        fake_install(&root, true);
+        let env = FakeEnv::new(&root, false, false);
+        let note = regrant_after_upgrade(&env, &root).unwrap().unwrap();
+        assert!(note.contains("Local Service"));
+        let calls = env.calls.borrow().clone();
+        assert_eq!(calls.iter().filter(|c| c.starts_with("grant ")).count(), 2);
+        assert!(calls.iter().any(|c| c.ends_with("data")));
+        assert!(calls.iter().any(|c| c.ends_with("logs")));
+
+        fake_install(&root, false);
+        let env = FakeEnv::new(&root, false, false);
+        assert!(regrant_after_upgrade(&env, &root).unwrap().is_none());
+        assert!(env.calls.borrow().iter().all(|c| !c.starts_with("grant ")));
+
+        let other = temp("regrant-other");
+        std::fs::create_dir_all(layout::dir(&other)).unwrap();
+        std::fs::write(layout::exe(&other), b"MZ").unwrap();
+        let env = FakeEnv::new(&other, false, false);
+        assert!(regrant_after_upgrade(&env, &other).unwrap().is_none());
+        assert!(env.calls.borrow().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn a_failed_regrant_is_a_warning_not_an_error() {
+        use crate::mailpit_update::env::fake::FakeEnv;
+        let root = temp("regrant-fail");
+        fake_install(&root, true);
+        let env = FakeEnv::new(&root, false, false);
+        env.fail.borrow_mut().insert("grant");
+        let note = regrant_after_upgrade(&env, &root).unwrap().unwrap();
+        assert!(note.starts_with("Warning"));
+        assert!(note.contains("off and on"));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
