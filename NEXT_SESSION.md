@@ -1,5 +1,47 @@
 # Pick-up notes
 
+## 2.0.42 built and verified (FileZilla, Mercury and Tomcat warning)
+
+Source commit: `56c3af5ff898b3c7463634dc8ace4a6c16298c42` (clean, branch
+`feature/extra-components`, pushed). Built with `scripts\build-gui-release.ps1`,
+without `-SkipTests` or `-AllowDirty`, using the repo's `target` directory,
+from `D:\`, first attempt. `release-hashes.json` records version 2.0.42, commit
+`56c3af5`, `dirty: false` and `msi_payload_matches_exe: true`. All five hashes
+were recomputed and match. The portable GUI and CLI match `target/release` byte
+for byte, and the CLI reports `xampp-toolbox 2.0.42`. The 2.0.41 files moved to
+`release archive/superseded-2.0.42-20261127-190626/`. Build log:
+`.local-work/release-2.0.42/build.log`. Nothing was published or installed.
+`scripts\release-status.ps1` reports CURRENT.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `xampp-toolbox-gui-2.0.42.exe` | `6C5E90AACFBADB230D1300964731EA8B3B0D871EC3B8CCAB33D3B3ECBB3BB93B` |
+| `XAMPP Toolbox_2.0.42_x64_en-US.msi` | `31ECE790D1F320E6660C34FC9F9E5C06D86B62541C61553047D6B6E290844887` |
+| `xampp-toolbox-2.0.42.exe` | `0EE34E1671663A4B3F6564FAFAB0263F289D009A1A6F3E68CA0D0C47F21E2131` |
+| `XAMPP-Toolbox-2.0.42-x64-setup.exe` | `6A0A22BF2FD99C5FADA7AE0D3F18A0BE977F0E9F49775F363E27E510B162BAF0` |
+| `THIRD-PARTY-NOTICES.txt` | `1D1215A7D47CAE98AE31B1A2453D58D95F6787D0BD63C98344C6090FD86F3B1C` |
+
+2.0.41 is superseded by 2.0.42 and is not to be published.
+
+What 2.0.42 adds: a read-only report of FileZilla Server, Mercury and Tomcat,
+which XAMPP bundles but the app doesn't update (`src/extra_components.rs`). The
+current-stack card lists each one as not managed, with its support status. The
+full-upgrade pre-flight adds a check that never blocks, and out-of-date ones get
+a note after a full upgrade. The plan for real update modes is
+`docs/EXTRA_COMPONENTS_UPDATE_PLAN.md` (plan only; its §10 decisions are open).
+
+Gate (the release build): fmt and clippy clean; 1,141 library tests passed, 0
+failed, 17 ignored; UI smoke and packaging regressions passed.
+
+Next: VM-qualify **2.0.42** instead of 2.0.41, MSI first. It carries all the
+2.0.41 checks below, plus these new ones:
+
+- On a stock XAMPP, the current-stack card lists FileZilla 0.9.41, Mercury 4.62
+  and Tomcat 8.5.96 as not managed, with the hint.
+- Start FileZilla or Mercury from the Control Panel. The full-upgrade pre-flight
+  then shows the "is running" sentence and a Warning.
+- Register FileZilla as a service. The pre-flight then names the service.
+
 ## 2.0.41 built and verified (pass 40 fix)
 
 Source commit: `3d71d62a8106b219b915d2c7100d8a00504c2d5d` (clean, branch
