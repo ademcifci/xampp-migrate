@@ -115,7 +115,7 @@ mailpit.exe --smtp 127.0.0.1:25 --listen 127.0.0.1:8025 --database <xampp>\mailp
 ### 2.6 Set up (Mercury → Mailpit), `src/mailpit_update/setup.rs`
 
 **Gates, before any change:**
-- authorization exactly as other component writes: administrator rights, the typed XAMPP folder, and the CLI flags plus `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES`
+- authorization as other component writes: the typed XAMPP folder and the CLI flags plus `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES`, always. Administrator rights only when a Mercury service has to be changed or the Start with Windows task is registered (owner, 2026-11-28; the PHP and Tomcat swaps likewise ask only for what they change)
 - `require_supported_paths`, `separate`, install and work locks
 - no open full upgrade or component journal
 - Mercury's power journal not mid-way
