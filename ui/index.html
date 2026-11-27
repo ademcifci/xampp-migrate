@@ -2299,6 +2299,13 @@
                 <div class="task-body">
                   <button type="button" id="btn-backup" class="secondary" aria-describedby="btn-backup-desc">Run backup</button>
                   <p id="btn-backup-desc" class="task-desc">Exports every database to SQL and copies your XAMPP files (not the live database folder). Large installs take a while; you can cancel. Each backup folder has a HOW-TO-RESTORE.txt with the steps for that backup.</p>
+                  <div class="field" id="backup-mailpit-row" hidden>
+                    <div class="checkbox-row">
+                      <input id="backup-include-mailpit" type="checkbox" aria-describedby="backup-include-mailpit-hint" />
+                      <label for="backup-include-mailpit">Include Mailpit's messages</label>
+                    </div>
+                    <p id="backup-include-mailpit-hint" class="field-hint checkbox-hint">Off by default: they are only test mail. The backup always includes Mailpit itself. Mailpit has to be stopped for its messages to be copied.</p>
+                  </div>
                   <button type="button" id="btn-open-backup" class="secondary">Open backup folder</button>
                 </div>
               </li>
@@ -2707,7 +2714,7 @@
           <li>MariaDB — Installed: <span id="current-stack-mariadb">Not detected</span></li>
           <li>phpMyAdmin — Installed: <span id="current-stack-phpmyadmin">Not detected</span></li>
         </ul>
-        <ul id="current-stack-extras" aria-label="Other bundled components, not managed by XAMPP Toolbox" hidden></ul>
+        <ul id="current-stack-extras" aria-label="Other components in this XAMPP folder" hidden></ul>
         <p id="current-stack-extras-hint" class="field-hint" hidden>XAMPP Toolbox doesn't update FileZilla, Mercury or Tomcat. A full upgrade replaces them with the copies in the new XAMPP, which may be just as old. If you don't use them, leave them stopped.</p>
         <p id="current-stack-note" class="field-hint" role="status">Reading installed versions…</p>
       </section>

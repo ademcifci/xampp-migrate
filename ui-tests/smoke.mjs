@@ -3176,6 +3176,226 @@ async function testTomcatSwitch(browser) {
   await page.close();
 }
 
+// Use Mailpit for test mail: the block on Update other components, the backup
+// option and the launch prompt.
+async function mailpitMock(cmd, args, state) {
+  state.calls = state.calls || [];
+  const check = (installed) => ({
+    xampp_root: "D:\\xampp",
+    installed: installed ? { version: "1.34.0", sha256: "ab", dir: "D:\\xampp\\mailpit", exe_present: true, ports: { smtp: 25, http: 8025 }, task_name: null, mercury_turned_off_by_setup: true } : null,
+    problem: null,
+    running: installed && state.running ? [{ pid: 4242, exe: "D:\\xampp\\mailpit\\mailpit.exe" }] : [],
+    smtp: { port: 25, holder_words: null }, http: { port: 8025, holder_words: null },
+    health: installed && state.running ? { version: "1.34.0", messages: 12, unread: 3, database_size: 1 } : null,
+    smtp_is_mailpit: !!(installed && state.running),
+    task: null, task_problem: null, php_routing: { warning: null }, pinned: [], open_change: null,
+    status: !installed ? "Mailpit isn't set up." : state.running ? "Mailpit 1.34.0 is running. It catches mail sent to port 25. 12 messages." : "Mailpit is installed but stopped.",
+    warnings: [],
+  });
+  switch (cmd) {
+    case "get_settings": return {
+      work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\xampp", staged_version: "8.2.12",
+      rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [],
+      skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [],
+      allow_production_cutover: false, allow_production_readonly_access: false,
+    };
+    case "get_elevation_status": return true;
+    case "cutover_wizard_list_steps": return [];
+    case "autopilot_get_run": return null;
+    case "plugin:dialog|ask": return true;
+    case "plugin:opener|open_url": state.opened = args.url; return null;
+    case "recovery_records":
+      return state.open ? [{ what: "Mailpit change", file: "mailpit-update-journal.json", detail: "installed" }] : [];
+    case "extra_components_detected":
+      return [{ id: "mercury", name: "Mercury", folder: "MercuryMail", version: "4.62", status: "end_of_life", note: "x" }];
+    case "extra_components_check":
+      return [{
+        component: { id: "mercury", name: "Mercury", folder: "MercuryMail", version: "4.62", status: "end_of_life", note: "x" },
+        services: [], control_panel_processes: [], autostart: "0", power_journal_state: null, support_warning: null,
+      }];
+    case "mailpit_status":
+      return {
+        check: { ...check(state.installed), open_change: state.open ? "setting up Mailpit" : null },
+        open_operation: state.open ? "setting up Mailpit" : null,
+        open_operation_kind: state.open ? "setup" : null,
+        newest_pinned: state.pinned ?? null,
+        update_available: state.update ?? null,
+        previous_dirs: state.previous ? ["D:\\xampp\\mailpit-previous-1.33.0"] : [],
+        mercury_present: true,
+      };
+    case "mailpit_pin_newest":
+      state.calls.push(["mailpit_pin_newest", args]);
+      state.pinned = "1.34.0";
+      return { version: "1.34.0", zip_name: "x.zip", archive_path: "x", archive_bytes: 1, sha256: "ab", pinned: true };
+    case "mailpit_setup":
+      state.calls.push(["mailpit_setup", args]);
+      state.installed = true; state.running = true;
+      return {
+        version: args.version, ports: { smtp: 25, http: 8025 }, outcome: { outcome: state.setupOutcome ?? "done", reason: "Port 25 is held by a program" },
+        web_address: "http://127.0.0.1:8025", mercury_turned_off: true, task_registered: false, php_test: null,
+        test_start: null, rollback: null, warnings: ["Mercury's mailboxes were left where they are."], journal: {},
+      };
+    case "mailpit_start": state.calls.push(["mailpit_start", args]); state.running = true; return { message: "Mailpit is running.", info: null, changed: true };
+    case "mailpit_stop": state.calls.push(["mailpit_stop", args]); state.running = false; return { message: "Mailpit is stopped.", info: null, changed: true };
+    case "mailpit_remove": state.calls.push(["mailpit_remove", args]); state.installed = false; return { message: "Mailpit was removed.", deleted: [], kept: [], journal: {} };
+    case "mailpit_recover": state.calls.push(["mailpit_recover", args]); state.open = false; return { action: "rolled_back", message: "Mailpit was put back as it was.", rollback: null };
+    case "mailpit_finalize": state.calls.push(["mailpit_finalize", args]); state.previous = false; return { message: "The earlier Mailpit was deleted.", kept: [], deleted: [] };
+    case "mailpit_update": state.calls.push(["mailpit_update", args]); state.update = null; state.previous = true; return {
+      from_version: "1.33.0", version: args.version, outcome: { outcome: "done" }, was_running: true, messages_before: 12, messages_after: 12,
+      previous_dir: "D:\\xampp\\mailpit-previous-1.33.0", test_start: null, rollback: null, warnings: [], journal: {},
+    };
+    default: return null;
+  }
+}
+
+async function testMailpit(browser) {
+  console.log("Mailpit: not set up, set up, start/stop, update, finish, remove, recover, backup option, launch prompt");
+  const newPage = async (state) => {
+    const p = await browser.newPage({ viewport: { width: 1100, height: 1000 } });
+    p.on("pageerror", (err) => console.log("  [pageerror]", err.message));
+    await withMockedTauri(p, mailpitMock, state);
+    await p.goto(BASE_URL, { waitUntil: "networkidle" });
+    await p.waitForTimeout(300);
+    return p;
+  };
+  const calls = (page) => page.evaluate(() => window.__mockState.calls.map((c) => c[0]));
+  const openOther = async (page) => {
+    await page.click("#mode-other");
+    await page.waitForSelector("#mailpit-body h3");
+  };
+
+  // Not set up.
+  let page = await newPage({ installed: false });
+  await openOther(page);
+  check("not set up: the block has its heading and says what Mailpit does", (await page.textContent("#other-heading-mailpit-block")) === "Use Mailpit for test mail" && (await page.textContent("#mailpit-intro")).includes("http://127.0.0.1:8025"));
+  check("not set up: Set up is the action; no Start, Stop or Remove", await page.isVisible("#mailpit-setup") && (await page.$("#mailpit-start")) === null && (await page.$("#mailpit-remove")) === null);
+  check("not set up: auto-rollback is on and the PHP test off by default", await page.isChecked("#mailpit-auto-rollback") && !(await page.isChecked("#mailpit-php-test")));
+  check("not set up: Set up is disabled until the folder is typed", await page.isDisabled("#mailpit-setup"));
+  await page.fill("#mailpit-confirm", "D:\\xamp");
+  check("not set up: a wrong folder keeps Set up disabled", await page.isDisabled("#mailpit-setup"));
+  await page.fill("#mailpit-confirm", "d:/XAMPP/");
+  check("not set up: a matching folder enables Set up", await page.isEnabled("#mailpit-setup"));
+  await page.check("#mailpit-php-test");
+  await page.click("#mailpit-setup");
+  await page.waitForSelector("#mailpit-result:not([hidden])");
+  check("set up pins the newest first, then sets up with the answers", (await calls(page)).join() === "mailpit_pin_newest,mailpit_setup");
+  const setupArgs = await page.evaluate(() => window.__mockState.calls[1][1]);
+  check("set up passes version, options and the typed folder", setupArgs.version === "1.34.0" && setupArgs.phpTest === true && setupArgs.autoRollback === true && setupArgs.startWithWindows === false && setupArgs.typedPath === "d:/XAMPP/");
+  const done = await page.textContent("#mailpit-result");
+  check("set up result says where to read mail, what Mercury did and the warning", done.includes("http://127.0.0.1:8025") && done.includes("Mercury was turned off") && done.includes("Warning: Mercury's mailboxes"));
+  await page.waitForFunction(() => document.activeElement?.id === "mailpit-result", null, { timeout: 3000 }).catch(() => {});
+  check("set up result gets focus", (await focusedId(page)) === "mailpit-result");
+  check("the page now shows the set-up state", await page.isVisible("#mailpit-stop") && (await page.textContent("#mailpit-running")) === "Running");
+  await page.close();
+
+  // A rolled-back set up is said in words as a warning.
+  page = await newPage({ installed: false, pinned: "1.34.0", setupOutcome: "rolled_back" });
+  await openOther(page);
+  await page.fill("#mailpit-confirm", "D:\\xampp");
+  await page.click("#mailpit-setup");
+  await page.waitForSelector("#mailpit-result:not([hidden])");
+  check("a rolled-back set up says nothing was kept", (await page.textContent("#mailpit-result")).includes("Everything was put back as it was") && (await calls(page)).join() === "mailpit_setup");
+  check("a rolled-back set up is shown as a warning", (await page.getAttribute("#mailpit-result", "class")).includes("warning-notice"));
+  await page.close();
+
+  // Set up and running.
+  page = await newPage({ installed: true, running: true });
+  await openOther(page);
+  check("set up: status, version, ports and message count are in words", (await page.textContent("#mailpit-status")).includes("Mailpit 1.34.0 is running") && (await page.textContent("#mailpit-version")) === "1.34.0" && (await page.textContent("#mailpit-ports")).includes("port 8025") && (await page.textContent("#mailpit-messages")).includes("12"));
+  check("set up: no Set up button, Start is off and Stop is on", (await page.$("#mailpit-setup")) === null && await page.isDisabled("#mailpit-start") && await page.isEnabled("#mailpit-stop"));
+  await page.click("#mailpit-open");
+  check("Open Mailpit uses the safe opener on the web address", (await page.evaluate(() => window.__mockState.opened)) === "http://127.0.0.1:8025/");
+  check("Remove is disabled until the folder is typed", await page.isDisabled("#mailpit-remove"));
+  await page.fill("#mailpit-confirm", "D:\\xampp\\mailpit");
+  check("Remove stays disabled for a different folder", await page.isDisabled("#mailpit-remove"));
+  check("Switch back to Mercury is offered and gated the same way", await page.isDisabled("#mailpit-switch-back"));
+  check("Start with Windows is a labelled checkbox, unavailable until the folder is typed", (await page.locator('label[for="mailpit-task"]').count()) === 1 && await page.isDisabled("#mailpit-task"));
+  check("no update and no finish section without a newer or earlier copy", (await page.$("#mailpit-update-run")) === null && (await page.$("#mailpit-finish")) === null && await page.isVisible("#mailpit-look"));
+  await page.click("#mailpit-stop");
+  await page.waitForSelector("#mailpit-start:not([disabled])");
+  check("Stop calls mailpit_stop and the page shows Stopped", (await calls(page)).join() === "mailpit_stop" && (await page.textContent("#mailpit-running")) === "Stopped");
+  await page.waitForFunction(() => document.activeElement?.id === "mailpit-result", null, { timeout: 3000 }).catch(() => {});
+  check("the stop result is shown and focused", (await page.textContent("#mailpit-result")).includes("Mailpit is stopped.") && (await focusedId(page)) === "mailpit-result");
+  await page.click("#mailpit-start");
+  await page.waitForSelector("#mailpit-stop:not([disabled])");
+  check("Start calls mailpit_start", (await calls(page)).join() === "mailpit_stop,mailpit_start");
+  await page.fill("#mailpit-confirm", "D:\\xampp");
+  check("Remove is enabled once the folder matches", await page.isEnabled("#mailpit-remove"));
+  await page.click("#mailpit-remove");
+  await page.waitForSelector("#mailpit-setup");
+  const removeArgs = await page.evaluate(() => window.__mockState.calls.at(-1));
+  check("Remove calls mailpit_remove with the typed folder and the page returns to not set up", removeArgs[0] === "mailpit_remove" && removeArgs[1].typedPath === "D:\\xampp");
+  await page.close();
+
+  // Update and finish.
+  page = await newPage({ installed: true, running: true, update: "1.35.0" });
+  await openOther(page);
+  check("a newer pinned release offers Update", (await page.textContent("#mailpit-update-run")) === "Update Mailpit to 1.35.0" && await page.isChecked("#mailpit-update-rollback"));
+  await page.fill("#mailpit-confirm", "D:\\xampp");
+  await page.click("#mailpit-update-run");
+  await page.waitForSelector("#mailpit-finish");
+  const upd = await page.evaluate(() => window.__mockState.calls[0]);
+  check("update passes version, auto-rollback and typed folder", upd[0] === "mailpit_update" && upd[1].version === "1.35.0" && upd[1].autoRollback === true && upd[1].typedPath === "D:\\xampp");
+  check("update result keeps the messages in words and the earlier copy is offered", (await page.textContent("#mailpit-result")).includes("Messages: 12 before, 12 after") && (await page.textContent("#mailpit-finish")).includes("mailpit-previous-1.33.0"));
+  check("Finish keeps the earlier copy by default", await page.isChecked("#mailpit-finish-keep"));
+  await page.fill("#mailpit-confirm", "D:\\xampp");
+  await page.check("#mailpit-finish-delete");
+  await page.click("#mailpit-finish-run");
+  await page.waitForFunction(() => window.__mockState.calls.some((c) => c[0] === "mailpit_finalize"));
+  check("Finish passes deleteOld", (await page.evaluate(() => window.__mockState.calls.at(-1)[1].deleteOld)) === true);
+  await page.close();
+
+  // An open operation: only Recover.
+  page = await newPage({ installed: false, open: true });
+  check("an open change is offered on launch", await page.evaluate(() => window.__invokeLog.some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Recover a Mailpit change?")));
+  check("the launch prompt opens the page with Recover", await page.isVisible("#other-app") && await page.isVisible("#mailpit-recover"));
+  check("an open change says what is open", (await page.textContent("#mailpit-open-note")).includes("setting up Mailpit"));
+  check("only Recover is offered: no Set up, Start, Update or Remove", (await page.$("#mailpit-setup")) === null && (await page.$("#mailpit-start")) === null && (await page.$("#mailpit-remove")) === null);
+  check("Recover is disabled until the folder is typed", await page.isDisabled("#mailpit-recover"));
+  await page.fill("#mailpit-confirm", "D:\\xampp");
+  await page.click("#mailpit-recover");
+  await page.waitForSelector("#mailpit-setup");
+  check("Recover calls mailpit_recover with the typed folder and clears the open change", (await page.evaluate(() => window.__mockState.calls[0][1].typedPath)) === "D:\\xampp" && (await page.$("#mailpit-open-note")) === null);
+  await page.close();
+
+  // Backup option and current stack.
+  page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  await withMockedTauri(page, (cmd, args, state) => {
+    switch (cmd) {
+      case "get_settings": return { work_root: "D:\\w", xampp_root: "D:\\xampp", staged_version: "8.2.12", rollback_root: "", allow_partial_backup: false, backup_databases: [], backup_exclude_databases: [], skip_file_copy: false, stage_archive_path: "", skip_stage_backup_check: false, service_backup_names: [], allow_production_cutover: false, allow_production_readonly_access: false };
+      case "cutover_wizard_list_steps": case "list_known_releases": return [];
+      case "run_backup_cmd": state.backupArgs = args; return { backup_dir: "D:\\w\\backups\\1" };
+      case "run_latest_backup_path": return "D:\\w\\backups\\1";
+      default: return null;
+    }
+  }, { stackSnapshot: { root: "D:\\xampp", xampp: "8.2.0", php: "8.2.35", mariadb: "10.11.19", phpmyadmin: "5.2.3", extras: [] } });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.locator("#current-stack-php").filter({ hasText: "8.2.35" }).waitFor();
+  await page.click('[data-tab="backup"]');
+  check("backup: no Mailpit option when Mailpit isn't set up", await page.isHidden("#backup-mailpit-row"));
+  await page.evaluate(() => {
+    window.__mockState.stackSnapshot = { ...window.__mockState.stackSnapshot, mailpit: { version: "1.34.0", ports: { smtp: 25, http: 8025 }, running: true, task: "none", text: "Mailpit is running." } };
+    window.dispatchEvent(new Event("toolbox:stack-refresh"));
+  });
+  await page.locator("#current-stack-mailpit").waitFor();
+  check("current stack lists Mailpit with its version and state in words", (await page.textContent("#current-stack-mailpit")) === "Mailpit — Installed: 1.34.0. Mailpit is running." && await page.isVisible("#current-stack-extras"));
+  check("backup: the Mailpit option appears, unchecked, with a label", await page.isVisible("#backup-mailpit-row") && !(await page.isChecked("#backup-include-mailpit")) && (await page.textContent('label[for="backup-include-mailpit"]')) === "Include Mailpit's messages");
+  await page.click("#btn-backup");
+  await page.waitForTimeout(300);
+  check("backup sends the option off by default", (await page.evaluate(() => window.__mockState.backupArgs.includeMailpitMessages)) === false);
+  await page.check("#backup-include-mailpit");
+  await page.click("#btn-backup");
+  await page.waitForTimeout(300);
+  check("backup sends the option when ticked", (await page.evaluate(() => window.__mockState.backupArgs.includeMailpitMessages)) === true);
+  await page.evaluate(() => {
+    window.__mockState.stackSnapshot = { ...window.__mockState.stackSnapshot, mailpit: null };
+    window.dispatchEvent(new Event("toolbox:stack-refresh"));
+  });
+  await page.locator("#backup-mailpit-row").waitFor({ state: "hidden" });
+  check("backup: the option goes away and is unticked when Mailpit is removed", !(await page.isChecked("#backup-include-mailpit")));
+  await page.close();
+}
+
 async function testMariaDbCheck(browser) {
   console.log("MariaDB check: read-only report, targets, blockers, errors, back navigation");
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
@@ -5540,6 +5760,7 @@ async function main() {
       await testOtherComponents(browser);
       await testFileZillaGuide(browser);
       await testTomcatSwitch(browser);
+      await testMailpit(browser);
       await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);
       await testMariaDbTablespaceRepair(browser);

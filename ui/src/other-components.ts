@@ -6,6 +6,7 @@ import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
+import { initMailpit } from "./mailpit";
 import { initTomcatSwitch, normalizePath, type TomcatUpdateStatus } from "./tomcat-switch";
 
 type ExtraComponent = {
@@ -380,6 +381,17 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     isElevated: () => elevated,
     disableCancel: () => {
       button("other-cancel").disabled = true;
+    },
+  });
+
+  const mailpit = initMailpit({
+    setBusy,
+    announce,
+    showError,
+    clearError,
+    refresh: () => load(false),
+    track: (fill) => {
+      pendingFills.push(fill);
     },
   });
 
@@ -1094,8 +1106,11 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     dl.className = "summary-list";
     summaryRow(dl, "Version", c.component.version ?? "Couldn't be read");
     summaryRow(dl, "Support", `${SUPPORT_TEXT[c.component.status]}. ${c.component.note}`);
-    summaryRow(dl, "Windows services", servicesText(c));
-    summaryRow(dl, "Starts with the Control Panel", autostartText(c.autostart));
+    // Mailpit isn't a Windows service and the Control Panel doesn't start it.
+    if (id !== "mailpit") {
+      summaryRow(dl, "Windows services", servicesText(c));
+      summaryRow(dl, "Starts with the Control Panel", autostartText(c.autostart));
+    }
     const record = stateText(c.power_journal_state);
     if (record) summaryRow(dl, "Turn off record", record);
     section.append(dl);
@@ -1192,8 +1207,12 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       const ok = await ask(
         `${verb} ${c.component.name} now? ${
           command === "extra_components_turn_off"
-            ? "Its Windows service is stopped and set to Disabled."
-            : "Its Windows service settings are put back as they were."
+            ? id === "mailpit"
+              ? "Mailpit is stopped and Start with Windows is turned off. Its messages are kept."
+              : "Its Windows service is stopped and set to Disabled."
+            : id === "mailpit"
+              ? "Mailpit and Start with Windows are put back as they were."
+              : "Its Windows service settings are put back as they were."
         }`,
         { title: `${verb} ${c.component.name}?`, kind: "warning", okLabel: verb, cancelLabel: "Cancel" },
       );
@@ -1243,6 +1262,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       section.append(renderFileZillaGuide());
       return section;
     }
+    if (id === "mailpit") return section; // Its update controls are in the Mailpit block.
     const update = document.createElement("div");
     update.className = "other-update";
     const updateHeading = document.createElement("h4");
@@ -1268,6 +1288,14 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       const list = $("other-list");
       pendingFills = [];
       const sections = checks.map(renderComponent);
+      // The Mailpit block follows Mercury's section, or sits before Mailpit's own
+      // Turn off section, or at the end. It hides itself when there is no folder.
+      const mailpitBlock = mailpit.render();
+      const after = checks.findIndex((c) => c.component.id === "mercury");
+      const before = checks.findIndex((c) => c.component.id === "mailpit");
+      if (after >= 0) sections.splice(after + 1, 0, mailpitBlock);
+      else if (before >= 0) sections.splice(before, 0, mailpitBlock);
+      else sections.push(mailpitBlock);
       // The library reports Tomcat while an update's journal is open, even
       // with no tomcat folder (a swap that stopped between the two renames).
       // This is the fallback for a journal it can't read, which it can't

@@ -2036,6 +2036,7 @@ function wireActions() {
       try {
         const result = await invoke<{ backup_dir?: string }>("run_backup_cmd", {
           dbPassword: dbPassword(),
+          includeMailpitMessages: !$("backup-mailpit-row").hidden && (document.getElementById("backup-include-mailpit") as HTMLInputElement).checked,
         });
         if (result?.backup_dir) input("backup-path").value = result.backup_dir;
         return result;
@@ -2777,6 +2778,22 @@ async function offerResumeOnLaunch() {
       finished
         ? "A Tomcat update has switched and is waiting to be finished. Open Update other components to finish it, or to put the old Tomcat back?"
         : "A Tomcat update didn't finish, and Tomcat may be stopped. Open Update other components to recover it?",
+    );
+    if (ok) {
+      showMode("other", false);
+      await otherComponents.enter();
+      return;
+    }
+  }
+
+  // A Mailpit set up, update, switch back or removal that stopped part-way: found
+  // from the work folder alone, like Tomcat's.
+  const mailpit = records.find((r) => r.file === "mailpit-update-journal.json");
+  if (mailpit && hasXamppRoot) {
+    const ok = await confirmResume(
+      "Recover a Mailpit change?",
+      "A Mailpit change (set up, update, switch back or remove) didn't finish, so Mercury may be turned off or Mailpit half-installed. " +
+        "Open Update other components to recover it?",
     );
     if (ok) {
       showMode("other", false);

@@ -715,6 +715,7 @@ pub async fn run_backup_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
     db_password: Option<String>,
+    include_mailpit_messages: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let s = state.lock_settings().clone();
     let xampp = explicit_xampp_root_setting(&state)?;
@@ -728,7 +729,7 @@ pub async fn run_backup_cmd(
             db_password: resolve_db_password(db_password),
             allow_partial_exports: s.allow_partial_backup,
             confirmed_corrupt_exclusions: vec![],
-            include_mailpit_messages: false,
+            include_mailpit_messages: include_mailpit_messages.unwrap_or(false),
         })
         .map_err(|e| e.to_string())?;
         let dir = backup_dir.display().to_string();
