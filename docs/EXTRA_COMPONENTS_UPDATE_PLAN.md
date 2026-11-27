@@ -389,6 +389,6 @@ Each step is implemented, reviewed and gated (fmt, clippy, tests, UI smoke, pack
 | **B3** | Tomcat prepare: carry `conf\`, own web apps and XAMPP's scripts; send `javax` apps to `webapps-javaee\` on 10.1+; `configtest`; a test instance on free ports. |
 | **B4** | Tomcat switch, rollback, recover and finalize. Includes the journalled `xampp-control.ini` and `catalina_service.bat` rewrites, the service re-registration, the full-upgrade downgrade warning, and the backup and promote exclusions. |
 | **B5** | Tomcat GUI pages. |
-| **B6** | Mercury: check, pin (AR-5), silent install into the work area with the guided fallback, switch with data moves, rollback, finalize, GUI. |
+| **B6** | Replaced (owner, 2026-11-27): Mailpit in place of Mercury, see [SERVERS_AND_MAILPIT_PLAN.md](SERVERS_AND_MAILPIT_PLAN.md) Part A. Mercury keeps Check and Turn off only. |
 | **B7** | FileZilla: check, the guided migration page, and the check afterwards. |
 | **B8** | Docs, version **3.0.0**, a full audit pass, and the release build. |

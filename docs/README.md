@@ -19,7 +19,7 @@ for test, build and publication status.
 | Known risks the owner has accepted (audits skip these) | [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md) |
 | What must be proven before a release | [PRODUCTION-LAUNCH-GATE.md](PRODUCTION-LAUNCH-GATE.md). The qualification checklist at the end is still open. |
 | Using the app | [GUI.md](GUI.md), [OPERATOR.md](OPERATOR.md) |
-| Updating one component | [PHP_ONLY_MODE_PLAN.md](PHP_ONLY_MODE_PLAN.md), [MARIADB_ONLY_MODE_PLAN.md](MARIADB_ONLY_MODE_PLAN.md), [PHPMYADMIN_UPDATE_MODE_PLAN.md](PHPMYADMIN_UPDATE_MODE_PLAN.md), [PHPMYADMIN_UPDATE_GUIDE.md](PHPMYADMIN_UPDATE_GUIDE.md), [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) (Tomcat, Mercury, FileZilla; plan only) |
+| Updating one component | [PHP_ONLY_MODE_PLAN.md](PHP_ONLY_MODE_PLAN.md), [MARIADB_ONLY_MODE_PLAN.md](MARIADB_ONLY_MODE_PLAN.md), [PHPMYADMIN_UPDATE_MODE_PLAN.md](PHPMYADMIN_UPDATE_MODE_PLAN.md), [PHPMYADMIN_UPDATE_GUIDE.md](PHPMYADMIN_UPDATE_GUIDE.md), [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) (Tomcat, Mercury, FileZilla), [SERVERS_AND_MAILPIT_PLAN.md](SERVERS_AND_MAILPIT_PLAN.md) (Mailpit, the Servers screen, logs, PHP settings and versions; plan only) |
 | Local domains and HTTPS | [LOCAL_DOMAINS_PLAN.md](LOCAL_DOMAINS_PLAN.md), [LOCAL_HTTPS_PLAN.md](LOCAL_HTTPS_PLAN.md) |
 | Cutover and rollback | [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md), [MIGRATION-SAFETY.md](MIGRATION-SAFETY.md), [HEALTH_CHECKS.md](HEALTH_CHECKS.md). Future feature, not started: [RESTORE_AFTER_FINALIZE_PLAN.md](RESTORE_AFTER_FINALIZE_PLAN.md) (put the old XAMPP back after Finalize) |
 | Troubleshooting | [DIAGNOSTICS.md](DIAGNOSTICS.md) |

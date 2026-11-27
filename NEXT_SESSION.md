@@ -41,19 +41,11 @@ under `.local-work\v3-b*\fakeroot`.
 
 ### Next: B6 and B8 (see plan §15). B7 is done (`d6475b3`)
 
-- **B6 Mercury:** check; pin (AR-5, an "Unverified first pin" note and
-  an optional expected SHA-256); the Inno installer run with
-  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /DIR=<empty work
-  folder> /LOG=…` under a job object with a deadline; copy only the
-  program files out; remove the uninstall entry it created, after
-  checking it points into the work folder; a guided fallback (user
-  installs, app takes the program files); switch with data folders
-  (`MAIL`, `QUEUE`, `LOGS`, `SCRATCH`, `MERCURY`, `DAEMONS`, `MLSS`,
-  `MERCURY.INI`, `PMAIL.CFG`, policy and filter files) **moved, not
-  copied**, at switch time; rollback moves them back first; GUI. Mercury
-  from the Control Panel is `mercury.exe` under `MercuryMail\`, so B1's
-  process detection applies. Version stamp: 4.62 is file version 4.6.2.0
-  (`mercury_display`).
+- **B6 is now Mailpit in place of Mercury** (owner, 2026-11-27): Mercury
+  keeps Check and Turn off only, and test mail moves to Mailpit on
+  127.0.0.1:25 / 8025, with "Start with Windows" as a scheduled task
+  (Local Service). Full plan: `docs/SERVERS_AND_MAILPIT_PLAN.md`
+  Part A. Open decisions there: O1 (withdraw AR-5), O2, O3.
 - **B7 FileZilla:** check, plus a guided migration page (keep a copy of
   `FileZilla Server.xml`; import with 1.9+; 0.9.41 stores MD5 passwords,
   so expect to set them again; the 1.x service name is
@@ -126,175 +118,12 @@ reviewed 2026-11-27. Its MariaDB slow shutdown is already in Toolbox
 MariaDB patch releases on the current-stack card. This would make
 network calls at startup; it is separate from the app updater (AR-2).
 
-### Feature requests (owner, 2026-11-27; after 3.0 unless the owner says otherwise)
+### Feature requests (owner, 2026-11-27)
 
-**Several PHP versions, side by side.** Install another PHP from the
-official builds (checksum verified), switch between installed versions
-in seconds, and update the active one with one button. The version you
-leave stays installed until you remove it. Inspired by Modern XAMPP
-Control Panel's Versions window.
-
-Design notes to settle before building. It should extend the existing
-PHP-only mode rather than add a second switcher.
-- **Where installed versions live.** Today the PHP update keeps one
-  `php-previous-<v>` copy until Finalize. Side by side means several
-  kept builds:
-  - Either `<xampp>\php-versions\<v>\` (same drive, so a switch stays
-    an atomic rename), or reuse the `php-previous-*` naming.
-  - Backups and the full upgrade's promote must exclude them, as they
-    already exclude retained copies.
-  - Show the disk space each one uses.
-- **"In seconds" versus the safety gates.** Installing a version runs
-  the existing prepare: download and verify, extension and VC++ checks,
-  `httpd -t`, and the test server. Switching to an already-installed
-  version can skip the download and test server, but it must still
-  journal, stop and start Apache, check the website's PHP version, run
-  the health check, and roll back automatically on a regression.
-- **Per-version state:**
-  - Each installed version keeps its own `php.ini`. Decide whether
-    settings changed on one are offered to the others.
-  - Each keeps its own `ext\` DLLs; a same-line extension carry happens
-    at install.
-  - Each needs the right `httpd-xampp.conf` `LoadFile` preloads (P3).
-    A switch rewrites them per version, with a backup.
-- **"Update the active one with one button":** the newest patch on the
-  active line, through the full prepare path. The version left behind
-  stays installed.
-- **Removing a version:** explicit, with the typed folder. Never remove
-  the active one. Refuse while any update journal is open.
-- **Interactions:**
-  - phpMyAdmin's supported PHP range shows as a warning per version.
-  - The full upgrade's PHP downgrade warning (it would replace the
-    active PHP).
-  - Turn off and open-journal rules.
-  - Recognising Modern XAMPP Control Panel's `versions\php\` (see item 3
-    above) so the two tools don't fight over the folder.
-- **CLI:** `php versions list | install <v> | use <v> | remove <v>`,
-  with the same authorization as `php switch`.
-- **VM:** switch back and forth several times with sites that use
-  extensions; a line change with a same-line extension carry; crash
-  mid-switch; antivirus holding DLLs during the rename.
-
-**PHP settings and Xdebug.** The settings people actually change,
-extensions as checkboxes, and Xdebug installed with one click in the
-build that matches your PHP.
-
-Design notes. Build on what exists: `php_update/extensions.rs`,
-`extension_repair.rs` and `ui/src/php-extensions.ts` already enable and
-repair extensions as jobs with `guard_live_php`.
-- **Settings:** a short, fixed list:
-  - `memory_limit`, `upload_max_filesize`, `post_max_size`,
-    `max_execution_time`, `max_input_time`, `max_input_vars`
-  - `display_errors`, `error_reporting`, `date.timezone`
-  - `opcache.enable`, `opcache.validate_timestamps`
-  
-  Each gets a validated input: sizes like `128M`, numbers in range, a
-  timezone from PHP's list. Warn when `post_max_size` is smaller than
-  `upload_max_filesize`.
-  - Edits go through the existing literal `php.ini` parser, which
-    refuses syntax it can't edit safely (launch gate M8). Edit only the
-    one line, preserving every other byte. Back up `php.ini` first.
-  - Apply means: `php -n -c <new ini> -m` startup test, then `httpd -t`,
-    then an Apache restart with a health check and automatic rollback,
-    the same path as extension changes.
-- **Extensions as checkboxes:** every DLL in the active PHP's `ext\`,
-  with its current state. A DLL that doesn't fit the build (wrong
-  TS/NTS, VC++ version or API) shows as unavailable with the reason
-  (the pass 38 check, with no error box). Changes are batched into one
-  Apply.
-- **Xdebug, one click:**
-  - Pick the DLL matching the active PHP's version, TS/NTS, VC++
-    version and x64. Read these from the active `php.exe` / `php -i`,
-    as the PHP check already does.
-  - Download it from xdebug.org over HTTPS.
-  - R0: does xdebug.org publish a SHA-256 for each Windows DLL? If so,
-    pin against it, as for PHP. If not, it's trust on first use, which
-    needs owner acceptance as a new AR item, like AR-5.
-  - Copy it into `ext\` as `php_xdebug.dll`. Add
-    `zend_extension=xdebug` plus `xdebug.mode=debug`,
-    `xdebug.client_port=9003` and `xdebug.start_with_request=trigger`.
-  - Then the same Apply path. Offer **Remove Xdebug**, which takes the
-    lines out, keeps the DLL until removed, and restarts.
-  - Warn that Xdebug slows every request, and that `mode=debug` should
-    be off on anything reachable from other computers.
-  - A new PHP version from the PHP-only update or the side-by-side
-    feature needs a new Xdebug build. Its prepare step should say so
-    rather than carry an incompatible DLL.
-- **Interactions:**
-  - Refuse while any PHP update journal is open.
-  - Settings and extensions are per installed PHP version once the
-    side-by-side feature exists.
-  - The full upgrade's `php.ini` carry-forward already compares
-    settings, so these edits are carried or shown for review.
-- **CLI:** `php settings show | set <name> <value>`,
-  `php extensions list | enable | disable`,
-  `php xdebug install | remove | status`, with the same authorization
-  as other production writes.
-- **VM:** each setting round-trips; a bad value is refused before
-  restart; Xdebug installs on 8.2 TS x64 and breaks nothing; removing
-  it restores the `php.ini` bytes; a mismatched Xdebug DLL is refused
-  without an error box.
-
-**Logs in one place.** Every server log in one window, each with a
-count of its recent errors. Lines are split into time, level and
-message, and a timeline shows when things went wrong.
-
-Design notes. This is read-only, so it needs no authorization beyond
-reading the files. It shares the parsing and bounded reading with B8
-item 1 (error-log tail in failure reports), so build that first and
-reuse it.
-- **Sources,** found from the install, not hard-coded:
-  - Apache `ErrorLog` from `httpd.conf` and vhosts (default
-    `apache\logs\error.log`). `access.log` is optional and off by
-    default (large, and holds visitor IPs).
-  - PHP `error_log` from `php.ini`.
-  - MariaDB `log_error` from `my.ini` (default
-    `mysql\data\mysql_error.log`).
-  - Tomcat `logs\catalina.<date>.log` and `localhost.<date>.log`.
-  - Mercury `LOGS\` and the FileZilla 0.9 logs if enabled.
-  - XAMPP Toolbox's own diagnostic log.
-  
-  Missing or unreadable files are listed with the reason, not hidden.
-- **Parsing per format into time, level and message:** Apache 2.4
-  (`[Wed Nov 27 10:00:00.123 2026] [core:error] [pid …]`), PHP
-  (`[27-Nov-2026 10:00:00 Europe/…] PHP Fatal error: …`), MariaDB
-  (`2026-11-27 10:00:00 0 [ERROR] …`) and Tomcat JULI
-  (`27-Nov-2026 10:00:00.000 SEVERE [main] …`).
-  - Unparsed lines attach to the previous entry, which covers stack
-    traces.
-  - Map each format's levels onto one scale: error, warning, notice,
-    info.
-  - Show the file's own time and say which timezone it is in. PHP
-    writes `date.timezone`; others write local time.
-- **Bounded reading:**
-  - Read the last N MB of each file, never the whole of a multi-GB
-    log. Say when older lines were skipped.
-  - Decode text as UTF-8 with an ANSI fallback.
-  - **Follow mode** polls for growth and picks up rotated or truncated
-    files.
-- **Error counts and timeline:**
-  - Each source shows its error and warning counts for the last 24
-    hours (and 7 days).
-  - The timeline is hourly buckets of errors and warnings across all
-    sources. Clicking a bucket filters to it.
-  - It must have a text or table equivalent and a non-colour encoding
-    for level (WCAG). Use the dataviz skill when building it.
-- **Filters:** source, level (a "Problems" preset is errors plus
-  warnings), time range, and text search.
-- **Privacy:** viewing is local. Copy and export go through the
-  diagnostics redaction, since logs can hold passwords in URLs, SQL or
-  paths.
-- **Links from elsewhere:** failure reports (B8 item 1) link to the
-  matching source and time in this window.
-- **CLI:** `logs list`, and
-  `logs show <source> [--level error|warning] [--since 24h] [--grep text]`.
-- **Performance:** parse in a background job, and keep the UI
-  responsive with a 100k-line window.
-
-**Order across the three requests:** "Logs in one place" reuses B8 item
-1 and is read-only, so it is the cheapest and lowest-risk. Then "PHP
-settings and Xdebug", then "Several PHP versions", which changes the
-most.
+Moved into `docs/SERVERS_AND_MAILPIT_PLAN.md`: the Servers screen
+(Part B, 3.1), Logs in one place (C1, 3.2), PHP settings and Xdebug (C2,
+3.3), and several PHP versions side by side (C3, 3.4), with order, sizes
+and open decisions in §5 to §7.
 
 ### VM checklist additions for 3.0 (nothing here can be proven locally)
 
