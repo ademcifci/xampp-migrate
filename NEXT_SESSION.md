@@ -124,6 +124,55 @@ reviewed 2026-11-27. Its MariaDB slow shutdown is already in Toolbox
 MariaDB patch releases on the current-stack card. This would make
 network calls at startup; it is separate from the app updater (AR-2).
 
+### Feature requests (owner, 2026-11-27; after 3.0 unless the owner says otherwise)
+
+**Several PHP versions, side by side.** Install another PHP from the
+official builds (checksum verified), switch between installed versions
+in seconds, and update the active one with one button. The version you
+leave stays installed until you remove it. Inspired by Modern XAMPP
+Control Panel's Versions window.
+
+Design notes to settle before building. It should extend the existing
+PHP-only mode rather than add a second switcher.
+- **Where installed versions live.** Today the PHP update keeps one
+  `php-previous-<v>` copy until Finalize. Side by side means several
+  kept builds:
+  - Either `<xampp>\php-versions\<v>\` (same drive, so a switch stays
+    an atomic rename), or reuse the `php-previous-*` naming.
+  - Backups and the full upgrade's promote must exclude them, as they
+    already exclude retained copies.
+  - Show the disk space each one uses.
+- **"In seconds" versus the safety gates.** Installing a version runs
+  the existing prepare: download and verify, extension and VC++ checks,
+  `httpd -t`, and the test server. Switching to an already-installed
+  version can skip the download and test server, but it must still
+  journal, stop and start Apache, check the website's PHP version, run
+  the health check, and roll back automatically on a regression.
+- **Per-version state:**
+  - Each installed version keeps its own `php.ini`. Decide whether
+    settings changed on one are offered to the others.
+  - Each keeps its own `ext\` DLLs; a same-line extension carry happens
+    at install.
+  - Each needs the right `httpd-xampp.conf` `LoadFile` preloads (P3).
+    A switch rewrites them per version, with a backup.
+- **"Update the active one with one button":** the newest patch on the
+  active line, through the full prepare path. The version left behind
+  stays installed.
+- **Removing a version:** explicit, with the typed folder. Never remove
+  the active one. Refuse while any update journal is open.
+- **Interactions:**
+  - phpMyAdmin's supported PHP range shows as a warning per version.
+  - The full upgrade's PHP downgrade warning (it would replace the
+    active PHP).
+  - Turn off and open-journal rules.
+  - Recognising Modern XAMPP Control Panel's `versions\php\` (see item 3
+    above) so the two tools don't fight over the folder.
+- **CLI:** `php versions list | install <v> | use <v> | remove <v>`,
+  with the same authorization as `php switch`.
+- **VM:** switch back and forth several times with sites that use
+  extensions; a line change with a same-line extension carry; crash
+  mid-switch; antivirus holding DLLs during the rename.
+
 ### VM checklist additions for 3.0 (nothing here can be proven locally)
 
 - **Turn off / on** against real services: start-type changes including
