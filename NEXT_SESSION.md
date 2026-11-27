@@ -83,8 +83,10 @@ under `.local-work\v3-b*\fakeroot`.
   with the other carry-forward choices so every preview rebuild applies
   it; autopilot input too; smoke test; pre-flight note wording.
 - Then: full gate (incl. `test:ui` from `D:\` and packaging), then B8.
-- Untracked `AGENTS.md` (created 2026-11-28 10:17, GPT model
-  preferences) is not from this work; the owner to decide.
+- `AGENTS.md` (repo rules plus model preferences for other agent
+  clients) committed at the owner's request, `1dd287d`.
+- Plan doc `docs/SERVERS_AND_MAILPIT_PLAN.md` updated: status, §2.11
+  (messages and Local Service access), decisions O6 and O7.
 
 **History: stopped mid-B6b on 2026-11-28 at a safe point.** The B6b library work is
 committed as a WIP commit (see `git log`): fmt, clippy `-D warnings` and

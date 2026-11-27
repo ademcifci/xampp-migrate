@@ -1,7 +1,7 @@
 # Mailpit, the Servers screen and later control-panel features: plan
 
 - **Date:** 2026-11-27
-- **Status:** plan. Nothing here is built. Part A replaces the B6 (Mercury update) step of the 3.0 build in [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) §15. Parts B and C are after 3.0.
+- **Status (2026-11-28):** Part A is built through B6b, plus B6c part 1 (see `NEXT_SESSION.md`). B6c part 2 (the messages checkbox in §2.11) is still to do. Parts B and C are plan only. Part A replaces the B6 (Mercury update) step of the 3.0 build in [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) §15. Parts B and C are after 3.0.
 - **Builds on:** B1 (Turn off / Turn back on, `component_service`, `component_power`), B4 (detached start and stop for Tomcat, root-file edits, journals), and the existing PHP update. Read those plans first; this one only describes what's new.
 
 ## Contents
@@ -218,6 +218,9 @@ This is new shared code that the Servers screen reuses (Part B).
 - **Carried by the full upgrade:** a new XAMPP lacks `mailpit\`, `mailpit_start.bat` and `mailpit_stop.bat`. They are recognised as Mailpit through `mailpit.json` and carried into the new install automatically, not offered as unknown content.
   - The task's action path is the same afterwards, because the install path doesn't change.
   - Pre-flight warns that the new XAMPP brings Mercury 4.62 back in `MercuryMail\` and that Mercury stays turned off; the Turn off journal survives because it lives in the work folder.
+  - **Messages (O6):** not carried by default; they stay in the rollback folder. A review-page checkbox, off by default, carries `data\mailpit.db*` too, and then Mailpit must be stopped before the preview is built. *(To build: B6c part 2.)*
+  - **Local Service access (O7):** when Mailpit has its Start with Windows task, the promote step grants Local Service access to the new `data\` and `logs\` again (`carry::regrant_after_upgrade`, called from `promote_after_rename`, which both the wizard and autopilot use). A failure is a warning, never a rollback. *(Built: `8c76bdc`.)*
+  - A running Mailpit is refused at the swap by the general process gate, and the pre-flight warns about it earlier.
 - **Backups:** include `mailpit\` but exclude `data\mailpit.db*` by default. The messages are test mail. A checkbox includes them.
 - **Pre-flight and current stack:** Mailpit appears as a detected component, with version, running state, task state and ports.
 - **Turn off / Turn back on for Mailpit** (B1 extension): Turn off stops it, disables the task, and records the previous state. Turn back on restores it.
@@ -464,3 +467,5 @@ Each later version gets its own audit pass and VM qualification before release, 
 | O3 | Include Mailpit's messages in backups? | **No by default,** with a checkbox to include them. |
 | O4 | Version numbers for Parts B and C? | **Separate releases:** Part B is 3.1, C1 3.2, C2 3.3 and C3 3.4, each with its own audit and VM qualification. |
 | O5 | Opt-in notices for new PHP and MariaDB patch releases on the Servers screen? | **Decide with Part B.** If built, they are opt-in and off by default, because they make network calls. |
+| O6 | Carry Mailpit's messages through a full upgrade? (2026-11-28) | **Ask each time:** a checkbox on the review page, off by default. |
+| O7 | After a full upgrade, re-grant Local Service access to Mailpit's folders, or tell the user to turn Start with Windows off and on? (2026-11-28) | **Re-grant automatically**, journalled with the promote; a failure is only a warning. |
