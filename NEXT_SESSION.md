@@ -58,15 +58,33 @@ under `.local-work\v3-b*\fakeroot`.
   fingerprint unchanged. 1.34.0 is still the newest release on GitHub.
 - Found in the real run: the detached `mailpit.exe` inherited the CLI's
   stdout pipe, so a caller reading the CLI's output hung until Mailpit
-  stopped. Fix in progress (`module_process::start_detached`).
+  stopped. **Fixed in `2c8c076`**: the std handles' inherit flag is
+  cleared around the spawn (RAII guard, restored on drop; std's
+  `Stdio::inherit` duplicates, so later children are unaffected). Test
+  `detached_child_does_not_hold_the_callers_output_pipe` failed before,
+  passes after.
 - GUI gaps noted by the agent: no admin-rights hint gating in the block
   (backend refusals show); the empty-page text still says "No FileZilla
   Server, Mercury or Tomcat folder was found".
 
-**B6c (owner decisions 2026-11-28):** full-upgrade checkbox "carry
-Mailpit's messages" (off by default; needs Mailpit stopped before the
-preview), and the upgrade re-applies Local Service access to the new
-`data\`/`logs\` when the task exists.
+**B6c (owner decisions 2026-11-28), stopped 10:47 after part 1:**
+- **Part 1 done, `8c76bdc`:** `carry::regrant_after_upgrade` grants Local
+  Service on the new `mailpit\data` and `logs` when Mailpit is ours and
+  has a task; called in `cutover_wizard/steps.rs` `promote_after_rename`
+  (autopilot's PromoteTree maps to the same wizard step, checked). A
+  failure is a warning in the step summary, never a rollback. Pre-flight
+  note updated. Gate: library 1,470 passed, 0 failed, 17 ignored.
+  Not done: a test of the hook in `steps.rs` itself; not reviewed by me
+  in depth yet; UI smoke and packaging not run on 2c8c076/8c76bdc.
+- **Part 2 to do:** full-upgrade review-page checkbox "Carry Mailpit's
+  messages" (off by default). When on: Mailpit must be stopped before
+  the preview is built (refuse with the program and PID otherwise), and
+  `carry_into_preview` copies `data\mailpit.db*` too. Store the choice
+  with the other carry-forward choices so every preview rebuild applies
+  it; autopilot input too; smoke test; pre-flight note wording.
+- Then: full gate (incl. `test:ui` from `D:\` and packaging), then B8.
+- Untracked `AGENTS.md` (created 2026-11-28 10:17, GPT model
+  preferences) is not from this work; the owner to decide.
 
 **History: stopped mid-B6b on 2026-11-28 at a safe point.** The B6b library work is
 committed as a WIP commit (see `git log`): fmt, clippy `-D warnings` and
