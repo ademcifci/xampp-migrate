@@ -193,6 +193,7 @@ pub fn run() {
             tomcat_update_commands::tomcat_check,
             tomcat_update_commands::tomcat_list_versions,
             tomcat_update_commands::tomcat_download,
+            tomcat_update_commands::tomcat_prepare,
             php_update_commands::php_check,
             php_update_commands::php_security_note,
             php_update_commands::php_update_status,

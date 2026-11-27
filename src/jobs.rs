@@ -700,6 +700,9 @@ fn xampp_copy_exclusions(root: &Path) -> Result<Vec<PathBuf>> {
             "phpmyadmin-previous-",
             "phpmyadmin-failed-",
             "phpmyadmin-incoming-",
+            "tomcat-previous-",
+            "tomcat-failed-",
+            "tomcat-incoming-",
             crate::component_swap::DELETING_PREFIX,
         ]
         .iter()
@@ -1257,6 +1260,9 @@ mod tests {
             "mysql-failed-10.11",
             "phpMyAdmin-previous-5.2.1",
             "mysql-incoming-11.8",
+            "tomcat-incoming-9.0.124",
+            "tomcat-previous-8.5.96",
+            "tomcat-failed-9.0.124",
             deleting,
             "htdocs/mysql-previous-site",
             "php",
@@ -1272,6 +1278,9 @@ mod tests {
             "mysql-failed-10.11",
             "phpMyAdmin-previous-5.2.1",
             "mysql-incoming-11.8",
+            "tomcat-incoming-9.0.124",
+            "tomcat-previous-8.5.96",
+            "tomcat-failed-9.0.124",
             deleting,
         ] {
             assert!(excluded.contains(&root.join(rel)));

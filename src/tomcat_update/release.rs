@@ -567,7 +567,9 @@ pub fn download_and_extract_with(
     if dest.exists() {
         std::fs::remove_dir_all(&dest)?;
     }
-    std::fs::rename(&tmp, &dest)?;
+    // A virus scanner often still holds the freshly written files, which
+    // makes the first rename fail with "access denied"; wait and retry.
+    crate::component_swap::rename_with_retry(&tmp, &dest, std::time::Duration::from_secs(30))?;
     Ok(TomcatExtract {
         version: release.version.clone(),
         home: extracted_home(work, release),

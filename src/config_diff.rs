@@ -378,6 +378,9 @@ const OWN_PREFIXES: &[&str] = &[
     "phpmyadmin-previous-",
     "phpmyadmin-failed-",
     "phpmyadmin-incoming-",
+    "tomcat-previous-",
+    "tomcat-failed-",
+    "tomcat-incoming-",
     crate::component_swap::DELETING_PREFIX,
 ];
 
@@ -1287,6 +1290,8 @@ mod tests {
         }
         std::fs::create_dir_all(prod.join("projects/shop")).unwrap();
         std::fs::create_dir_all(prod.join("php-previous-1a2b")).unwrap();
+        std::fs::create_dir_all(prod.join("tomcat-incoming-9.0.124")).unwrap();
+        std::fs::create_dir_all(prod.join("tomcat-previous-8.5.96")).unwrap();
         write(&prod, "php/ext/php_xdebug.dll", "x");
         write(&prod, "apache/modules/mod_custom.so", "x");
         write(&prod, "htdocs/only-in-prod.php", "x");

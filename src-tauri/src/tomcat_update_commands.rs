@@ -147,3 +147,29 @@ pub async fn tomcat_download(
     })
     .await
 }
+
+/// Builds the new Tomcat from the pinned release in the work folder, checks it
+/// with `configtest` and a test copy on free ports. Writes only to the work
+/// folder; production is only read. `deploy_own_apps` also starts the person's
+/// own web apps in the test copy.
+#[tauri::command]
+pub async fn tomcat_prepare(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    deploy_own_apps: bool,
+) -> Result<xampp_toolbox::tomcat_update::prepare::TomcatPrepareReport, String> {
+    let root = explicit_xampp_root_setting(&state)?;
+    let work_root = state.work_root();
+    run_job(app, &state, move || {
+        use xampp_toolbox::tomcat_update::prepare;
+        prepare::prepare(prepare::PrepareOptions {
+            xampp_root: Some(&root),
+            work_root: &work_root,
+            version: &version,
+            deploy_own_apps,
+        })
+        .map_err(map_err)
+    })
+    .await
+}

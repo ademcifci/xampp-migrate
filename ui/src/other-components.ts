@@ -79,6 +79,139 @@ type TomcatDownloadReport = {
   extracted_to: string;
 };
 
+type TomcatOwnApp = { name: string; entries: string[]; destination: string; note: string | null };
+
+type TomcatPrepareReport = {
+  from_version: string;
+  target_version: string;
+  line_change: boolean;
+  javax_conversion: boolean;
+  prepared_dir: string;
+  carried: string[];
+  replaced_conf: string[];
+  own_apps: TomcatOwnApp[];
+  review: string[];
+  server_xml_mode: "carried" | "new_with_old_ports";
+  service_script_note: string | null;
+  java: string | null;
+  configtest: { severe: string[]; warnings: string[]; error: string | null; exit_code: number | null } | null;
+  test: {
+    started: boolean;
+    http_port: number | null;
+    root_status: number | null;
+    apps: { name: string; context: string; status: number | null; deployed: boolean }[];
+    notes: string[];
+    logs_saved_to: string | null;
+  } | null;
+  own_apps_not_run_note: string | null;
+  deploy_own_apps: boolean;
+  blockers: string[];
+  warnings: string[];
+  ready: boolean;
+  report_path: string | null;
+};
+
+/** What the Tomcat prepare step leaves for the switch step: the version
+ *  prepared, and whether the person confirmed they'll test each web app after a
+ *  javax to jakarta conversion. Held in memory only. */
+export const tomcatPrepareState: {
+  version: string | null;
+  ready: boolean;
+  javaxConversion: boolean;
+  javaxAcknowledged: boolean;
+} = { version: null, ready: false, javaxConversion: false, javaxAcknowledged: false };
+
+export const JAVAX_ACK_TEXT = "I'll test each of my web apps after the update";
+export const DEPLOY_OWN_APPS_TEXT =
+  "Also start my own web apps in the test (they may connect to your databases)";
+
+function reviewList(items: string[], label: string): HTMLElement {
+  const ul = document.createElement("ul");
+  for (const t of items) {
+    const li = document.createElement("li");
+    li.textContent = label ? `${label}: ${t}` : t;
+    ul.append(li);
+  }
+  return ul;
+}
+
+/** The prepare review as text: problems first, then what was carried and
+ *  replaced, where each own web app goes, and what the test found. Never relies
+ *  on colour. */
+export function renderPrepareReview(r: TomcatPrepareReport): HTMLElement {
+  const box = document.createElement("div");
+  box.id = "tomcat-prepare-review";
+  box.className = "tomcat-review";
+  box.tabIndex = -1;
+  const head = document.createElement("h5");
+  head.id = "tomcat-prepare-review-heading";
+  head.textContent = r.ready
+    ? `Tomcat ${r.target_version} is prepared and ready to switch.`
+    : `Tomcat ${r.target_version} is prepared but can't be switched yet.`;
+  box.append(head);
+  const section = (title: string, items: string[], label = "") => {
+    if (!items.length) return;
+    const h = document.createElement("h6");
+    h.textContent = title;
+    box.append(h, reviewList(items, label));
+  };
+  section("Problems to fix first", r.blockers, "Blocker");
+  section("Warnings", r.warnings, "Warning");
+  const how = document.createElement("p");
+  how.textContent =
+    `Tomcat ${r.from_version} to ${r.target_version}: ${r.line_change ? "a change of line" : "a patch update"}. ` +
+    `server.xml: ${r.server_xml_mode === "carried" ? "your own, as it was" : "Tomcat's own, with your ports and AJP connector applied"}.` +
+    (r.java ? ` Tested with ${r.java}.` : "");
+  box.append(how);
+  if (r.configtest) {
+    const c = r.configtest;
+    const line = document.createElement("p");
+    line.id = "tomcat-prepare-configtest";
+    line.textContent = c.error
+      ? `Configuration test: it didn't run (${c.error}).`
+      : c.severe.length
+        ? `Configuration test: ${c.severe.length} serious problem(s) found.`
+        : "Configuration test: no serious problems.";
+    box.append(line);
+    if (c.severe.length) box.append(reviewList(c.severe, "Serious"));
+    if (c.warnings.length) box.append(reviewList(c.warnings, "Warning from the test"));
+  }
+  const t = r.test;
+  const test = document.createElement("p");
+  test.id = "tomcat-prepare-test";
+  test.textContent = !t
+    ? "Test copy: not run."
+    : t.started
+      ? `Test copy: started on free port ${t.http_port ?? "?"}; the start page answered ${t.root_status ?? "nothing"}.`
+      : "Test copy: it didn't start.";
+  box.append(test);
+  if (t?.apps.length) {
+    box.append(reviewList(t.apps.map((a) => `${a.name} (${a.context}) answered ${a.status ?? "nothing"}`), "Web app"));
+  }
+  if (r.own_apps_not_run_note) {
+    const n = document.createElement("p");
+    n.id = "tomcat-prepare-own-apps-note";
+    n.textContent = r.own_apps_not_run_note;
+    box.append(n);
+  }
+  section(
+    "Your own web apps",
+    r.own_apps.map((a) => `${a.name} goes to ${a.destination}\\${a.entries.join(", ")}${a.note ? `. ${a.note}` : ""}`),
+  );
+  section("Carried over from your Tomcat", r.carried);
+  section("Replaced by the new Tomcat's defaults", r.replaced_conf);
+  section("Needs a look (not carried)", r.review);
+  if (r.service_script_note) {
+    const n = document.createElement("p");
+    n.textContent = r.service_script_note;
+    box.append(n);
+  }
+  const where = document.createElement("p");
+  where.textContent = `Prepared copy: ${r.prepared_dir}. Nothing in your XAMPP folder was changed.`;
+  box.append(where);
+  return box;
+}
+
 export type OtherComponentsHost = {
   /** Back to the mode chooser. */
   changeMode(): void;
@@ -366,6 +499,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     download.disabled = true;
 
     let selected = "";
+    let selectedTarget: TomcatTarget | null = null;
     for (const t of check.targets) {
       const group = document.createElement("div");
       group.className = "tomcat-line";
@@ -401,6 +535,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
         label.textContent = `Tomcat ${v.version}${v.pinned ? " (already downloaded and verified)" : ""}`;
         input.addEventListener("change", () => {
           selected = v.version;
+          selectedTarget = t;
           download.disabled = false;
           warning.textContent = t.warning ?? "";
           warning.hidden = !t.warning;
@@ -422,7 +557,9 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     const actions = document.createElement("div");
     actions.className = "action-row";
     actions.append(download);
-    wrap.append(actions, result);
+    const prepareHost = document.createElement("div");
+    prepareHost.id = "tomcat-prepare-host";
+    wrap.append(actions, result, prepareHost);
 
     download.addEventListener("click", async () => {
       clearError();
@@ -459,11 +596,122 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       result.hidden = false;
       announce(`Tomcat ${report.version} is downloaded and verified.`);
       result.focus();
+      prepareHost.replaceChildren(renderPrepare(report.version, selectedTarget));
     });
 
     status.textContent = check.targets.some((t) => t.available)
       ? "Choose a version to download and verify."
       : "No version can be chosen for this install yet.";
+  }
+
+  /** The Prepare step after Download and verify: two checkboxes, the Prepare
+   *  button, and the review. Nothing in the XAMPP folder is changed. */
+  function renderPrepare(version: string, target: TomcatTarget | null): HTMLElement {
+    const section = document.createElement("section");
+    section.id = "tomcat-prepare-section";
+    section.setAttribute("aria-labelledby", "tomcat-prepare-heading");
+    const heading = document.createElement("h4");
+    heading.id = "tomcat-prepare-heading";
+    heading.textContent = "Prepare";
+    const lead = document.createElement("p");
+    lead.textContent =
+      `Builds Tomcat ${version} from your settings, checks them with the new Tomcat, and starts a test copy on a free port. ` +
+      "Nothing in your XAMPP folder is changed.";
+    section.append(heading, lead);
+
+    const checkRow = (id: string, text: string, required: boolean): HTMLInputElement => {
+      const row = document.createElement("div");
+      row.className = "radio-row";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.id = id;
+      input.checked = false;
+      const label = document.createElement("label");
+      label.htmlFor = id;
+      label.append(text);
+      if (required) {
+        input.required = true;
+        input.setAttribute("aria-required", "true");
+        const req = document.createElement("span");
+        req.className = "req";
+        req.textContent = " (required)";
+        label.append(req);
+      }
+      row.append(input, label);
+      section.append(row);
+      return input;
+    };
+    const deploy = checkRow("tomcat-prepare-own-apps", DEPLOY_OWN_APPS_TEXT, false);
+
+    const javax = !!target?.javax_conversion && (target?.own_webapps.length ?? 0) > 0;
+    let ack: HTMLInputElement | null = null;
+    if (javax) {
+      const warn = document.createElement("p");
+      warn.id = "tomcat-prepare-javax-warning";
+      warn.className = "callout warning-notice";
+      warn.textContent = `Warning: ${target?.warning ?? ""}`;
+      section.append(warn);
+      ack = checkRow("tomcat-prepare-javax-ack", JAVAX_ACK_TEXT, true);
+    }
+    tomcatPrepareState.version = version;
+    tomcatPrepareState.ready = false;
+    tomcatPrepareState.javaxConversion = javax;
+    tomcatPrepareState.javaxAcknowledged = false;
+
+    const row = document.createElement("div");
+    row.className = "action-row";
+    const prepare = document.createElement("button");
+    prepare.type = "button";
+    prepare.id = "tomcat-prepare";
+    prepare.className = "secondary";
+    prepare.textContent = "Prepare";
+    row.append(prepare);
+    const reviewHost = document.createElement("div");
+    reviewHost.id = "tomcat-prepare-result";
+    section.append(row, reviewHost);
+
+    const sync = () => {
+      tomcatPrepareState.javaxAcknowledged = !!ack?.checked;
+      prepare.disabled = javax && !ack?.checked;
+      if (javax) prepare.setAttribute("aria-describedby", "tomcat-prepare-javax-warning");
+    };
+    ack?.addEventListener("change", sync);
+    sync();
+
+    prepare.addEventListener("click", async () => {
+      clearError();
+      if (javax && !ack?.checked) return;
+      reviewHost.replaceChildren();
+      if (!setBusy(true, `Preparing Tomcat ${version}…`)) return;
+      let report: TomcatPrepareReport | null = null;
+      let error: string | null = null;
+      try {
+        report = await invoke<TomcatPrepareReport>("tomcat_prepare", {
+          version,
+          deployOwnApps: deploy.checked,
+        });
+      } catch (e) {
+        error = String(e);
+      } finally {
+        setBusy(false);
+      }
+      if (error || !report) {
+        tomcatPrepareState.ready = false;
+        showError(error ?? "Preparing didn't finish.");
+        announce(`Preparing didn't finish. ${error ?? ""}`);
+        return;
+      }
+      tomcatPrepareState.ready = report.ready;
+      const review = renderPrepareReview(report);
+      reviewHost.replaceChildren(review);
+      announce(
+        report.ready
+          ? `Tomcat ${report.target_version} is prepared and ready to switch.`
+          : `Tomcat ${report.target_version} is prepared but has ${report.blockers.length} problem(s) to fix first.`,
+      );
+      review.focus();
+    });
+    return section;
   }
 
   function renderComponent(c: ComponentCheck): HTMLElement {

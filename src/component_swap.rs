@@ -464,10 +464,15 @@ pub fn leftover_dirs(root: &Path) -> Vec<PathBuf> {
 /// Incoming copies (`php-incoming-*`, ...) an interrupted or failed
 /// switch left beside the live folders.
 pub fn incoming_leftovers(root: &Path) -> Vec<PathBuf> {
-    ["php-incoming-", "mysql-incoming-", "phpmyadmin-incoming-"]
-        .iter()
-        .flat_map(|prefix| previous_dirs(root, prefix).unwrap_or_default())
-        .collect()
+    [
+        "php-incoming-",
+        "mysql-incoming-",
+        "phpmyadmin-incoming-",
+        "tomcat-incoming-",
+    ]
+    .iter()
+    .flat_map(|prefix| previous_dirs(root, prefix).unwrap_or_default())
+    .collect()
 }
 
 /// Copies a PHP, MariaDB or phpMyAdmin update kept beside the live folder
@@ -488,6 +493,8 @@ pub fn retained_component_dirs(root: &Path) -> Result<Vec<PathBuf>> {
         "mysql-failed-",
         "phpmyadmin-previous-",
         "phpmyadmin-failed-",
+        "tomcat-previous-",
+        "tomcat-failed-",
     ] {
         out.extend(previous_dirs(root, prefix)?);
     }
@@ -500,7 +507,7 @@ pub fn retained_component_dirs(root: &Path) -> Result<Vec<PathBuf>> {
 pub fn retained_component_dirs_message(dirs: &[PathBuf]) -> String {
     let names: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
     format!(
-        "the XAMPP folder still holds {} kept from an earlier PHP, MariaDB or phpMyAdmin update: {}. Backups \
+        "the XAMPP folder still holds {} kept from an earlier PHP, MariaDB, phpMyAdmin or Tomcat update: {}. Backups \
          leave these out, and the full upgrade would move them into the rollback folder, so deleting the old \
          install afterwards would delete the only copy. Move them out of the XAMPP folder, or delete them \
          (that component's Finalize, with \"delete the old folder\"), then try again",
@@ -686,6 +693,37 @@ mod tests {
             warning.contains("php-incoming-8.3.30") && warning.contains("didn't finish"),
             "{warning}"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tomcat_folders_are_recognised_as_incoming_and_retained() {
+        let root = std::env::temp_dir().join(format!(
+            "xampp-tomcat-folders-{:016x}",
+            rand::random::<u64>()
+        ));
+        for d in [
+            "tomcat",
+            "tomcat-incoming-9.0.124",
+            "tomcat-previous-8.5.96",
+            "tomcat-failed-9.0.124",
+        ] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let incoming = incoming_leftovers(&root);
+        assert_eq!(incoming, vec![root.join("tomcat-incoming-9.0.124")]);
+        assert!(leftover_warning(&root)
+            .unwrap()
+            .contains("tomcat-incoming-9.0.124"));
+        let kept = retained_component_dirs(&root).unwrap();
+        assert_eq!(
+            kept,
+            vec![
+                root.join("tomcat-failed-9.0.124"),
+                root.join("tomcat-previous-8.5.96")
+            ]
+        );
+        assert!(retained_component_dirs_message(&kept).contains("Tomcat update"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

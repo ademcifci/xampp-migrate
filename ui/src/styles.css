@@ -1645,3 +1645,7 @@ button.danger-outline:disabled {
 .tomcat-line h5 { margin: 0 0 .25rem; font-size: 1rem; }
 .tomcat-findings { padding-inline-start: 1.25rem; }
 .tomcat-sha { display: block; overflow-wrap: anywhere; margin-block: .35rem; }
+.tomcat-review h5 { margin: .5rem 0; }
+.tomcat-review h6 { margin: .75rem 0 .25rem; font-size: 1rem; }
+.tomcat-review ul { padding-inline-start: 1.25rem; margin-block: .25rem; }
+.tomcat-review li { overflow-wrap: anywhere; }

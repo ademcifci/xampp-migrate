@@ -673,6 +673,17 @@ enum TomcatCommands {
         #[command(subcommand)]
         command: TomcatReleaseCommands,
     },
+    /// Build the new Tomcat from a pinned release (conf, own web apps and
+    /// XAMPP's scripts carried), check it with configtest and a test copy on
+    /// free ports. Writes only to the work folder.
+    Prepare {
+        /// A pinned version (9.0.124) or line (9.0)
+        version: String,
+        /// Also start your own web apps in the test copy (they may connect
+        /// to your databases)
+        #[arg(long)]
+        deploy_own_apps: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1741,6 +1752,22 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                     println!("{}", serde_json::to_string_pretty(&report)?);
                 } else {
                     print_tomcat_check(&report);
+                }
+            }
+            TomcatCommands::Prepare {
+                version,
+                deploy_own_apps,
+            } => {
+                use xampp_toolbox::tomcat_update::prepare;
+                let report = prepare::prepare(prepare::PrepareOptions {
+                    xampp_root: cli.xampp_root.as_deref(),
+                    work_root: &work_root,
+                    version: &version,
+                    deploy_own_apps,
+                })?;
+                print_tomcat_prepare(&report);
+                if !report.ready {
+                    diagnostic_exit(2, "Tomcat preparation is not ready; inspect its report");
                 }
             }
             TomcatCommands::Release { command } => match command {
@@ -2853,6 +2880,114 @@ fn print_other_check(
         if let Some(w) = &r.support_warning {
             println!("  Warning: {w}");
         }
+    }
+}
+
+fn print_tomcat_prepare(r: &xampp_toolbox::tomcat_update::prepare::TomcatPrepareReport) {
+    use xampp_toolbox::tomcat_update::prepare::ServerXmlMode;
+    println!(
+        "Tomcat {} -> {} prepared in {}",
+        r.from_version,
+        r.target_version,
+        r.prepared_dir.display()
+    );
+    println!(
+        "Line change: {}. Web apps converted from javax to jakarta: {}.",
+        if r.line_change { "yes" } else { "no" },
+        if r.javax_conversion { "yes" } else { "no" }
+    );
+    if let Some(j) = &r.java {
+        println!("Tested with: {j}");
+    }
+    println!(
+        "server.xml: {}",
+        match r.server_xml_mode {
+            ServerXmlMode::Carried => "yours, as it was",
+            ServerXmlMode::NewWithOldPorts =>
+                "the new Tomcat's own, with your ports and AJP connector",
+        }
+    );
+    for c in &r.carried {
+        println!("[CARRIED] {c}");
+    }
+    for c in &r.replaced_conf {
+        println!("[REPLACED] {c}");
+    }
+    for a in &r.own_apps {
+        println!(
+            "[OWN APP] {} -> {}\\{}{}",
+            a.name,
+            a.destination,
+            a.entries.join(", "),
+            a.note
+                .as_ref()
+                .map(|n| format!(" ({n})"))
+                .unwrap_or_default()
+        );
+    }
+    for x in &r.review {
+        println!("[REVIEW] {x}");
+    }
+    if let Some(n) = &r.service_script_note {
+        println!("[SERVICE SCRIPT] {n}");
+    }
+    if let Some(c) = &r.configtest {
+        println!(
+            "configtest: {}",
+            if c.ok() {
+                "no SEVERE lines".to_owned()
+            } else if let Some(e) = &c.error {
+                format!("did not run ({e})")
+            } else {
+                format!(
+                    "{} SEVERE line(s), exit code {}",
+                    c.severe.len(),
+                    c.exit_code.unwrap_or(-1)
+                )
+            }
+        );
+        for l in c.severe.iter().chain(c.warnings.iter()) {
+            println!("  {l}");
+        }
+    }
+    if let Some(t) = &r.test {
+        println!(
+            "Test copy: {}",
+            match (t.started, t.root_status) {
+                (true, Some(s)) => format!(
+                    "started on 127.0.0.1:{}, GET / answered {s}",
+                    t.http_port.unwrap_or(0)
+                ),
+                (true, None) => "started but GET / got no answer".to_owned(),
+                (false, _) => "not started".to_owned(),
+            }
+        );
+        for a in &t.apps {
+            println!(
+                "  {} {}: {}",
+                a.name,
+                a.context,
+                a.status
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "no answer".into())
+            );
+        }
+        for n in &t.notes {
+            println!("  {n}");
+        }
+        if let Some(p) = &t.logs_saved_to {
+            println!("  Logs: {}", p.display());
+        }
+    }
+    for w in &r.warnings {
+        println!("[WARNING] {w}");
+    }
+    for b in &r.blockers {
+        println!("[BLOCKER] {b}");
+    }
+    println!("Ready to switch: {}", if r.ready { "yes" } else { "no" });
+    if let Some(p) = &r.report_path {
+        println!("Report: {}", p.display());
     }
 }
 

@@ -2468,7 +2468,7 @@ async function testOtherComponents(browser) {
           own_webapps: ["blog", "shop"],
           targets: [
             { line: "9.0", kind: "newer_line", available: true, refusal: null, java_needed: 8, latest_known: "9.0.124", javax_conversion: false, own_webapps: [], warning: null },
-            { line: "10.1", kind: "newer_line", available: false, refusal: refusal("10.1", 11), java_needed: 11, latest_known: "10.1.62", javax_conversion: true, own_webapps: ["blog", "shop"],
+            { line: "10.1", kind: "newer_line", available: !!state.java17, refusal: state.java17 ? null : refusal("10.1", 11), java_needed: 11, latest_known: "10.1.62", javax_conversion: true, own_webapps: ["blog", "shop"],
               warning: "Tomcat 10.1 uses the jakarta namespace. Your own web apps (blog, shop) use javax; Tomcat converts them when they're placed in webapps-javaee, which the update will do. Test each app after the update." },
             { line: "11.0", kind: "newer_line", available: false, refusal: refusal("11.0", 17), java_needed: 17, latest_known: "11.0.29", javax_conversion: true, own_webapps: ["blog", "shop"], warning: "x" },
           ],
@@ -2490,6 +2490,26 @@ async function testOtherComponents(browser) {
         if (state.downloadFails) throw "the downloaded apache-tomcat-9.0.124-windows-x64.zip doesn't match its published SHA-512; it was deleted";
         return { version: args.version, zip_name: `apache-tomcat-${args.version}-windows-x64.zip`, sha512: "ab".repeat(64), archive_bytes: 13000000,
           archive_path: "D:\\xampp-toolbox-work\\tomcat-downloads\\x.zip", extracted_to: `D:\\xampp-toolbox-work\\tomcat-staged\\${args.version}\\apache-tomcat-${args.version}` };
+      case "tomcat_prepare": {
+        const javax = args.version.startsWith("10.");
+        const blocked = !!state.prepareBlocked;
+        return {
+          from_version: "8.5.96", target_version: args.version, line_change: true, javax_conversion: javax,
+          prepared_dir: `D:\\xampp-toolbox-work\\tomcat-prepared\\${args.version}`,
+          carried: ["conf\\server.xml", "conf\\tomcat-users.xml", "tomcat_service_install.bat (service name Tomcat8 -> Tomcat9)"],
+          replaced_conf: ["conf\\web.xml is Tomcat " + args.version + "'s default now; your old copy stays in the retained Tomcat folder. If you changed it, apply your change again."],
+          own_apps: [{ name: "blog", entries: ["blog"], destination: javax ? "webapps-javaee" : "webapps", note: javax ? "Tomcat converts it from javax to jakarta when it starts; test it after the update." : null }],
+          review: ["lib\\mysql-connector.jar is in your old Tomcat but not in the new build."],
+          server_xml_mode: "carried", service_script_note: "tomcat_service_install.bat: the service name Tomcat8 is now Tomcat9; nothing else in it was changed",
+          java: "Java 8 (1.8.0_511) at C:\\Program Files\\Java\\jre1.8.0_511",
+          configtest: { severe: blocked ? ["27-Nov-2026 10:00:00.000 SEVERE [main] Catalina.load Bad server.xml"] : [], warnings: [], error: null, exit_code: blocked ? 1 : 0 },
+          test: blocked ? null : { started: true, http_port: 31234, root_status: 200, apps: [], notes: [], logs_saved_to: null },
+          own_apps_not_run_note: args.deployOwnApps ? null : "Your own web apps weren't run in the test, because they may connect to your databases. They're checked after the switch instead.",
+          deploy_own_apps: !!args.deployOwnApps,
+          blockers: blocked ? ["Your server.xml has settings Tomcat " + args.version + " can't load (27-Nov-2026 10:00:00.000 SEVERE [main] Catalina.load Bad server.xml). Fix it in the prepared copy at X or by hand, then prepare again."] : [],
+          warnings: [], ready: !blocked, report_path: "D:\\xampp-toolbox-work\\reports\\tomcat-prepare.json",
+        };
+      }
       case "extra_components_turn_off":
         if (state.refuse) throw "Apache Tomcat is running from the XAMPP Control Panel (java.exe). Stop it there first, then turn it off; XAMPP Toolbox doesn't end programs it didn't start.";
         state.journal = "off";
@@ -2553,12 +2573,67 @@ async function testOtherComponents(browser) {
   check("download result says it is verified and nothing changed", (await page.textContent("#tomcat-download-result")).includes("is downloaded and verified") && (await page.textContent("#tomcat-download-result")).includes("Nothing in your XAMPP folder was changed"));
   check("download result gets focus", (await focusedId(page)) === "tomcat-download-result");
   check("download command got the chosen version", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "tomcat_download" && c.args.version === "9.0.124")));
+  check("Prepare step appears after Download and verify", await page.isVisible("#tomcat-prepare-section"));
+  check("Prepare step has its own heading", (await page.textContent("#tomcat-prepare-heading")) === "Prepare");
+  check("own-apps checkbox is unchecked by default", !(await page.isChecked("#tomcat-prepare-own-apps")));
+  check("own-apps checkbox has the full label", (await page.textContent('label[for="tomcat-prepare-own-apps"]')) === "Also start my own web apps in the test (they may connect to your databases)");
+  check("no javax acknowledgement for a 9.0 update", (await page.$("#tomcat-prepare-javax-ack")) === null);
+  check("Prepare is enabled without an acknowledgement", await page.isEnabled("#tomcat-prepare"));
+  await page.click("#tomcat-prepare");
+  await page.waitForTimeout(300);
+  const review = await page.textContent("#tomcat-prepare-review");
+  check("review says it is ready", review.includes("Tomcat 9.0.124 is prepared and ready to switch."));
+  check("review lists the own web app and where it goes", review.includes("blog goes to webapps\\blog"));
+  check("review lists carried and replaced files", review.includes("conf\\server.xml") && review.includes("conf\\web.xml is Tomcat 9.0.124's default now"));
+  check("review says own apps weren't run", review.includes("Your own web apps weren't run in the test"));
+  check("review shows the test result", review.includes("started on free port 31234") && review.includes("answered 200"));
+  check("review lists items needing a look", review.includes("lib\\mysql-connector.jar"));
+  check("review gets focus", (await focusedId(page)) === "tomcat-prepare-review");
+  check("prepare was called without deploying own apps", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "tomcat_prepare" && c.args.version === "9.0.124" && c.args.deployOwnApps === false)));
+  await page.check("#tomcat-prepare-own-apps");
+  await page.click("#tomcat-prepare");
+  await page.waitForTimeout(300);
+  check("prepare passes the own-apps choice", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "tomcat_prepare" && c.args.deployOwnApps === true)));
+  check("own-apps note is gone when they were run", (await page.$("#tomcat-prepare-own-apps-note")) === null);
+  await page.evaluate(() => (window.__mockState.prepareBlocked = true));
+  await page.click("#tomcat-prepare");
+  await page.waitForTimeout(300);
+  const blockedReview = await page.textContent("#tomcat-prepare-review");
+  check("a blocker is shown in words", blockedReview.includes("Blocker: Your server.xml has settings Tomcat 9.0.124 can't load") && blockedReview.includes("can't be switched yet"));
+  check("the configtest problem is listed", blockedReview.includes("Serious: 27-Nov-2026"));
+  await page.evaluate(() => (window.__mockState.prepareBlocked = false));
   await page.evaluate(() => (window.__mockState.downloadFails = true));
   await page.click("#tomcat-download");
   await page.waitForTimeout(300);
   check("a failed download shows the error summary", (await page.textContent("#other-error-text")).includes("doesn't match its published SHA-512"));
   check("the page controls are usable again after the failure", await page.isEnabled("#tomcat-download"));
   await page.evaluate(() => (window.__mockState.downloadFails = false));
+  // A move to 10.1 with Java 17 available: the warning and the required acknowledgement.
+  await page.evaluate(() => (window.__mockState.java17 = true));
+  await page.click("#other-change-mode");
+  await page.waitForTimeout(200);
+  await page.focus("#mode-other");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  await page.check('[id="tomcat-version-10.1.62"]');
+  check("javax warning shown for 10.1", await page.isVisible("#tomcat-warning"));
+  await page.click("#tomcat-download");
+  await page.waitForTimeout(300);
+  check("javax conversion shows the warning in the prepare step", (await page.textContent("#tomcat-prepare-javax-warning")).includes("jakarta"));
+  check("acknowledgement checkbox exists, unchecked and required", !(await page.isChecked("#tomcat-prepare-javax-ack")) && (await page.getAttribute("#tomcat-prepare-javax-ack", "aria-required")) === "true");
+  check("acknowledgement has the exact label", (await page.textContent('label[for="tomcat-prepare-javax-ack"]')).startsWith("I'll test each of my web apps after the update"));
+  check("Prepare is disabled until acknowledged", await page.isDisabled("#tomcat-prepare"));
+  await page.check("#tomcat-prepare-javax-ack");
+  check("Prepare is enabled once acknowledged", await page.isEnabled("#tomcat-prepare"));
+  await page.click("#tomcat-prepare");
+  await page.waitForTimeout(300);
+  check("javax review sends the app to webapps-javaee", (await page.textContent("#tomcat-prepare-review")).includes("blog goes to webapps-javaee\\blog"));
+  await page.evaluate(() => (window.__mockState.java17 = false));
+  await page.click("#other-change-mode");
+  await page.waitForTimeout(200);
+  await page.focus("#mode-other");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
   check("Turn off disabled before typing", await page.isDisabled("#other-off-tomcat"));
   check("Turn back on disabled when not off", await page.isDisabled("#other-on-tomcat"));
   await page.fill("#other-confirm-tomcat", "D:\\xamp");
