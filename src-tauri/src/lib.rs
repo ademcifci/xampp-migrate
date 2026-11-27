@@ -13,6 +13,7 @@ mod settings_store;
 mod sites_commands;
 mod state;
 mod sync_util;
+mod tomcat_update_commands;
 
 use state::{AppSettings, AppState};
 
@@ -189,6 +190,9 @@ pub fn run() {
             extra_components_commands::extra_components_check,
             extra_components_commands::extra_components_turn_off,
             extra_components_commands::extra_components_turn_on,
+            tomcat_update_commands::tomcat_check,
+            tomcat_update_commands::tomcat_list_versions,
+            tomcat_update_commands::tomcat_download,
             php_update_commands::php_check,
             php_update_commands::php_security_note,
             php_update_commands::php_update_status,

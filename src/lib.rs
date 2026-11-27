@@ -57,6 +57,7 @@ pub mod services;
 pub mod stage;
 pub mod test_db;
 mod test_secret;
+pub mod tomcat_update;
 pub mod update_check;
 pub mod verify;
 pub mod wordpress;

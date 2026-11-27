@@ -1,5 +1,5 @@
 use md5::{Digest, Md5};
-use sha2::Sha256;
+use sha2::{Sha256, Sha512};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
@@ -25,6 +25,11 @@ fn hash_file_with_retry<D: Digest>(path: &Path) -> std::io::Result<String> {
         }
         Ok(hex::encode(hasher.finalize()))
     })
+}
+
+/// SHA-512, for components whose publisher only gives that (Apache Tomcat).
+pub fn sha512_file(path: &Path) -> std::io::Result<String> {
+    hash_file_with_retry::<Sha512>(path)
 }
 
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {

@@ -2456,6 +2456,40 @@ async function testOtherComponents(browser) {
         return state.detected ?? [];
       case "extra_components_check":
         return [tomcat(state.journal ?? null)];
+      case "tomcat_check": {
+        const java8 = { path: "C:\\Program Files\\Java\\jre1.8.0_511", version: "1.8.0_511", feature: 8, read_from: "release file" };
+        const refusal = (line, need) => `Tomcat ${line} needs Java ${need} or newer, and Tomcat would run on Java 8 (from the XAMPP Control Panel, at ${java8.path}).`;
+        return {
+          xampp_root: "D:\\xampp", installed: true, line: "8.5",
+          control_panel_java: { key: "SOFTWARE\\JavaSoft\\Java Runtime Environment", variable: "JRE_HOME", environment_home: null, java: java8 },
+          service_java: [],
+          unseen_java: [{ message: "Java 17 is installed at C:\\Temurin\\jdk-17, but the XAMPP Control Panel won't find it: it only looks under the JavaSoft and AdoptOpenJDK registry keys." }],
+          ajp: { state: "enabled", port: 8009, address: null, has_secret: false, secret_required_off: false },
+          own_webapps: ["blog", "shop"],
+          targets: [
+            { line: "9.0", kind: "newer_line", available: true, refusal: null, java_needed: 8, latest_known: "9.0.124", javax_conversion: false, own_webapps: [], warning: null },
+            { line: "10.1", kind: "newer_line", available: false, refusal: refusal("10.1", 11), java_needed: 11, latest_known: "10.1.62", javax_conversion: true, own_webapps: ["blog", "shop"],
+              warning: "Tomcat 10.1 uses the jakarta namespace. Your own web apps (blog, shop) use javax; Tomcat converts them when they're placed in webapps-javaee, which the update will do. Test each app after the update." },
+            { line: "11.0", kind: "newer_line", available: false, refusal: refusal("11.0", 17), java_needed: 17, latest_known: "11.0.29", javax_conversion: true, own_webapps: ["blog", "shop"], warning: "x" },
+          ],
+          findings: [
+            { level: "warning", message: "AJP is on without a secret (port 8009). Any program that can reach it can send requests as Apache would." },
+            { level: "warning", message: "Java 17 is installed at C:\\Temurin\\jdk-17, but the XAMPP Control Panel won't find it: it only looks under the JavaSoft and AdoptOpenJDK registry keys." },
+            { level: "info", message: "A note." },
+          ],
+        };
+      }
+      case "tomcat_list_versions":
+        return { choices: [
+          { line: "11.0", version: "11.0.29", pinned: false },
+          { line: "10.1", version: "10.1.62", pinned: false },
+          { line: "9.0", version: "9.0.124", pinned: false },
+          { line: "9.0", version: "9.0.123", pinned: true },
+        ], online_error: null };
+      case "tomcat_download":
+        if (state.downloadFails) throw "the downloaded apache-tomcat-9.0.124-windows-x64.zip doesn't match its published SHA-512; it was deleted";
+        return { version: args.version, zip_name: `apache-tomcat-${args.version}-windows-x64.zip`, sha512: "ab".repeat(64), archive_bytes: 13000000,
+          archive_path: "D:\\xampp-toolbox-work\\tomcat-downloads\\x.zip", extracted_to: `D:\\xampp-toolbox-work\\tomcat-staged\\${args.version}\\apache-tomcat-${args.version}` };
       case "extra_components_turn_off":
         if (state.refuse) throw "Apache Tomcat is running from the XAMPP Control Panel (java.exe). Stop it there first, then turn it off; XAMPP Toolbox doesn't end programs it didn't start.";
         state.journal = "off";
@@ -2496,7 +2530,35 @@ async function testOtherComponents(browser) {
   const summary = await page.textContent('[data-component="tomcat"] dl');
   check("version, support, services and autostart are listed in words",
     summary.includes("8.5.96") && summary.includes("End of life") && summary.includes("Tomcat8: Automatic (delayed start), running") && summary.includes("Starts with the Control PanelYes"));
-  check("update placeholder", (await page.textContent(".other-update")).includes("Updates for Apache Tomcat come in a later step."));
+  const upd = await page.textContent("[data-tomcat-update]");
+  check("Java for the Control Panel start is shown with its version", upd.includes("Java for the Control Panel start") && upd.includes("Java 8 (1.8.0_511) at C:\\Program Files\\Java\\jre1.8.0_511"));
+  check("no service says so", upd.includes("No service is registered from this folder"));
+  check("AJP without a secret is a worded warning", upd.includes("Warning: AJP is on without a secret"));
+  check("unseen Java is a worded warning", upd.includes("Warning: Java 17 is installed at C:\\Temurin\\jdk-17"));
+  check("own web apps listed", upd.includes("blog, shop"));
+  check("targets list one group per line", (await page.$$(".tomcat-line")).length === 3);
+  check("available line says so in text", (await page.textContent('[data-line="9.0"]')).includes("Can be chosen. It needs Java 8 or newer."));
+  check("refused line gives its reason in text", (await page.textContent('[data-line="10.1"]')).includes("Can't be chosen. Tomcat 10.1 needs Java 11 or newer, and Tomcat would run on Java 8"));
+  check("refused versions are not selectable", await page.isDisabled("[id=\"tomcat-version-10.1.62\"]") && await page.isDisabled("[id=\"tomcat-version-11.0.29\"]"));
+  check("available version is selectable", await page.isEnabled("[id=\"tomcat-version-9.0.124\"]"));
+  check("a downloaded version says so", (await page.textContent('label[for="tomcat-version-9.0.123"]')).includes("already downloaded and verified"));
+  check("refused radios are described by the reason", (await page.getAttribute("[id=\"tomcat-version-10.1.62\"]", "aria-describedby")) === "tomcat-line-10.1-note");
+  check("Download and verify disabled until a version is chosen", await page.isDisabled("#tomcat-download"));
+  await page.check("[id=\"tomcat-version-9.0.124\"]");
+  check("Download and verify enabled once chosen", await page.isEnabled("#tomcat-download"));
+  check("no javax warning for 9.0", await page.isHidden("#tomcat-warning"));
+  await page.click("#tomcat-download");
+  await page.waitForTimeout(300);
+  check("download result shows the verified SHA-512", (await page.textContent("#tomcat-download-result")).includes("ab".repeat(64)));
+  check("download result says it is verified and nothing changed", (await page.textContent("#tomcat-download-result")).includes("is downloaded and verified") && (await page.textContent("#tomcat-download-result")).includes("Nothing in your XAMPP folder was changed"));
+  check("download result gets focus", (await focusedId(page)) === "tomcat-download-result");
+  check("download command got the chosen version", await page.evaluate(() => window.__invokeLog.some(c => c.cmd === "tomcat_download" && c.args.version === "9.0.124")));
+  await page.evaluate(() => (window.__mockState.downloadFails = true));
+  await page.click("#tomcat-download");
+  await page.waitForTimeout(300);
+  check("a failed download shows the error summary", (await page.textContent("#other-error-text")).includes("doesn't match its published SHA-512"));
+  check("the page controls are usable again after the failure", await page.isEnabled("#tomcat-download"));
+  await page.evaluate(() => (window.__mockState.downloadFails = false));
   check("Turn off disabled before typing", await page.isDisabled("#other-off-tomcat"));
   check("Turn back on disabled when not off", await page.isDisabled("#other-on-tomcat"));
   await page.fill("#other-confirm-tomcat", "D:\\xamp");

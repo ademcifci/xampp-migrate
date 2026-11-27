@@ -356,6 +356,8 @@ These answer T0, M0 and F0 as far as can be done without running installers. The
   - Latest on 2026-11-27: 9.0.124, 10.1.62, 11.0.29.
 - **`webapps-javaee`:** Tomcat 10+'s Host has `legacyAppBase="webapps-javaee"` by default. The folder isn't in the zip; a `javax` app put there is converted on deploy.
 - **Java on the development machine:** JRE 1.8 only (`HKLM\SOFTWARE\JavaSoft\Java Runtime Environment`). This is the common XAMPP case: Tomcat 9.0 runs on it, but 10.1 (needs 11+) and 11.0 (needs 17+) don't. The Java check is a real refusal path.
+- **Release trust in 3.0:** 3.0 verifies the published SHA-512 only; PGP verification is deferred.
+- **Control Panel Java lookup (B2):** `catalina_start.bat` only fills `JAVA_HOME` (or `JRE_HOME`) when it is not already set, so an environment value wins over the registry. The Control Panel (`xampp-control.exe`) is a 32-bit program; on 64-bit Windows a 32-bit `reg.exe` may read the 32-bit registry view, where a 64-bit Java isn't registered. The check reports both views and warns when they differ. Not confirmed without running the Control Panel (VM).
 
 **Mercury (M0):**
 

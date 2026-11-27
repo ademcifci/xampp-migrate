@@ -36,6 +36,49 @@ type PowerReport = {
   state: PowerState | null;
 };
 
+type JavaHome = { path: string; version: string | null; feature: number | null; read_from: string };
+
+type TomcatTarget = {
+  line: string;
+  kind: "same_line" | "newer_line";
+  available: boolean;
+  refusal: string | null;
+  java_needed: number;
+  latest_known: string | null;
+  javax_conversion: boolean;
+  own_webapps: string[];
+  warning: string | null;
+};
+
+type TomcatCheck = {
+  installed: boolean;
+  line: string | null;
+  control_panel_java: { key: string | null; variable: string; environment_home: string | null; java: JavaHome | null };
+  service_java: { service: string; jvm: string | null; auto: boolean; java: JavaHome | null; note: string | null }[];
+  unseen_java: { message: string }[];
+  ajp:
+    | { state: "absent" }
+    | { state: "commented" }
+    | { state: "enabled"; port: number | null; address: string | null; has_secret: boolean; secret_required_off: boolean };
+  own_webapps: string[];
+  targets: TomcatTarget[];
+  findings: { level: "warning" | "info"; message: string }[];
+};
+
+type TomcatVersionChoices = {
+  choices: { line: string; version: string; pinned: boolean }[];
+  online_error: string | null;
+};
+
+type TomcatDownloadReport = {
+  version: string;
+  zip_name: string;
+  sha512: string;
+  archive_bytes: number;
+  archive_path: string;
+  extracted_to: string;
+};
+
 export type OtherComponentsHost = {
   /** Back to the mode chooser. */
   changeMode(): void;
@@ -200,6 +243,229 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     }
   }
 
+  function javaText(j: JavaHome | null): string {
+    if (!j) return "Not found";
+    return j.feature !== null && j.version
+      ? `Java ${j.feature} (${j.version}) at ${j.path}`
+      : `Java of unknown version at ${j.path}`;
+  }
+
+  function versionParts(v: string): number[] {
+    return v.split(".").map((p) => parseInt(p, 10) || 0);
+  }
+
+  function isNewer(a: string, b: string): boolean {
+    const x = versionParts(a);
+    const y = versionParts(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+    }
+    return false;
+  }
+
+  function tomcatAjpText(a: TomcatCheck["ajp"]): string {
+    if (a.state === "absent") return "No AJP connector in server.xml";
+    if (a.state === "commented") return "Off (the connector is commented out)";
+    return `On${a.port ? `, port ${a.port}` : ""}${a.address ? `, address ${a.address}` : ""}, ${a.has_secret ? "with a secret" : "no secret"}`;
+  }
+
+  /** The Tomcat update section: what the check found, the versions to choose
+   *  from (a refused line is shown with its reason and can't be selected),
+   *  and Download and verify. Nothing in the XAMPP folder is changed. */
+  function renderTomcatUpdate(c: ComponentCheck): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.className = "other-update";
+    wrap.dataset.tomcatUpdate = "1";
+    const heading = document.createElement("h4");
+    heading.textContent = "Update";
+    const status = document.createElement("p");
+    status.id = "tomcat-update-status";
+    status.setAttribute("role", "status");
+    status.textContent = "Reading Java and the update options…";
+    wrap.append(heading, status);
+    void fillTomcatUpdate(wrap, status, c).catch((e) => {
+      status.textContent = `Couldn't read the update options: ${String(e)}`;
+    });
+    return wrap;
+  }
+
+  async function fillTomcatUpdate(wrap: HTMLElement, status: HTMLElement, c: ComponentCheck) {
+    const check = await invoke<TomcatCheck>("tomcat_check");
+    if (!check?.installed) {
+      status.textContent = "Tomcat wasn't found.";
+      return;
+    }
+    status.textContent = "Reading Apache's version lists…";
+
+    const dl = document.createElement("dl");
+    dl.className = "summary-list";
+    const cp = check.control_panel_java;
+    summaryRow(
+      dl,
+      "Java for the Control Panel start",
+      cp.java ? javaText(cp.java) : "None found: no JavaHome under the registry keys the Control Panel reads",
+    );
+    summaryRow(
+      dl,
+      "Java for the service",
+      check.service_java.length
+        ? check.service_java
+            .map((s) => `${s.service}: ${s.auto ? "set to auto (Windows looks one up itself)" : s.jvm ? javaText(s.java) : "not recorded"}`)
+            .join("; ")
+        : "No service is registered from this folder",
+    );
+    summaryRow(dl, "AJP", tomcatAjpText(check.ajp));
+    summaryRow(dl, "Your own web apps", check.own_webapps.length ? check.own_webapps.join(", ") : "None");
+    wrap.append(dl);
+
+    if (check.findings.length) {
+      const list = document.createElement("ul");
+      list.className = "tomcat-findings";
+      for (const f of check.findings) {
+        const li = document.createElement("li");
+        li.textContent = `${f.level === "warning" ? "Warning" : "Note"}: ${f.message}`;
+        list.append(li);
+      }
+      wrap.append(list);
+    }
+
+    let choices: TomcatVersionChoices = { choices: [], online_error: null };
+    try {
+      choices = await invoke<TomcatVersionChoices>("tomcat_list_versions", { online: true });
+    } catch (e) {
+      choices = { choices: [], online_error: String(e) };
+    }
+
+    const installed = c.component.version ?? "0.0.0";
+    const fieldset = document.createElement("fieldset");
+    fieldset.className = "tomcat-choose";
+    fieldset.id = "tomcat-choose";
+    const legend = document.createElement("legend");
+    legend.textContent = "Choose version";
+    fieldset.append(legend);
+    if (choices.online_error) {
+      const p = document.createElement("p");
+      p.className = "callout warning-notice";
+      p.textContent = `Warning: Apache's list couldn't be fully read (${choices.online_error}). Versions already downloaded are still listed.`;
+      fieldset.append(p);
+    }
+    if (!check.targets.length) {
+      const p = document.createElement("p");
+      p.textContent = "No newer Tomcat line or version can be offered for this install.";
+      fieldset.append(p);
+    }
+    const warning = document.createElement("p");
+    warning.id = "tomcat-warning";
+    warning.className = "callout warning-notice";
+    warning.hidden = true;
+    const download = document.createElement("button");
+    download.type = "button";
+    download.id = "tomcat-download";
+    download.className = "secondary";
+    download.textContent = "Download and verify";
+    download.disabled = true;
+
+    let selected = "";
+    for (const t of check.targets) {
+      const group = document.createElement("div");
+      group.className = "tomcat-line";
+      group.dataset.line = t.line;
+      const h = document.createElement("h5");
+      h.textContent = `Tomcat ${t.line} (${t.kind === "same_line" ? "newer patch of your line" : "newer line"})`;
+      const note = document.createElement("p");
+      note.id = `tomcat-line-${t.line}-note`;
+      note.textContent = t.available
+        ? `Can be chosen. It needs Java ${t.java_needed} or newer.`
+        : `Can't be chosen. ${t.refusal ?? ""}`;
+      group.append(h, note);
+      const versions = choices.choices.filter(
+        (v) => v.line === t.line && (t.kind === "newer_line" || isNewer(v.version, installed)),
+      );
+      if (!versions.length) {
+        const none = document.createElement("p");
+        none.textContent = t.kind === "same_line" ? "No newer patch was found." : "No version of this line was found.";
+        group.append(none);
+      }
+      for (const v of versions) {
+        const row = document.createElement("div");
+        row.className = "radio-row";
+        const input = document.createElement("input");
+        input.type = "radio";
+        input.name = "tomcat-version";
+        input.id = `tomcat-version-${v.version}`;
+        input.value = v.version;
+        input.disabled = !t.available;
+        input.setAttribute("aria-describedby", note.id);
+        const label = document.createElement("label");
+        label.htmlFor = input.id;
+        label.textContent = `Tomcat ${v.version}${v.pinned ? " (already downloaded and verified)" : ""}`;
+        input.addEventListener("change", () => {
+          selected = v.version;
+          download.disabled = false;
+          warning.textContent = t.warning ?? "";
+          warning.hidden = !t.warning;
+          if (t.warning) announce(t.warning);
+        });
+        row.append(input, label);
+        group.append(row);
+      }
+      fieldset.append(group);
+    }
+    fieldset.append(warning);
+    wrap.append(fieldset);
+
+    const result = document.createElement("div");
+    result.id = "tomcat-download-result";
+    result.className = "callout safe-banner";
+    result.tabIndex = -1;
+    result.hidden = true;
+    const actions = document.createElement("div");
+    actions.className = "action-row";
+    actions.append(download);
+    wrap.append(actions, result);
+
+    download.addEventListener("click", async () => {
+      clearError();
+      if (!selected) return;
+      result.hidden = true;
+      if (!setBusy(true, `Downloading and verifying Tomcat ${selected}…`)) return;
+      let report: TomcatDownloadReport | null = null;
+      let error: string | null = null;
+      try {
+        report = await invoke<TomcatDownloadReport>("tomcat_download", { version: selected });
+      } catch (e) {
+        error = String(e);
+      } finally {
+        setBusy(false);
+      }
+      if (error || !report) {
+        showError(error ?? "The download didn't finish.");
+        announce(`The download didn't finish. ${error ?? ""}`);
+        return;
+      }
+      const lines = [
+        `Tomcat ${report.version} is downloaded and verified. Its SHA-512 matches the one Apache publishes:`,
+        report.sha512,
+        `Saved and unpacked in ${report.extracted_to}. Nothing in your XAMPP folder was changed.`,
+      ];
+      result.replaceChildren(
+        ...lines.map((text, i) => {
+          const p = document.createElement(i === 1 ? "code" : "p");
+          p.textContent = text;
+          if (i === 1) p.className = "tomcat-sha";
+          return p;
+        }),
+      );
+      result.hidden = false;
+      announce(`Tomcat ${report.version} is downloaded and verified.`);
+      result.focus();
+    });
+
+    status.textContent = check.targets.some((t) => t.available)
+      ? "Choose a version to download and verify."
+      : "No version can be chosen for this install yet.";
+  }
+
   function renderComponent(c: ComponentCheck): HTMLElement {
     const id = c.component.id;
     const section = document.createElement("section");
@@ -343,6 +609,10 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     result.hidden = true;
     section.append(result);
 
+    if (id === "tomcat") {
+      section.append(renderTomcatUpdate(c));
+      return section;
+    }
     const update = document.createElement("div");
     update.className = "other-update";
     const updateHeading = document.createElement("h4");

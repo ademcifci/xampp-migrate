@@ -237,7 +237,7 @@ fn parse_triplet(text: &str) -> Option<(u32, u32, u32)> {
     Some((v.major, v.minor, v.patch))
 }
 
-fn tomcat_version(folder: &Path) -> Option<String> {
+pub fn tomcat_version(folder: &Path) -> Option<String> {
     let pattern = regex::Regex::new(r"Apache Tomcat Version (\d+\.\d+\.\d+)").unwrap();
     if let Some(text) = read_small(&folder.join("RELEASE-NOTES")) {
         if let Some(c) = pattern.captures(&text) {
@@ -441,7 +441,7 @@ pub struct TomcatPorts {
     pub http: Option<u16>,
 }
 
-fn strip_xml_comments(text: &str) -> String {
+pub(crate) fn strip_xml_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("<!--") {

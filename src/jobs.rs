@@ -296,7 +296,14 @@ pub(crate) fn run_streaming(
 /// HTTPS only, redirects included: a mirror can't hand the download to
 /// plain HTTP.
 pub fn download_file(url: &str, dest: &Path) -> Result<()> {
-    download(url, dest, true)
+    download(url, dest, true, MAX_DOWNLOAD_BYTES)
+}
+
+/// [`download_file`] for a file known to be small: a body larger than
+/// `max_bytes` is refused (from the declared length, or as soon as it passes
+/// the limit) and nothing is kept.
+pub fn download_file_capped(url: &str, dest: &Path, max_bytes: u64) -> Result<()> {
+    download(url, dest, true, max_bytes.min(MAX_DOWNLOAD_BYTES))
 }
 
 /// Larger than any XAMPP (about 200 MB) or PHP (about 35 MB) archive.
@@ -316,7 +323,7 @@ pub(crate) fn download_progress_message(done: u64, total: Option<u64>) -> String
 }
 
 /// `download_file`, with plain HTTP allowed only for tests' local servers.
-fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
+fn download(url: &str, dest: &Path, https_only: bool, max_bytes: u64) -> Result<()> {
     use std::io::{Read, Write};
 
     if let Some(parent) = dest.parent() {
@@ -353,7 +360,7 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
     }
 
     let total = response.content_length();
-    if total.is_some_and(|t| t > MAX_DOWNLOAD_BYTES) {
+    if total.is_some_and(|t| t > max_bytes) {
         return Err(MigrateError::GateBlocked(format!(
             "the download is larger than this app accepts ({} MB); nothing was saved",
             total.unwrap_or(0) / (1024 * 1024)
@@ -378,10 +385,10 @@ fn download(url: &str, dest: &Path, https_only: bool) -> Result<()> {
             done += n as u64;
             // A broken or hostile server can't fill the drive before the
             // hash check gets a chance to reject the file.
-            if done > MAX_DOWNLOAD_BYTES {
+            if done > max_bytes {
                 return Err(MigrateError::GateBlocked(format!(
-                    "the download passed {} MB, more than any XAMPP or PHP archive; it was stopped and deleted",
-                    MAX_DOWNLOAD_BYTES / (1024 * 1024)
+                    "the download passed {} MB, more than this app accepts for this file; it was stopped and deleted",
+                    max_bytes / (1024 * 1024)
                 )));
             }
             file.write_all(&buf[..n])?;
@@ -1555,7 +1562,13 @@ mod tests {
     #[test]
     fn download_lands_at_dest_with_no_part_file_left() {
         let dest = temp_file_path("ok");
-        download(&serve_once(b"PK\x03\x04payload"), &dest, false).unwrap();
+        download(
+            &serve_once(b"PK\x03\x04payload"),
+            &dest,
+            false,
+            MAX_DOWNLOAD_BYTES,
+        )
+        .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"PK\x03\x04payload");
         assert!(!dest.with_extension("zip.part").exists());
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
@@ -1590,9 +1603,14 @@ mod tests {
             }
         });
         let dest = temp_file_path("huge");
-        let err = download(&format!("http://127.0.0.1:{port}/file.zip"), &dest, false)
-            .unwrap_err()
-            .to_string();
+        let err = download(
+            &format!("http://127.0.0.1:{port}/file.zip"),
+            &dest,
+            false,
+            MAX_DOWNLOAD_BYTES,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("larger than this app accepts"), "{err}");
         assert!(!dest.exists() && !dest.with_extension("zip.part").exists());
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
@@ -1611,7 +1629,9 @@ mod tests {
     fn cancelled_download_leaves_neither_dest_nor_part_file() {
         let dest = temp_file_path("cancel");
         let url = serve_once(b"PK\x03\x04payload");
-        let result = with_job(cancelled_job(), || download(&url, &dest, false));
+        let result = with_job(cancelled_job(), || {
+            download(&url, &dest, false, MAX_DOWNLOAD_BYTES)
+        });
         assert!(matches!(result, Err(MigrateError::Cancelled)), "{result:?}");
         assert!(!dest.exists());
         assert!(!dest.with_extension("zip.part").exists());

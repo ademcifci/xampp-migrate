@@ -165,6 +165,12 @@ enum Commands {
         #[command(subcommand)]
         command: PhpCommands,
     },
+    /// Tomcat: read-only check (Java, service, AJP, web apps, what an update
+    /// could offer) and Apache's releases (list, pin)
+    Tomcat {
+        #[command(subcommand)]
+        command: TomcatCommands,
+    },
     /// Update MariaDB only (replace the mysql folder; Apache and PHP stay)
     #[command(name = "mariadb")]
     MariaDb {
@@ -649,6 +655,41 @@ enum OtherCommands {
         /// The XAMPP folder, typed again
         #[arg(long)]
         confirm_root: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum TomcatCommands {
+    /// Read-only: the installed Tomcat, the Java it will run on (Control Panel
+    /// start and service), AJP, your own web apps, and which versions an
+    /// update could offer or must refuse
+    Check {
+        /// Print JSON instead of readable text
+        #[arg(long)]
+        json: bool,
+    },
+    /// List or pin Tomcat releases from Apache
+    Release {
+        #[command(subcommand)]
+        command: TomcatReleaseCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum TomcatReleaseCommands {
+    /// Show pinned Tomcat releases, or the releases Apache lists now
+    List {
+        #[arg(long)]
+        online: bool,
+    },
+    /// Download a version (9.0.124), check it against the SHA-512 Apache
+    /// publishes, and pin it
+    Pin {
+        version: String,
+        /// Write the pin to known-tomcat-releases.json (without this, only
+        /// downloads and verifies)
+        #[arg(long)]
+        approve: bool,
     },
 }
 
@@ -1692,6 +1733,59 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 println!("{}", report.message);
             }
         },
+        Commands::Tomcat { command } => match command {
+            TomcatCommands::Check { json } => {
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                let report = xampp_toolbox::tomcat_update::inventory::check(&root, &work_root);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    print_tomcat_check(&report);
+                }
+            }
+            TomcatCommands::Release { command } => match command {
+                TomcatReleaseCommands::List { online } => {
+                    use xampp_toolbox::tomcat_update::release;
+                    if online {
+                        let listing = release::fetch_available(&release::LiveNet);
+                        for a in &listing.versions {
+                            println!("Tomcat {} ({})", a.version, a.zip_name);
+                        }
+                        for e in &listing.errors {
+                            eprintln!("{e}");
+                        }
+                        if listing.versions.is_empty() && !listing.errors.is_empty() {
+                            anyhow::bail!("Apache's release lists couldn't be read");
+                        }
+                    } else {
+                        let pins = release::load_pinned(&work_root);
+                        if pins.is_empty() {
+                            println!("No Tomcat releases pinned. Pin one with `tomcat release pin <version>`, e.g. `tomcat release pin 9.0.124 --approve`.");
+                        }
+                        for p in pins {
+                            println!("Tomcat {} sha512 {}", p.version, p.sha512);
+                        }
+                    }
+                }
+                TomcatReleaseCommands::Pin { version, approve } => {
+                    let report = xampp_toolbox::tomcat_update::release::pin_tomcat_release(
+                        &work_root, &version, approve,
+                    )?;
+                    println!("Tomcat {}: {}", report.version, report.zip_name);
+                    println!(
+                        "Download: {} ({} bytes)",
+                        report.archive_path.display(),
+                        report.archive_bytes
+                    );
+                    println!("SHA-512 {} matches the one Apache publishes", report.sha512);
+                    if report.pinned {
+                        println!("Pinned in known-tomcat-releases.json");
+                    } else {
+                        println!("Not pinned: re-run with --approve to trust this release");
+                    }
+                }
+            },
+        },
         Commands::MariaDb { command } => match command {
             MariaDbCommands::Check => {
                 let report = xampp_toolbox::mariadb_update::inventory::check(
@@ -2722,7 +2816,11 @@ fn print_other_check(
             c.name,
             c.version.as_deref().unwrap_or("version unknown")
         );
-        println!("  Support: {:?}. {}", c.status, c.note);
+        println!(
+            "  Support: {}. {}",
+            xampp_toolbox::tomcat_update::inventory::support_words(&c.status),
+            c.note
+        );
         if r.services.is_empty() {
             println!("  Windows service: none registered from {}", c.folder);
         }
@@ -2754,6 +2852,137 @@ fn print_other_check(
         }
         if let Some(w) = &r.support_warning {
             println!("  Warning: {w}");
+        }
+    }
+}
+
+fn print_tomcat_check(r: &xampp_toolbox::tomcat_update::inventory::TomcatCheck) {
+    use xampp_toolbox::tomcat_update::inventory::{support_words, AjpState, FindingLevel};
+    use xampp_toolbox::tomcat_update::java::java_label;
+    println!("XAMPP folder: {}", r.xampp_root.display());
+    let Some(c) = &r.component else {
+        println!("Tomcat isn't installed here (no tomcat folder).");
+        return;
+    };
+    println!(
+        "Tomcat: {}",
+        c.version.as_deref().unwrap_or("version unknown")
+    );
+    println!("  Support: {}. {}", support_words(&c.status), c.note);
+    println!("Java");
+    let cp = &r.control_panel_java;
+    match (&cp.key, &cp.java) {
+        (Some(key), Some(j)) => println!(
+            "  Control Panel start: {} (from HKLM\\{key}{})",
+            j.describe(),
+            if cp.environment_home.is_some() {
+                format!(", overridden by {}", cp.variable)
+            } else {
+                String::new()
+            }
+        ),
+        (Some(key), None) => println!("  Control Panel start: no JavaHome under HKLM\\{key}"),
+        (None, _) => {
+            println!("  Control Panel start: no Java found (none of the six registry keys exists)")
+        }
+    }
+    if r.service_java.is_empty() {
+        println!("  Service: none registered from the tomcat folder");
+    }
+    for s in &r.service_java {
+        match (&s.jvm, s.auto) {
+            (_, true) => println!(
+                "  Service {}: Java set to auto (procrun looks one up itself)",
+                s.service
+            ),
+            (Some(_), false) => println!("  Service {}: {}", s.service, java_label(&s.java)),
+            (None, _) => println!(
+                "  Service {}: Java settings not found in the registry",
+                s.service
+            ),
+        }
+    }
+    for s in &r.services {
+        println!(
+            "  Windows service {}: start type {}, {}",
+            s.name,
+            s.start_type.map_or("unknown", |t| t.label()),
+            match s.running {
+                Some(true) => "running",
+                Some(false) => "stopped",
+                None => "state unknown",
+            }
+        );
+    }
+    for p in &r.control_panel_processes {
+        println!("  Running outside a service (Control Panel): {p}");
+    }
+    match &r.ajp {
+        AjpState::Absent => println!("AJP: no connector in server.xml"),
+        AjpState::Commented => println!("AJP: off (the connector is commented out)"),
+        AjpState::Enabled {
+            port,
+            address,
+            has_secret,
+            ..
+        } => println!(
+            "AJP: on{}{}, {}",
+            port.map(|p| format!(", port {p}")).unwrap_or_default(),
+            address
+                .as_ref()
+                .map(|a| format!(", address {a}"))
+                .unwrap_or_default(),
+            if *has_secret {
+                "with a secret"
+            } else {
+                "no secret"
+            }
+        ),
+    }
+    if r.own_webapps.is_empty() {
+        println!("Your own web apps: none");
+    } else {
+        println!("Your own web apps: {}", r.own_webapps.join(", "));
+    }
+    for f in &r.findings {
+        println!(
+            "{}: {}",
+            if f.level == FindingLevel::Warning {
+                "Warning"
+            } else {
+                "Note"
+            },
+            f.message
+        );
+    }
+    println!(
+        "{}",
+        if r.targets.is_empty() {
+            "Update targets: none"
+        } else {
+            "Update targets"
+        }
+    );
+    for t in &r.targets {
+        let kind = if t.kind == "same_line" {
+            "newer patch"
+        } else {
+            "newer line"
+        };
+        match &t.refusal {
+            None => println!(
+                "  Tomcat {} ({kind}): can be chosen; needs Java {}{}",
+                t.line,
+                t.java_needed,
+                t.latest_known
+                    .as_ref()
+                    .map(|v| format!(", {v} was newest when recorded"))
+                    .unwrap_or_default()
+            ),
+            Some(why) => println!("  Tomcat {} ({kind}): can't be chosen. {why}", t.line),
+        }
+        if let Some(w) = &t.warning {
+            println!("    {w}");
         }
     }
 }

@@ -132,7 +132,7 @@ pub fn parse_sha256sum(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn http_get_text(url: &str) -> Result<String> {
+pub(crate) fn http_get_text(url: &str) -> Result<String> {
     // download client: proxy wanted
     let client = reqwest::blocking::Client::builder()
         // Release lists and hashes vouch for downloads: never over HTTP,
