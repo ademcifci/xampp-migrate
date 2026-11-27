@@ -49,7 +49,7 @@ struct Cli {
     #[arg(long, global = true)]
     xampp_root: Option<PathBuf>,
 
-    /// Workspace for backups, reports, and staged installs (default: %LOCALAPPDATA%\xampp-toolbox-work)
+    /// Workspace for backups, reports, and staged installs (default: %LOCALAPPDATA%\xampp-toolbox-work, or %ProgramData%\xampp-toolbox-work\<your SID> when that path isn't plain ASCII)
     #[arg(long, global = true)]
     work_root: Option<PathBuf>,
 

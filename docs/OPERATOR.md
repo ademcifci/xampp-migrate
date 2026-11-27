@@ -131,7 +131,7 @@ Other work-folder folders hold copies of your databases too:
 - `isolated-mariadb\`: Automatic mode's test MariaDB, loaded from a backup
 
 From 2.0.16, each new backup folder under `backups\`, and the `mysql-data-recovery` folder, can be opened only by SYSTEM, Administrators and the account that made it. From 2.0.17 the same goes for each new folder in the list above. Everything copied into them inherits that.
-- **Why it matters:** with the default work folder (`%LOCALAPPDATA%\xampp-toolbox-work`) your backups were already private. A work folder you choose elsewhere, such as `D:\xampp-toolbox-work`, takes its drive's permissions, and a drive root usually lets every account on the computer read what's in it.
+- **Why it matters:** with the default work folder (`%LOCALAPPDATA%\xampp-toolbox-work`, or `%ProgramData%\xampp-toolbox-work\<SID>` when that path isn't plain ASCII, which the app also creates private) your backups were already private. A work folder you choose elsewhere, such as `D:\xampp-toolbox-work`, takes its drive's permissions, and a drive root usually lets every account on the computer read what's in it.
 - **Drives without permissions:** a FAT32 or exFAT drive (many USB disks) has no permissions to set, so any account can read a backup there. Use an NTFS drive for the work folder if other people sign in to this computer.
 - **Backups from 2.0.15 or earlier, and the other copies above from 2.0.16 or earlier,** keep the permissions they were made with. To make one private, run this in a terminal, with the folder's path:
 
@@ -164,7 +164,7 @@ The installer removes the app, not what it set up. Do these first, inside the ap
 
 1. Remove every local domain, then Local HTTPS. Removing the last domain takes the app's block out of `hosts` and removes the Apache include and the site config file. Removing Local HTTPS puts the config lines back, restarts Apache, removes the local authority from Windows and deletes the certificate files.
 2. Uninstall XAMPP Toolbox from Installed apps.
-3. Delete the work folder (`%LOCALAPPDATA%\xampp-toolbox-work`, or the one you chose) once you no longer need its backups. It can be many gigabytes and is never removed automatically. To keep some backups and free the rest, see [Freeing space in the work folder](#freeing-space-in-the-work-folder).
+3. Delete the work folder (`%LOCALAPPDATA%\xampp-toolbox-work`, or `%ProgramData%\xampp-toolbox-work\<SID>` when that path isn't plain ASCII, or the one you chose) once you no longer need its backups. It can be many gigabytes and is never removed automatically. To keep some backups and free the rest, see [Freeing space in the work folder](#freeing-space-in-the-work-folder).
 
 If you uninstall first, nothing breaks: the authority's private key was never written to disk and it is limited to your chosen names, so a leftover entry cannot sign anything, and it expires with the certificate (397 days). Remove stray lines from `hosts` by hand, between the `# xampp-toolbox local domains` marker lines.
 

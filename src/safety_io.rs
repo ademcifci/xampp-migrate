@@ -149,7 +149,7 @@ pub fn require_ascii_work_root(work_root: &Path) -> crate::error::Result<()> {
     if !work.is_ascii() {
         return Err(crate::error::MigrateError::GateBlocked(format!(
             "XAMPP Toolbox supports only work folders whose path is plain ASCII for now, and {work} isn't; nothing was changed. \
-             Choose a work folder without accented or non-Latin characters"
+             Choose a work folder without accented or non-Latin characters, such as D:\\xampp-toolbox-work: the Work folder field in the app (Settings, or the Automatic screen), or --work-root in the CLI"
         )));
     }
     Ok(())
@@ -330,61 +330,35 @@ pub fn restrict_dir_to_owner_and_admins(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
 }
 
+#[cfg(not(windows))]
+pub fn current_user_sid() -> io::Result<String> {
+    Err(io::Error::other("no SID on this platform"))
+}
+
 /// `ace_flags` is SDDL: empty for a file, `OICI` for a folder's children.
 #[cfg(windows)]
 fn restrict_with_inheritance(path: &Path, ace_flags: &str) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW,
+        SDDL_REVISION_1, SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION,
-        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
+        GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
     };
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    // SAFETY: Win32 calls on our own token and on a NUL-terminated path; the
-    // token handle and every LocalAlloc'd result are freed on all paths, and
-    // the TOKEN_USER buffer is sized (and 8-byte aligned) as the API reports.
-    let user_sid = unsafe {
-        let mut token: HANDLE = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut needed = 0u32;
-        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
-        let mut buf = vec![0u64; (needed as usize).div_ceil(8).max(1)];
-        let ok = GetTokenInformation(
-            token,
-            TokenUser,
-            buf.as_mut_ptr().cast(),
-            (buf.len() * 8) as u32,
-            &mut needed,
-        );
-        let error = io::Error::last_os_error();
-        CloseHandle(token);
-        if ok == 0 {
-            return Err(error);
-        }
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut text: *mut u16 = std::ptr::null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let len = (0..).take_while(|i| *text.add(*i) != 0).count();
-        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
-        LocalFree(text.cast());
-        sid
-    };
+    let user_sid = current_user_sid()?;
     let f = ace_flags;
     let sddl: Vec<u16> = format!("D:P(A;{f};FA;;;SY)(A;{f};FA;;;BA)(A;{f};FA;;;{user_sid})")
         .encode_utf16()
         .chain([0])
         .collect();
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: as above; `descriptor` is freed after the DACL inside it is used.
+    // SAFETY: Win32 calls on NUL-terminated SDDL and path buffers that outlive
+    // them; `descriptor` is LocalAlloc'd by the API and freed after the DACL
+    // inside it is used.
     unsafe {
         let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -631,8 +605,9 @@ pub fn operation_lock(root: &Path) -> io::Result<OperationGuard> {
     Ok(OperationGuard { key, _lock: lock })
 }
 
+/// The current account's SID as a string (`S-1-5-21-...`), always plain ASCII.
 #[cfg(windows)]
-fn current_user_sid() -> io::Result<String> {
+pub fn current_user_sid() -> io::Result<String> {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE},
         Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER},
@@ -1139,6 +1114,7 @@ pub(crate) mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("work folders") && error.contains("Choose a work folder"));
+        assert!(error.contains("Work folder field") && error.contains("--work-root"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }
