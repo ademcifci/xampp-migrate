@@ -95,6 +95,52 @@ pub fn record_is_alive(record: &Started) -> bool {
     })
 }
 
+/// While alive, this process's std handles are not inheritable. Restores the
+/// original flags on drop.
+#[cfg(windows)]
+struct StdHandlesNotInheritable(Vec<(windows_sys::Win32::Foundation::HANDLE, u32)>);
+
+#[cfg(windows)]
+impl StdHandlesNotInheritable {
+    fn new() -> Self {
+        use windows_sys::Win32::Foundation::{
+            GetHandleInformation, SetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+        };
+        use windows_sys::Win32::System::Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+        let mut saved = Vec::new();
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            unsafe {
+                let handle = GetStdHandle(which);
+                if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                    continue;
+                }
+                let mut flags = 0u32;
+                if GetHandleInformation(handle, &mut flags) != 0
+                    && flags & HANDLE_FLAG_INHERIT != 0
+                    && SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) != 0
+                {
+                    saved.push((handle, flags & HANDLE_FLAG_INHERIT));
+                }
+            }
+        }
+        Self(saved)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for StdHandlesNotInheritable {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+        for &(handle, flags) in &self.0 {
+            unsafe {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, flags);
+            }
+        }
+    }
+}
+
 /// The real thing.
 pub struct LiveProcesses;
 
@@ -109,6 +155,15 @@ impl ProcessControl for LiveProcesses {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
             let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+            // std spawns with bInheritHandles=TRUE, so the child would also
+            // inherit this process's own stdout/stderr (often the caller's
+            // pipe) and hold it open until it exits: `tool | Out-String`
+            // would hang. Clear the inherit flag on our std handles for the
+            // duration of the spawn. Safe for later `Stdio::inherit()`
+            // children: std duplicates the std handle as inheritable
+            // (`use_stdio_id` in sys/process/windows.rs) rather than
+            // passing it directly. Restored on drop, error paths included.
+            let _no_inherit = StdHandlesNotInheritable::new();
             let spawn = |flags: u32| {
                 // Not `platform::command`: that adds the console group
                 // flags, and this program must not share this app's console.
@@ -365,5 +420,68 @@ mod tests {
             exe: exe(),
         };
         assert!(!record_is_alive(&record));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn detached_start_fixture() {
+        if std::env::var_os("XAMPP_DETACH_FIXTURE").is_none() {
+            return;
+        }
+        let root = std::env::var_os("SystemRoot").unwrap();
+        let ping = Path::new(&root).join("System32").join("PING.EXE");
+        let started = LiveProcesses
+            .start_detached(
+                &ping,
+                &["-n".into(), "30".into(), "127.0.0.1".into()],
+                &std::env::temp_dir(),
+            )
+            .unwrap();
+        println!("detached-pid={}", started.pid);
+    }
+
+    /// The detached child must not inherit the caller's output pipe: a
+    /// reader of this process's piped stdout has to reach EOF once it exits.
+    #[cfg(windows)]
+    #[test]
+    fn detached_child_does_not_hold_the_callers_output_pipe() {
+        use std::io::Read;
+        use std::process::Stdio;
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "module_process::tests::detached_start_fixture",
+                "--nocapture",
+            ])
+            .env("XAMPP_DETACH_FIXTURE", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stdout.read_to_string(&mut text);
+            let _ = tx.send(text);
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10));
+        let _ = child.wait();
+        let text = got.clone().unwrap_or_default();
+        let pid: Option<u32> = text
+            .lines()
+            .find_map(|l| l.strip_prefix("detached-pid="))
+            .and_then(|p| p.trim().parse().ok());
+        if let Some(pid) = pid {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/PID", &pid.to_string()])
+                .output();
+        }
+        assert!(pid.is_some(), "fixture printed no PID: {text:?}");
+        assert!(
+            got.is_ok(),
+            "output pipe stayed open after the fixture exited"
+        );
     }
 }
