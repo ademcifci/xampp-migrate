@@ -34,12 +34,16 @@ gated before committing: fmt, clippy `-D warnings`, `cargo test`,
 | B5 | `731c8a9` | Tomcat GUI: Ready to switch, Switching, Finished, Recover, launch prompt |
 | Fixes | `8077690` | Interrupted-swap detection in the library; the Ready panel rebuilt from the saved prepare report after Restart as administrator; Turn off / Turn back on refuse while an update is open |
 | B7 | `d6475b3` | FileZilla guided migration: 0.9 settings read without password hashes; a private settings copy; a guide written from this install's facts ("turning it off is enough" when FileZilla is unused); a verify that requires `filezilla-server.exe` to hold the FTP port (another program fails with its name and PID). CLI `filezilla check / save-settings / guide / verify`. The real run against `D:\xampp` was correct and wrote nothing there. Gate: 1,312 library tests passed, 0 failed |
+| B6a | `13180b0` | Mailpit library core and CLI: GitHub release pin against the API's SHA-256 digest (min 1.34.0); loopback-only arguments with `--disable-version-check`, `--max 500`, persistent DB; read-only check and test start; `module_process` (detached start, exact-path find/stop); `TaskScheduler` trait and task XML (Local Service, at startup); set up with journal, automatic rollback and `recover`; switch back; remove. Admin is asked for only when a Mercury service or the task is involved (same as the other component swaps). **R1:** PHP 8.2 `mail()` with `SMTP=localhost` connects to 127.0.0.1 only, so no php.ini edit. **R2:** messages survive TerminateProcess. Real run on a fake root (ports 25/8025) passed; `D:\xampp` manifest unchanged. Not proven: real `schtasks`/`icacls` (need admin, VM). Gate: 1,433 library tests passed, 0 failed |
 
 Gate at B5: 1,272 library tests passed, 0 failed, 17 ignored; UI smoke
 and packaging passed. `D:\xampp` was never written; real runs used copies
 under `.local-work\v3-b*\fakeroot`.
 
-### Next: B6 and B8 (see plan §15). B7 is done (`d6475b3`)
+### Next: B6b, then B8 (see plan §15)
+
+- **B6b:** `mailpit update` and `finalize` (§2.8); `component_swap` prefixes `mailpit-incoming-/previous-/failed-` in retained and incoming detection and the backup and promote exclusions; full-upgrade carry (§2.11); backups exclude `mailpit\data\mailpit.db*` by default (O3); current-stack entry and Turn off for Mailpit; Tauri commands and the GUI block (§2.1).
+- VM for B6: real task registration and XML, Local Service access to `data\` and `logs\`, a reboot with the task, a running Mercury service.
 
 - **B6 is now Mailpit in place of Mercury** (owner, 2026-11-27): Mercury
   keeps Check and Turn off only, and test mail moves to Mailpit on
