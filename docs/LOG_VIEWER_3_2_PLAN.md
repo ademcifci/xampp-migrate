@@ -7,7 +7,7 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 3.2.1 UX: Logs now shares task navigation with Servers and Components,
 shows count cards and visible source-attention guidance, and groups copy/export
 actions below the entries. These changes are included in the verified canonical
-3.2.1 build from clean commit `bad5a25`; see [the current build record](../release-hashes.json).
+3.2.1 rebuild from clean commit `e71f9b1`; see [the current build record](../release-hashes.json).
 Windows VM qualification remains pending.
 
 - [x] 3.2 plan written

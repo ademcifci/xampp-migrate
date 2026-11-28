@@ -82,3 +82,17 @@ and CLI identity, the MSI payload flag and Inno MSI hash were verified against
 [release-hashes.json](../release-hashes.json). The revised navigation, component
 panels and Logs layout are now built; installed Windows VM qualification remains
 pending.
+
+## Owner-requested 3.2.1 rebuild with individual component screens
+
+On 2026-11-28 the owner explicitly requested rebuilding without a version bump.
+The canonical script ran with `-RebuildSameVersion` from clean source
+`e71f9b1310ea7d2d087e4a097fa240efd2533e3d`, retaining 3.2.1 and every gate.
+It passed 1,788 Rust tests (25 ignored) and 1,280 browser checks, plus lint,
+build, audit, license and packaging checks. Log:
+`.local-work/release-3.2.1-component-screens.log`. All artifact hashes/sizes,
+GUI/CLI identity, MSI payload flag and Inno MSI hash were independently verified
+against the current build record. The earlier tabbed 3.2.1 artifacts and their
+manifest were hash-verified in `release archive/replaced-3.2.1-bad5a25` before
+replacement. Identify the current build by its hashes/source commit; installed
+Windows VM qualification remains pending.

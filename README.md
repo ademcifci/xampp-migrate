@@ -33,15 +33,16 @@ the configured-destination claim. The canonical 3.2.1 build passed; VM checks re
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 
 The 3.2.1 UI groups v3 maintenance in **Components**, with
-separate Tomcat, Mailpit, FTP and Mercury panels and shared **Home / Servers /
+separate Tomcat, Mailpit, FTP and Mercury screens and shared **Home / Servers /
 Logs / Components** navigation. The canonical 3.2.1 build includes these UX
 changes; Windows VM qualification remains pending.
 
-Source after 3.2.1 replaces the extra-component tabs with separate Tomcat,
+The rebuilt 3.2.1 replaces the extra-component tabs with separate Tomcat,
 Mailpit, FileZilla and Mercury screens opened from Components. Labels identify
 updates, test-mail setup, FTP migration and legacy-server disable/restore. These
-corrections require a new versioned build; the existing 3.2.1 installers retain
-the previous tabbed page.
+corrections are included in the current 3.2.1 artifacts. The owner requested
+keeping the version number; use the current hashes in `release-hashes.json` to
+identify this rebuild. The earlier tabbed build is archived.
 
 ## Requirements
 

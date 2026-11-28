@@ -1,6 +1,6 @@
 # Pick-up notes
 
-## Component screens and task labels after 3.2.1
+## 3.2.1 rebuilt with individual component screens
 
 The owner clarified that each component must have its own screen, like PHP,
 rather than tabs in a shared page, and that task labels must be consistent.
@@ -10,23 +10,40 @@ rather than tabs in a shared page, and that task labels must be consistent.
 - [x] Render only the requested component; keep a missing component on its own screen without substituting another one.
 - [x] Route server links and startup recovery to the relevant component screen.
 - [x] Use Update for supported component updates, Set up / open for Mailpit, Migrate for FileZilla, and Disable / restore for Mercury.
-- [x] Update the guides and plan, distinguishing source corrections from 3.2.1 installers.
+- [x] Update guides and plan to identify the rebuilt 3.2.1 installers.
 - [x] Complete full UI regression and record results.
-- [ ] Build the correction under a new version, then qualify installers on a Windows VM.
+- [x] Rebuild and verify the correction as 3.2.1, retaining the version at the owner?s explicit request.
+- [ ] Qualify installers on a Windows VM.
 
-Screen and label implementation: `ef1a17f`. Frontend typecheck/build passed.
-The full browser suite passed all 1,279 checks: `.local-work/component-screens-full-ui.log`.
-A subsequent fix waits for Mailpit availability before showing its empty state;
-the complete v3 suite passed again with that fix and the new unavailable-Mailpit
-check: `.local-work/component-screens-final-v3.log`. Route, heading, missing-component,
-label, DOM-id, update, cancellation and launch-recovery checks passed. Backend
-operations and their confirmation/elevation requirements are unchanged; Rust
-tests and a release build were not rerun for this frontend-only correction. Screenshots: `.local-work/v3-tomcat.png`, `.local-work/v3-mailpit.png`,
-`.local-work/v3-filezilla.png` and `.local-work/v3-mercury.png`.
-The recorded 3.2.1 artifacts still have the old tabbed interface. Release status
-will be STALE against this source; the next canonical build must bump the version.
+Screen and label implementation is `ef1a17f`; the empty-state fix and documented
+verification are `e71f9b1`. At the owner's explicit request ("Rebuild, don't bump
+version number"), the canonical script ran with `-RebuildSameVersion` from clean
+source `e71f9b1310ea7d2d087e4a097fa240efd2533e3d` on 2026-11-28. This is an
+owner-authorized exception to the repository's normal version-bump rule; no
+version fields changed and no test/audit gates were skipped.
 
-## 3.2.1 UX release built; Windows VM qualification pending
+The complete gate passed 1,788 Rust tests (25 ignored), 1,280 browser checks,
+formatting, Clippy, UI build, notices/license checks, dependency audits and
+packaging regression. Log: `.local-work/release-3.2.1-component-screens.log`.
+Previous frontend verification passed 1,279 full UI checks and the final focused
+v3 run passed 317 checks, including unavailable-Mailpit guidance.
+
+All five hashes and sizes were independently recomputed and match the current
+`release-hashes.json`, which records `dirty: false` and
+`msi_payload_matches_exe: true`. GUI and CLI match `target/release`, the CLI
+reports 3.2.1, and the Inno embedded MSI hash matches the standalone MSI. Release
+status is CURRENT. The revised individual component screens and task labels are
+now in the current 3.2.1 MSI and Inno setup.
+
+Before the rebuild, the earlier 3.2.1 artifacts from `bad5a25` and their manifest
+were copied and hash-verified in `release archive/replaced-3.2.1-bad5a25`.
+Version alone does not distinguish these two builds; use the current manifest's
+source commit and hashes. Screenshots remain in `.local-work/v3-*.png`.
+
+Next: Windows VM qualification of the MSI (primary), Inno setup, native dialogs
+and real service cases. The build has not been installed or published.
+
+## Earlier 3.2.1 UX build (bad5a25); historical evidence
 
 The owner requested a coherent UX across all v3.x additions, including Tomcat,
 FileZilla migration, Mercury disable/restore, Mailpit, Servers and Logs.

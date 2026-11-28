@@ -12,7 +12,7 @@ and legacy Mercury mail. Home also exposes **Servers** and **View logs** directl
 The v3 screens share **Home / Servers / Logs / Components** navigation; changing
 tasks is refused while a mutation operation runs.
 
-In source after 3.2.1, Tomcat, Mailpit, FileZilla and Mercury each have a
+In the rebuilt 3.2.1, Tomcat, Mailpit, FileZilla and Mercury each have a
 separate screen opened directly from Components, matching PHP and the other
 component flows. There is no component picker or tab row. Each screen has its
 own title, selected XAMPP folder, status/error state, and Back to components
@@ -24,10 +24,10 @@ requirements are not met. A slow Tomcat version lookup does not block navigation
 to another component. Mailpit checkbox rows retain usable label widths in narrow
 windows.
 
-The shared navigation and earlier UX changes are included in 3.2.1. The separate
-component screens and corrected task labels are newer source changes and need a
-new versioned build; the existing 3.2.1 installers retain the tabbed screen.
-Windows VM qualification remains pending.
+The separate screens and corrected task labels are included in the rebuilt
+3.2.1 installers. The owner explicitly requested retaining 3.2.1; identify this
+build by its source commit `e71f9b1` and current `release-hashes.json` hashes.
+The previous tabbed 3.2.1 build is archived. Windows VM qualification remains pending.
 
 Task labels describe the action: **Update PHP**, **Update MariaDB**, **Update
 phpMyAdmin**, **Update Tomcat**, **Set up / open Mailpit**, **Migrate FileZilla**,

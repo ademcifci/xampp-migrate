@@ -10,10 +10,12 @@ navigation links Servers, Logs and Components; disable/restore actions are
 separate from temporary server stops. See [GUI navigation](GUI.md#navigation-and-component-maintenance).
 These changes are included in the canonical 3.2.1 build; Windows VM qualification remains pending.
 
-Source correction after 3.2.1: Tomcat, Mailpit, FileZilla and Mercury now have
+Rebuilt 3.2.1: Tomcat, Mailpit, FileZilla and Mercury now have
 separate screens from Components, matching PHP and the other component flows.
 The component picker has been removed. Tasks say Update, Set up / open,
-Migrate, or Disable / restore according to what they do. A new build is pending.
+Migrate, or Disable / restore according to what they do. The canonical rebuild
+passed from clean source `e71f9b1`; the owner explicitly requested retaining
+version 3.2.1. The earlier tabbed build is archived; VM qualification is pending.
 
 ## Contents
 
