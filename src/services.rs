@@ -355,6 +355,49 @@ fn extract_image_path(sc_qc: &str) -> String {
 /// own exit code only reflects whether a stop/start request was accepted,
 /// not whether the service actually got there, so callers must poll this
 /// instead of trusting `Command::status()` alone.
+#[cfg(windows)]
+pub(crate) fn windows_args(command: &str) -> Result<Vec<String>> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::{Foundation::LocalFree, UI::Shell::CommandLineToArgvW};
+    let wide: Vec<u16> = std::ffi::OsStr::new(command.trim())
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let mut count = 0;
+    // SAFETY: the input is NUL terminated and count is writable. The returned
+    // array and strings remain owned by Windows until LocalFree below.
+    let ptr = unsafe { CommandLineToArgvW(wide.as_ptr(), &mut count) };
+    if ptr.is_null() || count <= 0 {
+        return Err(MigrateError::GateBlocked(
+            "The Windows command line could not be parsed.".into(),
+        ));
+    }
+    let mut args = Vec::new();
+    for i in 0..count as usize {
+        let value = unsafe { *ptr.add(i) };
+        let mut len = 0usize;
+        while unsafe { *value.add(len) } != 0 {
+            len += 1;
+        }
+        let text = unsafe { std::slice::from_raw_parts(value, len) };
+        args.push(
+            std::ffi::OsString::from_wide(text)
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    unsafe {
+        LocalFree(ptr.cast());
+    }
+    Ok(args)
+}
+#[cfg(not(windows))]
+pub(crate) fn windows_args(_: &str) -> Result<Vec<String>> {
+    Err(MigrateError::GateBlocked(
+        "Windows command inspection requires Windows.".into(),
+    ))
+}
+
 #[cfg(test)]
 fn state_matches(sc_query_output: &str, want_running: bool) -> bool {
     code_matches(sc_state_code(sc_query_output), want_running)

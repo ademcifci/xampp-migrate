@@ -711,45 +711,6 @@ pub(crate) fn start(root: &Path, work: &Path) -> Result<String> {
     )
 }
 
-#[cfg(windows)]
-fn windows_args(command: &str) -> Result<Vec<String>> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    use windows_sys::Win32::{Foundation::LocalFree, UI::Shell::CommandLineToArgvW};
-    let wide: Vec<u16> = std::ffi::OsStr::new(command.trim())
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
-    let mut count = 0;
-    // SAFETY: the input is NUL terminated and count is writable. The returned
-    // array and strings remain owned by Windows until LocalFree below.
-    let ptr = unsafe { CommandLineToArgvW(wide.as_ptr(), &mut count) };
-    if ptr.is_null() || count <= 0 {
-        return Err(refuse("Tomcat command line could not be parsed."));
-    }
-    let mut args = Vec::new();
-    for i in 0..count as usize {
-        let value = unsafe { *ptr.add(i) };
-        let mut len = 0usize;
-        while unsafe { *value.add(len) } != 0 {
-            len += 1;
-        }
-        let text = unsafe { std::slice::from_raw_parts(value, len) };
-        args.push(
-            std::ffi::OsString::from_wide(text)
-                .to_string_lossy()
-                .into_owned(),
-        );
-    }
-    unsafe {
-        LocalFree(ptr.cast());
-    }
-    Ok(args)
-}
-#[cfg(not(windows))]
-fn windows_args(_: &str) -> Result<Vec<String>> {
-    Err(refuse("Tomcat process inspection requires Windows."))
-}
-
 fn verify_command_line(record: &Record, base: &Path) -> Result<()> {
     let script = format!("$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); (Get-CimInstance Win32_Process -Filter 'ProcessId = {}').CommandLine", record.process.pid);
     let output = crate::services::powershell_output(&script)
@@ -761,7 +722,7 @@ fn verify_command_line(record: &Record, base: &Path) -> Result<()> {
     }
     let command = String::from_utf8(output.stdout)
         .map_err(|_| refuse("Tomcat command line could not be decoded."))?;
-    let args = windows_args(&command)?;
+    let args = crate::services::windows_args(&command)?;
     let expected = crate::module_process::identity_key(base);
     for key in ["-Dcatalina.base=", "-Dcatalina.home="] {
         let matches: Vec<_> = args

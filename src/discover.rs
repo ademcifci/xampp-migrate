@@ -264,6 +264,11 @@ fn service_state_name(state: u32) -> &'static str {
 /// caller could compare against.
 #[cfg(windows)]
 pub(crate) fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
+    list_services_via_scm_bounded(usize::MAX)
+}
+
+#[cfg(windows)]
+pub(crate) fn list_services_via_scm_bounded(limit: usize) -> std::io::Result<Vec<ServiceInfo>> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_MORE_DATA};
     use windows_sys::Win32::System::Services::{
         CloseServiceHandle, EnumServicesStatusExW, OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW,
@@ -290,6 +295,7 @@ pub(crate) fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
     }
     let scm = Handle(scm);
     let mut services = Vec::new();
+    let mut command_bytes = 0usize;
     let mut resume = 0u32;
     // u64 elements keep the records the API writes at the start suitably aligned.
     let mut buffer: Vec<u64> = vec![0; 32 * 1024];
@@ -325,10 +331,20 @@ pub(crate) fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
             )
         };
         for record in records {
+            if services.len() == limit {
+                return Err(std::io::Error::other("service inventory limit reached"));
+            }
+            let image_path = unsafe { service_binary_path(scm.0, record.lpServiceName) };
+            command_bytes = command_bytes.saturating_add(image_path.len());
+            if limit != usize::MAX && command_bytes > 8 * 1024 * 1024 {
+                return Err(std::io::Error::other(
+                    "service command inventory limit reached",
+                ));
+            }
             services.push(ServiceInfo {
                 name: unsafe { wide_string(record.lpServiceName) },
                 state: service_state_name(record.ServiceStatusProcess.dwCurrentState).to_string(),
-                image_path: unsafe { service_binary_path(scm.0, record.lpServiceName) },
+                image_path,
             });
         }
         if !more {
@@ -488,6 +504,11 @@ pub(crate) fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
     Err(std::io::Error::other(
         "Windows services are only available on Windows",
     ))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn list_services_via_scm_bounded(_: usize) -> std::io::Result<Vec<ServiceInfo>> {
+    list_services_via_scm()
 }
 
 fn xampp_root_from_image_path(image_path: &str) -> Option<PathBuf> {

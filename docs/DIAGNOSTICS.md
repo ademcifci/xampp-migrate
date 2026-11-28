@@ -97,7 +97,13 @@ private atomic writer, with a separate 16 MiB output cap; JSON escaping counts.
 Export pauses follow and rechecks the session/revision before writing. It never
 automatically retries; check the chosen destination after an error. Dialog paths
 and contents bypass diagnostic logging. JSON uses the same serializer as CLI.
-Service/runtime overrides remain pending;
+MariaDB discovery uses a bounded native service inventory to select a supported
+local option file from a unique exact-path registration. Additional/ambiguous
+arguments do not silently fall back to stock; unavailable inventory or no matching
+service explicitly retains configured-only fallback. External option files are
+not read. CLI, desktop discovery/follow and export protection share this selection.
+Source notes remain partial: running-process arguments and service-specific groups
+are unverified. Apache/Tomcat overrides and remaining runtime checks are pending;
 Refresh sources performs a new bounded capture and requires fresh file approvals.
 See [GUI usage](GUI.md#logs-32-development).
 Continue using the existing session files and bounded failure excerpts

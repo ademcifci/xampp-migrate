@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 mod apache;
 mod legacy;
 mod mariadb;
+mod runtime;
 mod tomcat;
 
 const CONFIG_BYTES: u64 = 1024 * 1024;
@@ -300,8 +301,15 @@ impl ConfigBudget {
 }
 
 /// Discover configured destinations without starting servers or querying databases.
-/// Service and runtime overrides must be checked by the eventual session caller.
 pub fn discover(roots: &Roots) -> Vec<Source> {
+    let services = crate::discover::list_services_via_scm_bounded(4096);
+    discover_with_services(roots, services.as_deref().map_err(|_| ()))
+}
+
+fn discover_with_services(
+    roots: &Roots,
+    services: Result<&[crate::discover::ServiceInfo], ()>,
+) -> Vec<Source> {
     let mut budget = ConfigBudget::default();
     // Keep room for the other sources before traversing Apache's include tree.
     let mut sources: Vec<_> = SourceId::ALL
@@ -310,7 +318,9 @@ pub fn discover(roots: &Roots) -> Vec<Source> {
             let mut source = Source::new(id);
             match id {
                 SourceId::PhpError => php(roots, &mut budget, &mut source),
-                SourceId::MariadbError => mariadb::discover(roots, &mut budget, &mut source),
+                SourceId::MariadbError => {
+                    runtime::mariadb(roots, &mut budget, &mut source, services)
+                }
                 SourceId::TomcatCatalina | SourceId::TomcatLocalhost => {
                     tomcat::discover(roots, &mut budget, &mut source)
                 }

@@ -34,7 +34,11 @@ the native Save dialog and private file writing. Confirm Replace for existing
 files; source logs and their hard links cannot be destinations. Each export is
 limited to 16 MiB, including JSON escaping. Follow pauses, and stale results or
 failed exports require another explicit request. Check the chosen destination
-after an error before retrying. Runtime checks remain pending.
+after an error before retrying. MariaDB source notes identify supported registered
+service option-file selection or an explicit configured-only fallback. Ambiguous
+registrations/additional arguments remain unresolved; external option files are
+not read. Running-process settings/service-specific groups and remaining runtime
+checks are unverified.
 See [GUI usage](GUI.md#logs-32-development),
 [progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
 

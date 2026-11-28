@@ -6,6 +6,7 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 
 - [x] 3.2 plan written
 - [x] Configured-file registry and bounded discovery implemented
+- [x] MariaDB registered-service option-file selection implemented
 - [ ] Service/runtime override checks and remaining trust qualification completed
 - [x] Bounded single-file snapshot reader and record parsing implemented
 - [x] Shared snapshot dataset, queries, counts and timeline implemented
@@ -40,7 +41,8 @@ The development CLI exposes `logs list` and `logs show`, using the shared snapsh
 and query implementation. JSON streams every matching retained entry with one
 copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). Full filtered
 clipboard copy and UTF-8 text/JSON file export are implemented. Runtime override
-checks remain pending.
+selection includes supported MariaDB registered-service option files. Remaining
+runtime checks are listed below.
 Shared snapshots now deduplicate file identities and retain at most 8,000 entries
 or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
 budget and expose per-source/file status, aliases and gaps. Once retention fills,
@@ -206,7 +208,36 @@ a replacement session for writing. Errors after a concurrent invalidation can
 arrive after a completed atomic write, so the UI asks the operator to check the
 destination before retrying. Contents and dialog paths bypass diagnostic logging.
 
-Runtime checks remain pending. CLI follow remains outside 3.2.
+MariaDB discovery now inspects local service registrations through the native
+Service Control Manager, without PowerShell or starting a server. Inventory is
+bounded to 4,096 services and 8 MiB of command text. Failure is explicit and falls
+back to configured-only discovery. Missing/unreadable registrations remain
+unverified; they never prove that no manual server is running.
+
+A unique registration must match this installation's exact `mysql/bin/mysqld.exe`
+or `mariadbd.exe`. Registration paths are compared syntactically, with Windows
+case/separator handling and local-path validation; unrelated drives and UNC
+servers are not probed. Windows argument parsing is shared with Tomcat's existing
+process checks. The supported shape is an absolute, literal first
+`--defaults-file=...`, optionally followed by the matching service name. Quoted
+paths/whole arguments and Windows case differences are supported. Multiple
+registrations, ambiguous executable quoting, missing/relative/dynamic option-file
+arguments and additional options produce an unresolved source instead of reading
+the stock file. An external option file is not read as an approved log.
+
+The selected local option file uses the existing bounded parser, include/path
+restrictions, file-family discovery and exact-file log approval. Missing/disabled
+states remain distinct. Service selection is used by CLI, desktop open, periodic
+rediscovery and export source checks through the shared registry. A later
+registration change is reflected on rediscovery; existing retained generations
+keep their coverage and follow retirement rules. This is registered configuration,
+not proof of an active process's arguments or settings loaded before an edit.
+Service-specific option groups remain unverified; coverage stays partial and
+`configured_paths_only` stays true. See MariaDB's [option-file reference](https://mariadb.com/docs/server/server-management/install-and-upgrade-mariadb/configuring-mariadb/configuring-mariadb-with-option-files).
+
+Apache registry/service arguments, Tomcat procrun/JVM overrides, MariaDB remaining
+runtime/group qualification and other trust qualification remain pending. CLI
+follow remains outside 3.2.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine
@@ -216,9 +247,11 @@ as a general severity heuristic. Unknown Toolbox JSON fields are not displayed.
 ### Implemented discovery and its current limits
 
 The library reports configured destinations. It does not yet establish the
-effective configuration of a running service: Apache service/registry arguments,
-MariaDB service option files, and Tomcat procrun/JVM overrides still need session
-integration. Do not present these results as a verified active-server inventory.
+effective configuration of a running service. MariaDB can select a supported
+registered service's local option file, but running-process/service-specific
+groups remain unverified. Apache service/registry arguments and Tomcat procrun/JVM
+overrides still need integration. Do not present these results as a verified
+active-server inventory.
 Each source returns individual file statuses and a `partial` flag with reasons;
 a readable file does not hide unresolved branches, unsafe generations or caps.
 
@@ -226,7 +259,7 @@ a readable file does not hide unresolved branches, unsafe generations or caps.
 | --- | --- |
 | Apache error/access | Explicit ServerRoot, literal Define values, known IfModule/IfDefine branches, virtual hosts, local Include/IncludeOptional and a single `*` in the filename. Last ErrorLog per server context wins; shared paths and identities are deduplicated. Unknown conditions, dynamic paths, directory globs, continued directives and external includes are reported as unresolved. Piped/provider logs are unsupported. Access remains opt-in. |
 | PHP | Explicit absolute error_log, disabled log_errors, per-site and environment-dependent settings. Relative runtime paths remain unresolved. |
-| MariaDB | Existing server_option semantics, absolute error paths or paths relative to an explicitly absolute datadir, and numbered uncompressed rotations. A stock mysql_error.log fallback is labelled partial. Includes, version-specific groups, console/log-basename overrides, hostname-derived names, relative datadir and paths needing option-file escape resolution remain unresolved. |
+| MariaDB | A unique exact-path service registration can select a supported absolute local first --defaults-file argument; ambiguous/extra arguments do not fall back to stock. Missing/inaccessible registrations retain explicit configured-only fallback. Existing server_option semantics, absolute error paths or paths relative to an explicitly absolute datadir, and numbered uncompressed rotations apply to the selected file. A stock mysql_error.log fallback is labelled partial. Includes, version-specific groups, console/log-basename overrides, hostname-derived names, relative datadir and paths needing option-file escape resolution remain unresolved. Running-process and service-specific groups remain unverified. |
 | Tomcat | Separate Catalina/localhost streams from the stock named JULI FileHandler/AsyncFileHandler settings. Literal custom directories, prefixes/suffixes and nonrotating files are supported. Date names must be valid yyyy-mm-dd dates. Relative directories, custom handler names, other variable expansion and complex properties syntax remain unresolved. catalina.base is mapped to the selected Tomcat layout, pending runtime verification. |
 | Mercury | Explicit .log destinations in MercuryS, MercuryH, Maiser and MercuryB sections. Missing settings, disabled logging and unresolved paths are distinct. Session transcripts are outside the supported family. Module activity is not yet verified. |
 | FileZilla 0.9 | Read-only logging flags through the existing XML parser. Disabled stock logging is explicit. Enabled logging scans the fixed Logs directory for FileZilla Server.log and valid fzs-yyyy-mm-dd.log names, including retained history. Both stock XML filename spellings are recognized; 1.x and unknown flag/type values remain unresolved. |

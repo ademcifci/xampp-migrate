@@ -1,4 +1,5 @@
 use super::*;
+mod runtime;
 
 #[test]
 #[ignore = "needs XAMPP_TOOLBOX_LOG_VENDOR_ROOT; copies vendor text configuration only"]

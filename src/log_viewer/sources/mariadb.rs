@@ -2,7 +2,21 @@ use super::*;
 use crate::mariadb_update::ini;
 
 pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget, source: &mut Source) {
-    let text = match budget.read(roots, &roots.install().join("mysql/bin/my.ini")) {
+    discover_at(
+        roots,
+        budget,
+        source,
+        &roots.install().join("mysql/bin/my.ini"),
+    );
+}
+
+pub(super) fn discover_at(
+    roots: &Roots,
+    budget: &mut ConfigBudget,
+    source: &mut Source,
+    config: &Path,
+) {
+    let text = match budget.read(roots, config) {
         Ok(text) => text,
         Err(error) => {
             source.note(error.status(), &error.to_string());
@@ -175,7 +189,7 @@ pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget, source: &mut So
     };
     source.add(roots, &path);
     rotations(roots, source, &path);
-    source.notes.push("Configured MariaDB destination; service arguments and other runtime option files are not verified".into());
+    source.notes.push("Configured MariaDB destination; running-process state and additional runtime settings are not verified".into());
 }
 
 fn rotations(roots: &Roots, source: &mut Source, path: &Path) {

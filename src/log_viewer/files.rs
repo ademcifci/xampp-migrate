@@ -390,7 +390,7 @@ pub fn directory_entries(path: &Path, limit: usize) -> Result<(Vec<PathBuf>, boo
     }
 }
 
-fn validate_path(path: &Path) -> Result<(), FileError> {
+pub(super) fn validate_path(path: &Path) -> Result<(), FileError> {
     let text = path.to_str().ok_or(FileError::UnsafePath)?;
     if !path.is_absolute()
         || text.starts_with(['\\', '/'])

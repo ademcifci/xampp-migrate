@@ -26,7 +26,8 @@ new log files about every five seconds without replacing the view's dataset.
 External files support exact-file approval for the current viewer session.
 Copy filtered and UTF-8 text/JSON export include all matching retained entries
 with filters and coverage. Exports use the native Save dialog and protect source
-logs from replacement. Runtime checks remain pending. The 3.1 installers
+logs from replacement. MariaDB can select the local option file named by a
+supported registered service; remaining runtime checks are pending. The 3.1 installers
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 
 ## Requirements

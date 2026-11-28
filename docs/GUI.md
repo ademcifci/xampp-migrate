@@ -72,6 +72,15 @@ cursor. **Refresh sources** remains a fresh capture, rather than an incremental
 follow update. Sources are configured destinations, with running-service overrides
 still unverified.
 
+MariaDB source notes now distinguish registered option-file selection from
+configured-only fallback. A unique service for this installation can select an
+absolute local first `--defaults-file=...`, optionally followed by its service
+name. Additional/ambiguous arguments or registrations remain unresolved; no stock
+file is assumed in those cases. An external option file is not read. If service
+inspection fails or finds no matching registration, configured-only fallback is
+explicit. The same check runs on rediscovery. Service-specific groups and a
+running process's actual arguments/settings remain unverified; coverage is partial.
+
 For a discovered external file, expand **Sources, files and coverage** and choose
 **Review external file**. The native dialog shows its source and path label.
 **Read file** approves that exact canonical file and identity for the current
