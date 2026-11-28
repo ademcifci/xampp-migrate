@@ -8,7 +8,8 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] Configured-file registry and bounded discovery implemented
 - [ ] Service/runtime override checks and remaining trust qualification completed
 - [x] Bounded single-file snapshot reader and record parsing implemented
-- [ ] Shared dataset, queries, counts and follow implemented
+- [x] Shared snapshot dataset, queries, counts and timeline implemented
+- [ ] Follow sessions and rotation/rewrite handling implemented
 - [ ] CLI and GUI implemented
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
@@ -28,7 +29,23 @@ oversized and damaged records produce markers. Supported headers have normalized
 severity and retain UTC/explicit offsets separately from unresolved local times.
 Legacy text remains unknown; Toolbox JSON exposes recognized fields only.
 File coverage records scanned bytes, offsets, encoding assumptions and gaps.
-Shared queries and follow are not implemented yet.
+Shared snapshots now deduplicate file identities and retain at most 8,000 entries
+or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
+budget and expose per-source/file status, aliases and gaps. Once retention fills,
+subsequent files are explicitly unscanned so older generations do not replace an
+already captured newer tail. A specific-source capture can inspect those files.
+Queries combine source/alias, level or Problems, time and literal case-insensitive
+text filters. Pages carry a revision and fixed backend query time and stay below
+200 entries/1 MiB including metadata. Stale roots/revisions return typed errors.
+Counts use retained records, source/text filters and their own 24-hour/seven-day
+windows; future and unresolved times are excluded. The UTC timeline uses active
+entry filters, distinguishes unobserved hours and clips spans to 168 hours with
+an explicit flag. Historical completeness is never inferred. Follow is pending.
+
+Apache common/combined access status classes map 5xx to error, 4xx to warning
+and other recognized statuses to info. Known Toolbox event classes determine
+severity; unrecognized classes stay unknown. Header/message words are not used
+as a general severity heuristic. Unknown Toolbox JSON fields are not displayed.
 
 ### Implemented discovery and its current limits
 

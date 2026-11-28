@@ -59,8 +59,9 @@ localhost JULI streams, Mailpit, Mercury, FileZilla 0.9 and Toolbox sessions.
 Discovery is bounded and read-only, reports partial or unresolved sources, and
 requires exact-file session approval for external log files. These are library
 capabilities under development; no Logs page or `logs` CLI command is exposed yet.
-Service/runtime overrides, record reading, filtering, follow and export remain
-pending. Continue using the existing session files and bounded failure excerpts
+Bounded snapshots, header parsing, shared filtering/counts and paging are implemented.
+Service/runtime overrides, follow, operator surfaces and export remain pending.
+Continue using the existing session files and bounded failure excerpts
 with the 3.1 release. See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
 
 ## Existing previous-PHP blocker

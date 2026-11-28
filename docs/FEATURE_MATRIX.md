@@ -7,7 +7,7 @@
 | Full upgrade, PHP, MariaDB and phpMyAdmin updates; local HTTPS and domains | Implemented in GUI and CLI; Windows VM qualification remains open |
 | Tomcat update, FileZilla migration guide, Mercury power controls and Mailpit test mail | Implemented; service, task and migration paths still need Windows VM qualification |
 | Servers inventory and supported Start, Stop and Restart; ordered Start all / Stop all | Implemented in GUI and CLI; isolated detached Tomcat lifecycle passed locally, full Windows VM qualification pending |
-| Unified log viewer | In development for 3.2: configured-file discovery implemented; runtime checks, reader and CLI/GUI pending. Not included in the 3.1 installers. See [progress and limits](LOG_VIEWER_3_2_PLAN.md). |
+| Unified log viewer | In development for 3.2: discovery, bounded snapshots and shared queries implemented; follow, runtime checks and CLI/GUI pending. Not included in the 3.1 installers. See [progress and limits](LOG_VIEWER_3_2_PLAN.md). |
 | PHP settings/Xdebug and side-by-side PHP versions | Proposed for later versions; not included in 3.1 |
 | Windows CI | Runs on pushes to main/master, pull requests and manual dispatch ([workflow](../.github/workflows/ci.yml)) |
 

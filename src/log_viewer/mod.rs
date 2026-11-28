@@ -2,4 +2,5 @@
 pub mod files;
 pub mod reader;
 pub mod records;
+pub mod snapshot;
 pub mod sources;
