@@ -1,5 +1,23 @@
 # Pick-up notes
 
+## 3.2.2 built with the pass 43 fixes
+
+Pass 43 audited all of v3. Its fixes (`be539ac`) and the version bump (`835d915`)
+are on `main` and `feature/v3-components`. The canonical script built 3.2.2 from
+clean source `835d915d1b7b02196478d12a006ee078ed48e505` on 2026-11-28, without
+`-SkipTests`. The gate passed 1,657 library tests (18 ignored) and every
+workspace suite, plus Clippy, the UI build, notices, audits, packaging and the full
+UI smoke. Log: `.local-work/release-3.2.2.log`.
+
+`release-hashes.json` records `dirty: false` and `msi_payload_matches_exe: true`.
+All five artifact hashes and sizes were recomputed independently and match. The
+release GUI and CLI match `target/release`, the CLI reports 3.2.2, and release
+status is CURRENT. The 3.2.1 artifacts moved to
+`release archive/superseded-3.2.2-20261128-235940`.
+
+Next: Windows VM qualification of the 3.2.2 MSI (primary) and Inno setup. Confirm
+the installed exe's SHA-256 against `release-hashes.json`.
+
 ## 3.2.1 rebuilt with individual component screens
 
 The owner clarified that each component must have its own screen, like PHP,
