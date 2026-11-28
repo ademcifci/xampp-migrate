@@ -30,6 +30,7 @@ pub use live::{LiveSnapshot, PollSummary};
 pub enum Selection {
     All,
     Source(SourceId),
+    Server(super::sources::ServerId),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -223,6 +224,9 @@ impl Snapshot {
         let selected = |id: SourceId| match selection {
             Selection::All => id.included_by_default(),
             Selection::Source(source) => source == id,
+            Selection::Server(server) => {
+                id.server_id() == Some(server.as_str()) && id.included_by_default()
+            }
         };
         let mut ordered: Vec<_> = catalog.iter().collect();
         ordered.sort_by_key(|source| SourceId::ALL.iter().position(|id| *id == source.id));

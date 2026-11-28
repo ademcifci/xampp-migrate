@@ -1,0 +1,132 @@
+import { mkdir } from "node:fs/promises";
+
+async function logsMock(cmd, args, state) {
+  if (["cutover_wizard_list_steps", "list_known_releases", "list_phases"].includes(cmd)) return [];
+  if (cmd === "get_settings") return { work_root: "D:\\work", xampp_root: "D:\\fixture", staged_version: "8.2.12", rollback_root: "" };
+  if (cmd === "servers_snapshot") return { root: "D:\\fixture", elevated: false, rows: [{ id: "apache", name: "Apache", version: "2.4", status: "Running", how: "Service", pids: [7], ports: [], can_start: false, can_stop: true, can_restart: true, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null }] };
+  if (cmd === "servers_action") return { outcomes: [{ id: "apache", success: false, message: "Failed fixture log tail" }] };
+  if (cmd === "logs_close") { state.closed.push(args.session); return true; }
+  if (!["logs_open", "logs_query", "logs_poll"].includes(cmd)) return null;
+  state.concurrent++; state.maximum = Math.max(state.maximum, state.concurrent);
+  try {
+    if (cmd === "logs_poll") {
+      state.polls++; state.revision++;
+      if (state.error) { const error = state.error; state.error = null; throw error; }
+      return { revision: state.revision, catching_up: !!state.catchingUp };
+    }
+    if (cmd === "logs_query") {
+      state.queries++; state.lastQuery = args.query;
+      if (state.queryError) { const error = state.queryError; state.queryError = null; throw error; }
+    }
+    if (cmd === "logs_open") {
+      state.opens++; state.scope = args.selection;
+      if (state.holdOpen) await new Promise(resolve => { window.__releaseLogOpen = resolve; });
+    }
+    const entry = (id, severity, message, utc = "2026-11-28T12:00:00Z", source = "php-error") => ({ id, source, aliases: [source], severity, message, utc, time_text: utc ? utc : "28-Nov-2026 12:00:00", time_basis: utc ? "utc" : "local_unresolved" });
+    let entries = [entry("one", "warning", "private-log-fixture <img src=x onerror=alert(1)> password=[REDACTED]\n" + "stack fixture\n".repeat(60)), entry("two", "error", "Apache fixture", undefined, "apache-error"), entry("three", "unknown", "unknown time fixture", null)];
+    if (state.newEntry) entries.unshift(entry("new", "warning", "new follow fixture"));
+    const selected = typeof state.scope === "object" && state.scope.source;
+    if (selected) entries = entries.filter(entry => entry.source === selected);
+    if (state.external) entries = [];
+    const query = cmd === "logs_open" ? { revision: state.revision, source: null, level: "all", time: "all", text: "", offset: 0 } : args.query;
+    entries = entries.filter(entry => entry.message.toLowerCase().includes(query.text.toLowerCase()));
+    const counts = { errors_24h: entries.filter(entry => entry.severity === "error").length, warnings_24h: entries.filter(entry => entry.severity === "warning").length, errors_7d: entries.filter(entry => entry.severity === "error").length, warnings_7d: entries.filter(entry => entry.severity === "warning").length, unknown_times: entries.filter(entry => !entry.utc).length };
+    if (query.level === "problems") entries = entries.filter(entry => ["warning", "error"].includes(entry.severity));
+    else if (typeof query.level === "object") entries = entries.filter(entry => entry.severity === query.level.level);
+    if (query.time === "unknown") entries = entries.filter(entry => !entry.utc);
+    const verified = entries.filter(entry => entry.utc);
+    const hour = { utc: "2026-11-28T12:00:00Z", errors: verified.filter(entry => entry.severity === "error").length, warnings: verified.filter(entry => entry.severity === "warning").length, other: 0, coverage: "observed_only" };
+    const page = { revision: state.revision, query_time: "2026-11-28T13:00:00Z", filters: query, matching_entries: entries.length, entries: entries.slice(query.offset, query.offset + 2), next_offset: entries.length > query.offset + 2 ? query.offset + 2 : null, counts, timeline: verified.length ? [hour, { ...hour, utc: "2026-11-28T11:00:00Z", errors: 0, warnings: 0, coverage: "no_verified_coverage" }] : [], timeline_clipped: false,
+      coverage: { retained_entries: entries.length, evicted_entries: 0, limits: [], sources: [{ source: selected || "php-error", selected: true, status: state.external ? "approval_required" : selected === "mailpit" ? "missing" : "available", partial: true, notes: ["Configured destination; runtime overrides unverified"] }], files: [{ aliases: [selected || "php-error"], path_label: "D:\\fixture\\<img src=x>\\error.log", status: state.external ? "approval_required" : selected === "mailpit" ? "missing" : "available", following: !state.external, scan: { gaps: ["tail_limit"], windows1252_fallback: true } }] } };
+    return cmd === "logs_open" ? { session: `session-${state.opens}`, page } : page;
+  } finally { state.concurrent--; }
+}
+
+export async function testLogViewer(browser, url, withMockedTauri, check) {
+  console.log("Logs: navigation, filters, coverage, paging, copy and follow lifecycle");
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  await withMockedTauri(page, logsMock, { opens: 0, polls: 0, queries: 0, revision: 1, closed: [], concurrent: 0, maximum: 0 });
+  await page.goto(url, { waitUntil: "networkidle" });
+  await page.click("#mode-servers"); await page.waitForSelector(".servers-row");
+  await page.locator(".servers-row .servers-logs").click();
+  await page.waitForSelector("#logs-entries tr"); await page.uncheck("#logs-follow");
+  await mkdir(".local-work", { recursive: true });
+  await page.screenshot({ path: ".local-work/log-viewer-ui.png", fullPage: true });
+  check("per-server link captures Apache/PHP together", await page.evaluate(() => window.__mockState.scope.server === "apache") && await page.inputValue("#logs-source") === "server:apache");
+  check("entry text is not interpreted as markup", (await page.textContent("#logs-entries")).includes("<img src=x") && await page.locator("#logs-app img").count() === 0);
+  check("UTC counts, explicit gaps and encoding assumptions render", (await page.textContent("#logs-counts")).includes("1 errors, 1 warnings") && (await page.textContent("#logs-sources")).includes("tail limit") && (await page.textContent("#logs-sources")).includes("Windows-1252"));
+  await page.click("#logs-timeline summary");
+  await page.locator(".logs-timeline-scroll").focus();
+  check("timeline has keyboard access and explicit empty-hour coverage", await page.locator(".logs-timeline-scroll").evaluate(el => el === document.activeElement) && (await page.textContent("#logs-hours")).includes("No verified coverage"));
+  await page.click("#logs-next"); await page.waitForFunction(() => document.querySelector("#logs-entries").textContent.includes("unknown time fixture"));
+  check("paging pauses follow and preserves unresolved local time", !await page.isChecked("#logs-follow") && (await page.textContent("#logs-entries")).includes("unresolved local time"));
+  await page.click("#logs-prev"); await page.waitForFunction(() => document.querySelector("#logs-entries").textContent.includes("private-log-fixture"));
+  await page.selectOption("#logs-level", "error"); await page.locator("#logs-filters button[type=submit]").click();
+  await page.waitForFunction(() => document.querySelectorAll("#logs-entries tr").length === 1);
+  check("entry filters use shared query shapes and timeline totals", await page.evaluate(() => window.__mockState.lastQuery.level.level === "error") && await page.locator("#logs-hours tr").first().locator("td").nth(3).textContent() === "0");
+  await page.selectOption("#logs-level", "all"); await page.selectOption("#logs-time", "since"); await page.fill("#logs-since", "2026-02-30T12:00:00Z");
+  const beforeInvalid = await page.evaluate(() => window.__mockState.queries);
+  await page.locator("#logs-filters button[type=submit]").click();
+  check("invalid calendar dates do not send a query", (await page.textContent("#logs-status")).includes("valid date") && await page.evaluate(() => window.__mockState.queries) === beforeInvalid);
+  await page.fill("#logs-since", "2026-11-28T12:00:00+11:00"); await page.fill("#logs-text", "private-log-fixture"); await page.locator("#logs-filters button[type=submit]").click();
+  await page.waitForFunction(() => window.__mockState.lastQuery?.text === "private-log-fixture");
+  check("literal text and offset time go to the backend", await page.evaluate(() => window.__mockState.lastQuery.time.since === "2026-11-28T12:00:00+11:00"));
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.__copiedLogs = text; } } }));
+  await page.locator("#logs-entries input").first().check(); await page.click("#logs-copy-selected");
+  check("copy contains only displayed redacted text", await page.evaluate(() => window.__copiedLogs.includes("private-log-fixture") && window.__copiedLogs.includes("[REDACTED]") && !window.__copiedLogs.includes("Apache fixture")));
+  check("log contents and search text stay out of diagnostic events", await page.evaluate(() => !JSON.stringify(window.__diagnosticEvents || []).includes("private-log-fixture")));
+  await page.selectOption("#logs-time", "all"); await page.fill("#logs-text", ""); await page.locator("#logs-filters button[type=submit]").click();
+  await page.waitForFunction(() => window.__mockState.lastQuery?.text === "");
+  await page.check("#logs-follow");
+  await page.waitForFunction(() => document.querySelectorAll("#logs-entries tr").length === 2);
+  await page.locator("#logs-table-wrap").focus(); await page.evaluate(() => { document.querySelector("#logs-table-wrap").scrollTop = 150; window.__mockState.newEntry = true; });
+  await page.waitForFunction(() => !document.querySelector("#logs-latest").disabled);
+  check("follow holds new rows and preserves scroll and focus", !(await page.textContent("#logs-entries")).includes("new follow fixture") && await page.locator("#logs-table-wrap").evaluate(el => el.scrollTop === 150 && el === document.activeElement));
+  await page.click("#logs-latest");
+  check("Show latest displays new entries and moves only the log scroll", (await page.textContent("#logs-entries")).includes("new follow fixture") && await page.locator("#logs-table-wrap").evaluate(el => el.scrollTop === 0 && el === document.activeElement));
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, value: true }); document.dispatchEvent(new Event("visibilitychange")); });
+  await page.waitForTimeout(100); const polls = await page.evaluate(() => window.__mockState.polls);
+  await page.waitForTimeout(1200);
+  check("hidden page stops polling", await page.evaluate(() => window.__mockState.polls) === polls);
+  await page.evaluate(() => { window.__mockState.error = { code: "expired" }; Object.defineProperty(document, "hidden", { configurable: true, value: false }); document.dispatchEvent(new Event("visibilitychange")); });
+  await page.waitForFunction(() => document.querySelector("#logs-notice").textContent.includes("fresh bounded snapshot"));
+  await page.waitForSelector("#logs-entries tr"); await page.uncheck("#logs-follow");
+  check("expired resume labels the possible history gap", (await page.textContent("#logs-notice")).includes("history during the pause"));
+  const beforeBusy = await page.evaluate(() => { window.__mockState.queryError = { code: "busy" }; return window.__mockState.queries; });
+  await page.locator("#logs-filters button[type=submit]").click();
+  await page.waitForFunction(count => window.__mockState.queries >= count + 2, beforeBusy);
+  check("busy reads retry without clearing the displayed view", await page.locator("#logs-entries tr").count() > 0);
+  await page.selectOption("#logs-source", "mailpit"); await page.waitForFunction(() => document.querySelector("#logs-sources").textContent.includes("missing"));
+  check("missing source has readable empty-state guidance", (await page.textContent("#logs-page-status")).includes("No matching entries") && (await page.textContent("#logs-coverage")).includes("may not have been created"));
+  await page.evaluate(() => { window.__mockState.external = true; }); await page.selectOption("#logs-source", "php-error");
+  await page.waitForFunction(() => document.querySelector("#logs-sources").textContent.includes("approval required"));
+  check("external paths remain unapproved and render as text", (await page.textContent("#logs-sources")).includes("<img src=x>") && await page.locator("#logs-app img").count() === 0);
+  await page.setViewportSize({ width: 480, height: 800 });
+  check("narrow view scrolls tables without overflowing the page", await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  await page.setViewportSize({ width: 1100, height: 900 });
+  check("requests never overlap", await page.evaluate(() => window.__mockState.maximum === 1));
+  await page.click("#logs-back"); await page.waitForSelector("#servers-app:not([hidden])");
+  await page.locator(".servers-row").getByRole("button", { name: "Stop", exact: true }).click();
+  await page.waitForSelector(".servers-error-logs:not([hidden])");
+  await page.locator(".servers-error-logs").click(); await page.waitForSelector("#logs-app:not([hidden])");
+  check("failure excerpt links back into that server's logs", await page.inputValue("#logs-source") === "server:apache");
+  await page.close();
+
+  const race = await browser.newPage();
+  await withMockedTauri(race, logsMock, { opens: 0, polls: 0, queries: 0, revision: 1, closed: [], concurrent: 0, maximum: 0, holdOpen: true });
+  await race.goto(url, { waitUntil: "networkidle" }); await race.click("#mode-servers"); await race.click("#servers-logs");
+  await race.waitForFunction(() => !!window.__releaseLogOpen);
+  await race.click("#logs-back"); await race.click("#servers-logs");
+  await race.evaluate(() => { window.__mockState.holdOpen = false; window.__releaseLogOpen(); });
+  await race.waitForSelector("#logs-entries tr");
+  check("overall entry point excludes access until explicitly selected", await race.evaluate(() => window.__mockState.scope === "all"));
+  check("late open is closed before entering a replacement viewer", await race.evaluate(() => window.__mockState.closed.includes("session-1") && window.__mockState.opens === 2 && !window.__mockState.closed.includes("session-2")));
+  await race.uncheck("#logs-follow"); await race.evaluate(() => { window.__mockState.queryError = { code: "query", detail: "stale_revision" }; });
+  await race.locator("#logs-filters button[type=submit]").click();
+  await race.waitForFunction(() => window.__mockState.polls > 0 && !window.__mockState.queryError);
+  check("stale revision is recovered through the current backend dataset", await race.locator("#logs-entries tr").count() > 0);
+  await race.check("#logs-follow"); await race.evaluate(() => { window.__mockState.error = { code: "stale_roots" }; });
+  await race.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("saved folders changed"));
+  check("root change clears stale entries and stops follow", await race.locator("#logs-entries tr").count() === 0 && !await race.isChecked("#logs-follow"));
+  await race.close();
+}

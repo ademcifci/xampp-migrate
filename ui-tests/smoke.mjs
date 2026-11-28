@@ -14,6 +14,7 @@
 // docs/CUTOVER_WIZARD.md and the commit that added it).
 
 import { chromium } from "playwright";
+import { testLogViewer } from "./log-viewer.mjs";
 import { spawn, execSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
@@ -5767,6 +5768,8 @@ async function main() {
     try {
       if (process.env.XM_TEST_SCENARIO === "servers") {
         await testServers(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "logs") {
+        await testLogViewer(browser, BASE_URL, withMockedTauri, check);
       } else if (process.env.XM_TEST_SCENARIO === "component-chooser") {
         await testComponentChooserAndPhpMyAdmin(browser);
       } else if (process.env.XM_TEST_SCENARIO === "components") {
@@ -5858,6 +5861,7 @@ async function main() {
       await testTomcatSwitch(browser);
       await testMailpit(browser);
       await testServers(browser);
+      await testLogViewer(browser, BASE_URL, withMockedTauri, check);
       await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);
       await testMariaDbTablespaceRepair(browser);

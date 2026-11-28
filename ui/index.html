@@ -116,8 +116,37 @@
         <button type="button" id="servers-relaunch" class="secondary" hidden>Restart as administrator</button>
         <p id="servers-status" role="status" aria-live="polite"></p>
         <div id="servers-job" role="status" hidden><span id="servers-progress"></span> <button type="button" id="servers-cancel">Cancel</button></div>
-        <div class="component-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all">Stop all</button></div>
+        <div class="component-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all">Stop all</button><button type="button" id="servers-logs" class="secondary">Logs</button></div>
         <div id="servers-list"></div>
+      </main>
+    </div>
+
+    <div class="app" id="logs-app" hidden>
+      <header class="app-header"><div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Logs</p></div><button type="button" id="logs-back" class="secondary">Back to Servers</button></header>
+      <main id="logs-main" class="mode-main">
+        <h2 id="logs-title" class="page-title" tabindex="-1">Logs</h2>
+        <p>Using the folders saved in Settings. Configured file destinations are shown; running-service overrides have not been verified.</p>
+        <p>Follow tracks the files listed below. Refresh to discover new dated files. This view never shows a complete log history.</p>
+        <p id="logs-notice" role="status"></p><p id="logs-status" role="status" aria-live="polite"></p>
+        <form id="logs-filters" class="card">
+          <div class="logs-fields">
+            <label>Source<select id="logs-source"></select></label>
+            <label>Severity<select id="logs-level"><option value="all">All levels</option><option value="problems">Problems (errors and warnings)</option><option value="error">Error</option><option value="warning">Warning</option><option value="notice">Notice</option><option value="info">Info</option><option value="unknown">Unknown</option></select></label>
+            <label>Time<select id="logs-time"><option value="all">All retained times</option><option value="last24_hours">Last 24 hours</option><option value="last7_days">Last 7 days</option><option value="unknown">Unknown or unresolved time</option><option value="since">Since a specified time</option></select></label>
+            <label id="logs-since-wrap" hidden>Since (include UTC or offset)<input id="logs-since" type="text" placeholder="2026-11-28T12:00:00Z"></label>
+            <label>Contains text<input id="logs-text" type="search" maxlength="4096" autocomplete="off"></label>
+          </div>
+          <div class="component-actions"><button type="submit">Apply filters</button><button type="button" id="logs-refresh" class="secondary">Refresh sources</button><label><input id="logs-follow" type="checkbox" checked> Follow</label></div>
+        </form>
+        <p id="logs-counts"></p><p class="muted">Counts use retained entries matching the source and text, with their own 24-hour and 7-day windows. Unresolved and future times are excluded.</p>
+        <div class="component-actions"><button type="button" id="logs-latest" disabled>Latest entries shown</button><button type="button" id="logs-copy-page" class="secondary" disabled>Copy page</button><button type="button" id="logs-copy-selected" class="secondary" disabled>Copy selected</button></div>
+        <p id="logs-page-status"></p>
+        <div id="logs-table-wrap" class="logs-scroll" tabindex="0" role="region" aria-label="Log entries">
+          <table><caption>Retained log entries, newest verified times first</caption><thead><tr><th scope="col">Select</th><th scope="col">Time</th><th scope="col">Source</th><th scope="col">Level</th><th scope="col">Message</th></tr></thead><tbody id="logs-entries"></tbody></table>
+        </div>
+        <div class="component-actions"><button type="button" id="logs-prev" class="secondary" disabled>Previous page</button><button type="button" id="logs-next" class="secondary" disabled>Next page</button></div>
+        <details id="logs-timeline"><summary>Hourly timeline (UTC)</summary><p>Uses the entry filters above. Empty hours do not imply complete coverage.</p><p id="logs-timeline-note"></p><div class="logs-timeline-scroll" tabindex="0" role="region" aria-label="Hourly log counts in UTC"><table><caption>Observed hourly counts (UTC)</caption><thead><tr><th scope="col">Hour (UTC)</th><th scope="col">Activity</th><th scope="col">Errors</th><th scope="col">Warnings</th><th scope="col">Other</th><th scope="col">Coverage</th></tr></thead><tbody id="logs-hours"></tbody></table></div></details>
+        <details id="logs-coverage"><summary>Sources, files and coverage</summary><p id="logs-coverage-summary"></p><p>Missing files may not have been created yet. Disabled logging must be enabled in that server's settings. Review configuration notes for unresolved sources and file access for unreadable ones. External files are not read by this desktop preview; CLI queries support explicit file approval.</p><div id="logs-sources"></div></details>
       </main>
     </div>
 

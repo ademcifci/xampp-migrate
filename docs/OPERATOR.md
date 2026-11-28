@@ -12,9 +12,14 @@ Windows service and scheduled-task actions require administrator rights. The app
 
 The CLI offers `servers [--json]` and `servers start|stop|restart <module>`. Use `XAMPP_TOOLBOX_DB_PASSWORD` when a clean MariaDB shutdown needs a password; no password is passed on the command line. Servers started independently continue running after the app closes. The 3.1 screen does not include the planned log viewer or PHP settings.
 
-The 3.2 development branch has CLI log queries and the desktop session backend;
-the Logs screen is still pending. See [log-viewer progress and remaining
-work](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
+The 3.2 development branch adds **Logs** from Servers, each server row and its
+failure excerpt. Filter by source, level/Problems, time and text; inspect counts,
+the UTC timeline and source coverage. Follow pauses when hidden and holds new
+rows until **Show latest**, preserving the view you are reading. Paging pauses
+follow; **Copy page** and **Copy selected** copy displayed redacted entries.
+Use **Refresh sources** to discover new dated files. Desktop external-file
+approval and full filtered copy/export are still pending. See [GUI usage](GUI.md#logs-32-development),
+[progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
 
 ## Supported installs
 

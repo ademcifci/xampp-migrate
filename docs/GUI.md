@@ -10,12 +10,44 @@ Choose **Servers** from the mode chooser or a component page. It shows the selec
 
 Service and scheduled-task actions require administrator rights; the screen offers **Restart as administrator** when needed. A Control Panel MariaDB can be stopped cleanly with its root password when required; the password is held only for the action and is not saved. Control Panel Apache must be stopped there if it is not a service. A manually started Tomcat that cannot be verified must also be stopped in its own controls. Mercury and FileZilla have no Start action here; use the other-components page for their existing controls and FileZilla guide. Update links open the relevant component page. The later log viewer and PHP settings are not part of 3.1. See [operator notes](OPERATOR.md#servers).
 
-## Logs backend (3.2 development)
+## Logs (3.2 development)
 
-The desktop session host is implemented; the Logs screen is not exposed yet.
+Choose **Logs** on Servers, a server row, or beside a server's failure excerpt.
+The server link selects that server's streams: Apache includes PHP; Tomcat includes
+Catalina and localhost. **All sources** excludes Apache access, which is available
+as an explicit source. This screen is available in development source, with no
+3.2 installer built yet; the existing 3.1 installers do not include it.
+
+Select a source, severity (including **Problems**), time window and literal text,
+then **Apply filters**. A specified starting time requires an RFC3339 date with
+`Z` or an explicit offset. Counts use source/text filters and their own 24-hour
+and seven-day windows; entries and the UTC hourly timeline use all entry filters.
+Unresolved local times remain labeled, and empty hours never imply full coverage.
+The tables support keyboard scrolling. **Sources, files and coverage** shows
+missing/disabled/unresolved sources, approvals, gaps, encoding assumptions and caps.
+
+**Follow** polls about once per second while visible. New or updated rows wait
+behind **Show latest**, which reports changes on the latest bounded page. Visible
+entries, counts and timeline stay on one revision until that view updates. Follow
+preserves focus and scroll; Show latest moves the log table to its newest page.
+Paging pauses follow. **Copy page** and **Copy selected** copy displayed redacted
+records only, without logging their contents or search terms to diagnostics.
+
+Hiding pauses polling, returning resumes the cursor, and leaving closes the
+session. Late opens are disposed before a replacement opens. Expiry triggers a
+fresh bounded capture with a possible-history-gap notice. Busy requests retry;
+folder changes clear the stale view and require **Refresh sources**. Refresh also
+discovers new dated files; automatic discovery is not implemented yet. Sources
+are configured destinations, with running-service overrides still unverified.
+External desktop files remain unapproved; CLI queries support exact-file approval.
+Full filtered copy/export and desktop approval remain pending.
+
+### Development IPC
+
 Development IPC provides `logs_open(selection)`, `logs_query(session, query)`,
-`logs_poll(session)` and `logs_close(session)`. Selection is `"all"` or
-`{"source":"php-error"}` (with any registered source ID). Open returns an
+`logs_poll(session)` and `logs_close(session)`. Selection is `"all"`,
+`{"source":"php-error"}` (with any registered source ID) or
+`{"server":"apache"}` (with a registered server ID). Open returns an
 opaque session ID and the first shared page. Query requires that page's revision;
 poll returns the new revision. File paths come from the saved XAMPP and Work
 Root settings, captured together; these commands accept no read path.
@@ -28,10 +60,7 @@ cannot close its replacement. Sessions expire after five idle minutes (with a
 five-second cleanup sweep). Reserved jobs and folder changes invalidate the
 viewer, and reads do not occupy the mutation job slot.
 
-Frontend navigation, visibility/pause handling, new dated-file discovery,
-external-file approval IPC and export are still pending. The existing 3.1
-installers do not include this development work. See [the implementation
-plan](LOG_VIEWER_3_2_PLAN.md) for remaining work and limits.
+See [the implementation plan](LOG_VIEWER_3_2_PLAN.md) for remaining work and limits.
 
 ## Prerequisites
 

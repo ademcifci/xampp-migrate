@@ -1661,4 +1661,21 @@ button.danger-outline:disabled {
 
 .servers-row { margin-top: 1rem; }
 .servers-error { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#logs-app { max-width: 1280px; margin: 0 auto; padding: 1.25rem; }
+#logs-app .logs-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 1rem; }
+#logs-app .logs-fields label { display: flex; flex-direction: column; gap: .35rem; }
+#logs-app [hidden] { display: none !important; }
+#logs-app .logs-scroll { height: 28rem; overflow: auto; border: 1px solid var(--border, #aaa); }
+#logs-app .logs-timeline-scroll { max-height: 18rem; overflow: auto; }
+#logs-app table { border-collapse: collapse; width: 100%; text-align: left; }
+#logs-app th, #logs-app td { padding: .5rem; border-bottom: 1px solid var(--border, #aaa); vertical-align: top; }
+#logs-app th { position: sticky; top: 0; background: var(--card); }
+#logs-app caption { text-align: left; padding: .5rem; }
+#logs-app pre { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 18rem; margin: 0; }
+#logs-app meter { width: 8rem; }
+#logs-app details { margin-top: 1rem; }
+#logs-app summary { cursor: pointer; }
+#logs-app li { overflow-wrap: anywhere; }
+#logs-app input[type="checkbox"] { display: inline-block; width: 1.15rem; height: 1.15rem; margin: 0 .4rem 0 0; padding: 0; vertical-align: middle; accent-color: var(--primary); }
 #servers-db-password-wrap label { display: block; }

@@ -10,7 +10,7 @@ type Outcome = { id: string; action: string; success: boolean; message: string }
 const $ = (id: string) => document.getElementById(id)!;
 const btn = (id: string) => $(id) as HTMLButtonElement;
 
-export function initServers(host: { back(): void; openUpdate(id: string): void }) {
+export function initServers(host: { back(): void; openUpdate(id: string): void; openLogs(id?: string): void }) {
   let active = false, busy = false, pending = false, valid = false, generation = 0;
   let snapshot: Snapshot | null = null;
   let resultMessage = "";
@@ -21,13 +21,16 @@ export function initServers(host: { back(): void; openUpdate(id: string): void }
     const heading = document.createElement("h3"); heading.textContent = row.name; section.append(heading);
     const details = document.createElement("p"), reason = document.createElement("p"), error = document.createElement("pre");
     error.className = "servers-error"; error.setAttribute("role", "alert");
-    section.append(details, reason, error);
+    const errorLogs = document.createElement("button"); errorLogs.type = "button"; errorLogs.className = "secondary servers-error-logs"; errorLogs.textContent = "Open logs"; errorLogs.hidden = true;
+    errorLogs.addEventListener("click", () => host.openLogs(row.id));
+    section.append(details, reason, error, errorLogs);
     if (row.id === "mariadb") {
       const label = document.createElement("label"); label.htmlFor = "servers-db-password"; label.textContent = "MariaDB root password (if required for a clean stop)";
       const password = document.createElement("input"); password.type = "password"; password.id = "servers-db-password"; password.autocomplete = "off";
       const wrap = document.createElement("div"); wrap.id = "servers-db-password-wrap"; wrap.append(label, password); section.append(wrap);
     }
     const actions = document.createElement("div"); actions.className = "component-actions";
+    const logs = document.createElement("button"); logs.type = "button"; logs.className = "secondary servers-logs"; logs.textContent = "Logs"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
     const buttons = {} as Record<Action, HTMLButtonElement>;
     for (const action of ["start", "stop", "restart"] as Action[]) {
       const b = document.createElement("button"); b.type = "button"; b.textContent = action[0].toUpperCase() + action.slice(1); b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; actions.append(b);
@@ -45,8 +48,9 @@ export function initServers(host: { back(): void; openUpdate(id: string): void }
     $("servers-elevation").textContent = data.elevated ? "Running as administrator." : "Not running as administrator. Service and task actions may need administrator rights.";
     $("servers-relaunch").hidden = data.elevated;
     btn("servers-back").disabled = busy;
+    btn("servers-logs").disabled = busy;
     btn("servers-relaunch").disabled = busy;
-    document.querySelectorAll<HTMLButtonElement>("#servers-list .servers-update").forEach(b => { b.disabled = busy; });
+    document.querySelectorAll<HTMLButtonElement>("#servers-list .servers-update, #servers-list .servers-logs, #servers-list .servers-error-logs").forEach(b => { b.disabled = busy; });
     const ids = new Set(data.rows.map(r => r.id));
     for (const [id, node] of nodes) if (!ids.has(id)) { node.section.remove(); nodes.delete(id); }
     for (const row of data.rows) {
@@ -57,6 +61,7 @@ export function initServers(host: { back(): void; openUpdate(id: string): void }
       node.reason.textContent = [row.reason, !data.elevated && adminActions.length ? `Administrator rights required: ${adminActions.join(", ")}.` : ""].filter(Boolean).join(" ");
       if (row.id === "mariadb") $("servers-db-password-wrap").hidden = !row.stop_needs_password;
       node.error.textContent = errors.get(row.id) || ""; node.error.hidden = !node.error.textContent;
+      (node.section.querySelector(".servers-error-logs") as HTMLButtonElement).hidden = !node.error.textContent;
       for (const action of ["start", "stop", "restart"] as Action[]) node.buttons[action].disabled = busy || !valid || !row[`can_${action}`] || (row[`needs_admin_${action}`] && !data.elevated);
     }
     for (const action of ["start", "stop"] as const) btn(`servers-${action}-all`).disabled = busy || !valid || !data.rows.some(r => r[`can_${action}`] && (!r[`needs_admin_${action}`] || data.elevated));
@@ -92,6 +97,7 @@ export function initServers(host: { back(): void; openUpdate(id: string): void }
     finally { busy = false; endOperation(); $("servers-job").hidden = true; if (snapshot && active) render(snapshot); void refresh(); }
   }
   btn("servers-back").addEventListener("click", () => { if (!busy) host.back(); });
+  btn("servers-logs").addEventListener("click", () => { if (!busy) host.openLogs(); });
   btn("servers-relaunch").addEventListener("click", async () => { if (await ask("Restart XAMPP Toolbox as administrator? Windows will ask for permission.", { title: "Restart as administrator?", kind: "warning", okLabel: "Restart", cancelLabel: "Cancel" })) { try { await invoke("relaunch_elevated"); } catch (e) { $("servers-status").textContent = String(e); } } });
   btn("servers-cancel").addEventListener("click", async () => { btn("servers-cancel").disabled = true; try { const cancelled = await invoke<boolean>("cancel_job"); $("servers-progress").textContent = cancelled ? "Cancelling at the next safe point..." : "This action can no longer be cancelled."; } catch (e) { $("servers-progress").textContent = `Could not cancel: ${String(e)}`; } });
   for (const action of ["start", "stop"] as const) btn(`servers-${action}-all`).addEventListener("click", () => void run("all", action));

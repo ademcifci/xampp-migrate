@@ -11,6 +11,7 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] Shared snapshot dataset, queries, counts and timeline implemented
 - [x] Per-file follow cursor, append, rotation and rewrite handling implemented
 - [x] Desktop session host and open/query/poll/close IPC implemented
+- [x] Desktop Logs navigation, filters, paging, timeline, copy and visibility-aware follow implemented
 - [ ] Multi-source desktop follow sessions and lifecycle implemented
 - [x] CLI list/show implemented
 - [ ] Desktop GUI and IPC implemented
@@ -21,8 +22,8 @@ Implementation has started in separate commits: `17f33cc` adds the opened-handle
 file boundary, `94a11fc` the registry and PHP/Mailpit/Toolbox discovery, and
 `e481ad6` Apache configuration traversal. Configured-file discovery now covers
 all ten source IDs, including MariaDB, both JULI streams, Mercury and FileZilla
-0.9. No desktop Logs page or 3.2 installer is available yet; these increments
-retain source version 3.1.0.
+0.9. The development desktop now exposes the Logs page. No 3.2 installer is
+available yet; these increments retain source version 3.1.0.
 
 The single-file reader now reads fixed-size chunks from authorized handles with
 a 2 MiB tail, bounded lines/records, UTF-8/UTF-16 BOM detection and recorded
@@ -34,8 +35,8 @@ Legacy text remains unknown; Toolbox JSON exposes recognized fields only.
 File coverage records scanned bytes, offsets, encoding assumptions and gaps.
 The development CLI exposes `logs list` and `logs show`, using the shared snapshot
 and query implementation. JSON streams every matching retained entry with one
-copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). The desktop
-page, follow, file export and runtime override checks remain pending.
+copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). File export,
+desktop external-file approval and runtime override checks remain pending.
 Shared snapshots now deduplicate file identities and retain at most 8,000 entries
 or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
 budget and expose per-source/file status, aliases and gaps. Once retention fills,
@@ -97,10 +98,28 @@ requests return a typed error and require a fresh bounded capture. Error details
 contain static codes rather than log contents or raw paths. Directory rechecks,
 discovery and capture use the same handle budget as the retained cursors.
 
-The Logs screen, page/visibility lifecycle, new dated-file discovery, external
-approval IPC and file export remain pending. No automatic frontend polling or
-CLI follow has been introduced. The overall desktop-follow checkbox remains
-open until those pieces are connected and checked.
+The development Logs screen is reachable from Servers, each server row and its
+failure excerpt. Typed server selection groups Apache/PHP and both Tomcat streams;
+Apache access remains opt-in. Source, severity/Problems, time and literal text
+filters use the shared backend dataset. Counts, the UTC hourly meter/table and
+entry pages share a revision. Keyboard-scrollable tables show unresolved times,
+source status, gaps, encoding assumptions and incomplete coverage as text.
+
+Follow polls about once per second while visible, with no overlapping requests.
+New or updated rows wait behind Show latest, preserving the visible revision,
+scroll and focus. Its count describes changes on the latest bounded page, not
+all possible unseen history. Paging pauses follow. Copy page and Copy selected
+copy only displayed redacted entries; reads and search terms bypass diagnostic
+command logging. Hiding pauses polling; returning resumes from the session.
+Expired sessions reopen with a fresh-capture/gap notice. Leaving closes the
+session, clears displayed records and disposes late opens before replacement.
+Busy requests retry; stale roots clear the old view and require Refresh sources.
+
+Automatic discovery of new dated files, external approval IPC, full filtered
+copy/export and runtime checks remain pending. Refresh sources performs a fresh
+bounded discovery/capture in the meantime. The overall desktop GUI/follow
+checkboxes remain open until the remaining 3.2 surface is connected and checked.
+CLI follow remains outside 3.2.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine

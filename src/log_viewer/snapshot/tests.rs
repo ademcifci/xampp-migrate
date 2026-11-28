@@ -47,6 +47,45 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn server_scope_includes_related_streams_and_keeps_access_opt_in() {
+    let f = Fixture::new();
+    f.apache(
+        "[Sat Nov 28 12:00:00 2026] [core:error] apache\n",
+        "access fixture\n",
+        false,
+    );
+    let php = f.write(
+        "install/php/error.log",
+        "[28-Nov-2026 12:00:00 UTC] PHP Warning: php\n",
+    );
+    f.write(
+        "install/php/php.ini",
+        &format!("log_errors=On\nerror_log=\"{}\"\n", php.display()),
+    );
+    let roots = f.roots();
+    let selection: Selection = serde_json::from_str(r#"{"server":"apache"}"#).unwrap();
+    let snapshot = Snapshot::capture(&roots, &sources::discover(&roots), selection, &[]);
+    assert_eq!(snapshot.coverage.retained_entries, 2);
+    let selected: Vec<_> = snapshot
+        .coverage
+        .sources
+        .iter()
+        .filter(|source| source.selected)
+        .map(|source| source.source)
+        .collect();
+    assert_eq!(selected, [SourceId::ApacheError, SourceId::PhpError]);
+    assert!(serde_json::from_str::<Selection>(r#"{"server":"unknown"}"#).is_err());
+    assert_eq!(
+        serde_json::to_value(TimeFilter::Last24Hours).unwrap(),
+        "last24_hours"
+    );
+    assert_eq!(
+        serde_json::to_value(TimeFilter::Last7Days).unwrap(),
+        "last7_days"
+    );
+}
+
+#[test]
 fn live_updates_replace_continuations_and_invalidate_previous_queries() {
     use std::io::Write;
     let f = Fixture::new();

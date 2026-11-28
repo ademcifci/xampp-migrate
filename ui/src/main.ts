@@ -1,4 +1,5 @@
 import { initServers } from "./servers";
+import { initLogViewer } from "./log-viewer";
 import { invoke, initDiagnostics, redactSessionSecrets } from "./diagnostics";
 import { initCurrentStack } from "./current-stack";
 import { listen } from "@tauri-apps/api/event";
@@ -1616,9 +1617,10 @@ function initGuideNav() {
   });
 }
 
-type Mode = "servers" | "choose" | "parts" | "other" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
+type Mode = "logs" | "servers" | "choose" | "parts" | "other" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
+  logs: { app: "logs-app", main: "logs-main" },
   servers: { app: "servers-app", main: "servers-main" },
   choose: { app: "mode-app", main: "mode-main" },
   parts: { app: "parts-app", main: "parts-main" },
@@ -1642,6 +1644,7 @@ let currentMode: Mode | null = null;
 function showMode(mode: Mode, moveFocus = true) {
   const entering = mode !== currentMode;
   if (currentMode === "servers" && mode !== "servers") servers.leave();
+  if (currentMode === "logs" && mode !== "logs") logs.leave();
   currentMode = mode;
   // Advanced and Run-a-step save the form before they act: show (and so
   // save) what is saved now, not what the form held when it was last
@@ -1676,6 +1679,7 @@ function showMode(mode: Mode, moveFocus = true) {
 
 const servers = initServers({
   back() { showMode("choose"); },
+  openLogs(id) { showMode("logs"); logs.enter(id); },
   openUpdate(id) {
     if (id === "mariadb") { showMode("mariadb"); void mariaDbUpdate.enter(); }
     else if (id === "apache") openPhpUpdate();
@@ -1689,6 +1693,7 @@ const servers = initServers({
   },
 });
 function openServers() { showMode("servers"); servers.enter(); }
+const logs = initLogViewer({ back: openServers });
 
 const autopilot = initAutopilot({
   openCutoverWizard() {

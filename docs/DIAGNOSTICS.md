@@ -58,16 +58,22 @@ Configured-file discovery is implemented for Apache, PHP, MariaDB, Catalina and
 localhost JULI streams, Mailpit, Mercury, FileZilla 0.9 and Toolbox sessions.
 Discovery is bounded and read-only, reports partial or unresolved sources, and
 requires exact-file session approval for external log files. These are library
-capabilities under development; no Logs page is exposed yet. The development CLI
-now supports `logs list` and `logs show` (the 3.1 installers do not).
+capabilities under development. The development desktop exposes Logs from
+Servers, each server row and its failure excerpt; the CLI supports `logs list`
+and `logs show` (the 3.1 installers do not).
 Bounded snapshots, header parsing, shared filtering/counts and paging are implemented.
 The library's multi-file follow dataset handles appends, rotation and truncation
 under shared input, handle, pending-state and retention limits. The desktop host
 now provides one session, serialized open/query/poll/close IPC, root/job
 invalidation and five-minute idle expiry. Reads run on blocking workers and do
-not reserve the mutation job slot. The Logs screen and visibility lifecycle,
-new dated-file discovery, external approval IPC, service/runtime overrides and
-file export remain pending.
+not reserve the mutation job slot. The screen uses shared filters, counts, a UTC
+hourly timeline and paging. Copy page/selected copies displayed redacted entries.
+Follow pauses on hide, holds new rows until Show latest and closes on navigation;
+expired sessions reopen with a gap notice. Log contents and search text do not
+go through frontend diagnostic command logging.
+Automatic new dated-file discovery, desktop external approval, service/runtime
+overrides and full filtered copy/export remain pending; Refresh sources performs
+a new bounded capture. See [GUI usage](GUI.md#logs-32-development).
 Continue using the existing session files and bounded failure excerpts
 with the 3.1 release. See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
 

@@ -1,0 +1,200 @@
+import { invoke } from "@tauri-apps/api/core";
+
+type Entry = { id: string; source: string; aliases: string[]; severity: string; message: string; utc: string | null; time_text: string | null; time_basis: string };
+type Filters = { level: string | { level: string }; time: string | { since: string }; text: string };
+type Query = Filters & { revision: number; source: null; offset: number };
+type FileReport = { aliases: string[]; path_label: string; status: string; following: boolean; scan: null | { gaps: string[]; windows1252_fallback: boolean } };
+type Page = {
+  revision: number; query_time: string; filters: Query; matching_entries: number; next_offset: number | null; entries: Entry[];
+  counts: { errors_24h: number; warnings_24h: number; errors_7d: number; warnings_7d: number; unknown_times: number };
+  timeline: { utc: string; errors: number; warnings: number; other: number; coverage: string }[]; timeline_clipped: boolean;
+  coverage: { sources: { source: string; selected: boolean; status: string; partial: boolean; notes: string[] }[]; files: FileReport[]; retained_entries: number; evicted_entries: number; limits: string[] };
+};
+type Task = "open" | "query" | "poll";
+const $ = (id: string) => document.getElementById(id)!;
+const button = (id: string) => $(id) as HTMLButtonElement;
+const field = (id: string) => $(id) as HTMLInputElement;
+const select = (id: string) => $(id) as HTMLSelectElement;
+const names: Record<string, string> = { "apache-error": "Apache errors", "apache-access": "Apache access (opt-in)", "php-error": "PHP errors", "mariadb-error": "MariaDB", "tomcat-catalina": "Tomcat Catalina", "tomcat-localhost": "Tomcat localhost", mailpit: "Mailpit", mercury: "Mercury", filezilla: "FileZilla", toolbox: "Toolbox sessions" };
+const servers: Record<string, string> = { apache: "Apache and PHP", mariadb: "MariaDB", tomcat: "Tomcat", mailpit: "Mailpit", mercury: "Mercury", filezilla: "FileZilla" };
+const label = (value: string) => value.replace(/_/g, " ");
+const time = (entry: Entry) => entry.utc ? `${entry.utc} (UTC)` : entry.time_text ? `${entry.time_text} (unresolved local time)` : "Unknown time";
+function cell(row: HTMLTableRowElement, text: string) { const td = document.createElement("td"); td.textContent = text; row.append(td); return td; }
+
+export function initLogViewer(host: { back(): void }) {
+  let active = false, busy = false, generation = 0, revision = 0, offset = 0, needsPoll = false;
+  let session: string | null = null, queued: Task | null = null;
+  let capturedScope = "";
+  let displayed: Page | null = null, waiting: Page | null = null;
+  let applied: Filters = { level: "all", time: "all", text: "" };
+  let previous: number[] = [];
+  const selected = new Set<string>();
+  const scope = select("logs-source");
+  for (const [value, text] of [["all", "All sources (excluding Apache access)"], ...Object.entries(servers).map(([id, name]) => [`server:${id}`, `${name} logs`]), ...Object.entries(names)]) {
+    const option = document.createElement("option"); option.value = value; option.textContent = text; scope.append(option);
+  }
+  const close = async (id: string) => { try { await invoke("logs_close", { session: id }); } catch { /* Idle cleanup also releases abandoned sessions. */ } };
+  function clearView() {
+    displayed = null; waiting = null; selected.clear();
+    for (const id of ["logs-entries", "logs-hours", "logs-sources", "logs-counts", "logs-page-status", "logs-coverage-summary", "logs-timeline-note"]) $(id).replaceChildren();
+    for (const id of ["logs-copy-page", "logs-copy-selected", "logs-prev", "logs-next", "logs-latest"]) button(id).disabled = true;
+    button("logs-latest").textContent = "Latest entries shown";
+  }
+  function enqueue(task: Task) {
+    const priority = { poll: 0, query: 1, open: 2 };
+    if (!queued || priority[task] > priority[queued]) queued = task;
+    void pump();
+  }
+  function readFilters(): Filters {
+    const level = select("logs-level").value, range = select("logs-time").value;
+    let since: string | undefined;
+    if (range === "since") {
+      const value = field("logs-since").value.trim();
+      const parts = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+      if (!parts || !Number.isFinite(Date.parse(value)) || +parts[2] < 1 || +parts[2] > 12 || +parts[3] < 1 || +parts[3] > new Date(Date.UTC(+parts[1], +parts[2], 0)).getUTCDate()) throw new Error("Enter a valid date and time with Z or an explicit offset.");
+      since = value;
+    }
+    return { level: ["all", "problems"].includes(level) ? level : { level }, time: since ? { since } : range, text: field("logs-text").value };
+  }
+  function apply(reopen = false) {
+    try { applied = readFilters(); }
+    catch (error) { generation++; field("logs-follow").checked = false; if (queued === "poll") queued = null; $("logs-status").textContent = `Filters were not applied. ${(error as Error).message}`; return; }
+    generation++; offset = 0; previous = []; waiting = null;
+    enqueue(reopen || scope.value !== capturedScope ? "open" : "query");
+  }
+  async function pump() {
+    if (!active || document.hidden || busy || !queued) return;
+    busy = true;
+    const task = queued; queued = null;
+    const token = generation, filters = applied, requestedOffset = offset, requestedScope = scope.value;
+    const current = () => active && token === generation;
+    let id = session;
+    let initial: Page | undefined;
+    try {
+      if (task === "open" || !id) {
+        if (id) { session = null; await close(id); }
+        if (!current()) return;
+        clearView(); $("logs-status").textContent = "Reading logs…";
+        const selection = requestedScope === "all" ? "all" : requestedScope.startsWith("server:") ? { server: requestedScope.slice(7) } : { source: requestedScope };
+        const opened = await invoke<{ session: string; page: Page }>("logs_open", { selection });
+        if (!current()) { await close(opened.session); return; }
+        id = session = opened.session; revision = opened.page.revision; needsPoll = false;
+        capturedScope = requestedScope; initial = opened.page;
+      }
+      if (!current()) return;
+      let catchingUp = false;
+      if (task === "poll" || needsPoll) {
+        const polled = await invoke<{ revision: number; catching_up: boolean }>("logs_poll", { session: id });
+        if (session === id) revision = polled.revision;
+        catchingUp = polled.catching_up; needsPoll = false;
+      }
+      if (!current()) return;
+      const page = initial && filters.level === "all" && filters.time === "all" && !filters.text && requestedOffset === 0 ? initial : await invoke<Page>("logs_query", { session: id, query: { ...filters, revision, source: null, offset: task === "poll" ? 0 : requestedOffset } });
+      if (!current()) return;
+      revision = page.revision;
+      if (task === "poll" && document.hidden) { waiting = page; return; }
+      if (task === "poll" && displayed) {
+        const old = new Map(displayed.entries.map(entry => [entry.id, entry]));
+        const changes = page.entries.filter(entry => old.get(entry.id)?.message !== entry.message || old.get(entry.id)?.severity !== entry.severity).length;
+        const selection = window.getSelection();
+        const reading = selected.size > 0 || !!(selection?.toString() && selection.anchorNode?.parentElement?.closest("#logs-table-wrap"));
+        if (changes || reading || page.entries.length !== displayed.entries.length) {
+          waiting = page;
+          button("logs-latest").disabled = false;
+          button("logs-latest").textContent = changes ? `${changes}${changes === page.entries.length && page.next_offset !== null ? "+" : ""} new or updated entries — Show latest` : "Updated view available — Show latest";
+        } else { render(page, false); }
+      } else { render(page, true); }
+      const status = catchingUp ? "Catching up within the read limit. History may have gaps." : field("logs-follow").checked ? "Following. New entries wait until you choose Show latest." : "Follow paused.";
+      if ($("logs-status").textContent !== status) $("logs-status").textContent = status;
+    } catch (error) {
+      if (!current()) return;
+      const failure = error as { code?: string; detail?: string };
+      if (failure.code === "busy") {
+        $("logs-status").textContent = "Another request or operation is running. Retrying shortly; displayed entries may be out of date.";
+        window.setTimeout(() => { if (current()) enqueue(task); }, 1000);
+      } else if (failure.code === "query" && failure.detail === "stale_revision") {
+        needsPoll = true; enqueue("query");
+      } else if (failure.code === "expired") {
+        session = null; offset = 0; previous = [];
+        $("logs-notice").textContent = "The idle session expired. This is a fresh bounded snapshot; history during the pause may be missing.";
+        enqueue("open");
+      } else {
+        if (id) void close(id); session = null; clearView(); field("logs-follow").checked = false;
+        const messages: Record<string, string> = { stale_roots: "The saved folders changed. Refresh sources to open their logs.", stale_session: "This log session ended. Refresh sources to open a new snapshot.", no_root: "Choose and save an XAMPP folder in Settings first.", file: "The saved folders could not be checked safely. Check their paths and access, then refresh.", query: "The requested view could not be read within its limits. Change the filters or refresh sources." };
+        $("logs-status").textContent = messages[failure.code || ""] || "Could not read logs. Refresh sources to try again.";
+      }
+    } finally { busy = false; if (active && queued) void pump(); }
+  }
+  function render(page: Page, rows: boolean) {
+    displayed = page; waiting = null;
+    button("logs-latest").disabled = true; button("logs-latest").textContent = "Latest entries shown";
+    const counts = page.counts;
+    $("logs-counts").textContent = `Last 24 hours: ${counts.errors_24h} errors, ${counts.warnings_24h} warnings. Last 7 days: ${counts.errors_7d} errors, ${counts.warnings_7d} warnings. Unknown or unresolved times: ${counts.unknown_times}.`;
+    $("logs-page-status").textContent = page.matching_entries ? `Showing ${page.filters.offset + 1}–${page.filters.offset + page.entries.length} of ${page.matching_entries} matching retained entries. Snapshot time: ${page.query_time}.` : "No matching entries. Review the source status and coverage below.";
+    if (rows) {
+      const scroll = $("logs-table-wrap").scrollTop; selected.clear();
+      $("logs-entries").replaceChildren();
+      for (const entry of page.entries) {
+        const row = document.createElement("tr"); row.dataset.entryId = entry.id;
+        const box = document.createElement("input"); box.type = "checkbox"; box.setAttribute("aria-label", `Select ${names[entry.source] || entry.source}, ${time(entry)}`);
+        box.addEventListener("change", () => { if (box.checked) selected.add(entry.id); else selected.delete(entry.id); button("logs-copy-selected").disabled = selected.size === 0; });
+        cell(row, "").append(box); cell(row, time(entry)); cell(row, entry.aliases.map(alias => names[alias] || alias).join(" / ")); cell(row, label(entry.severity));
+        const message = document.createElement("pre"); message.textContent = entry.message; cell(row, "").append(message); $("logs-entries").append(row);
+      }
+      $("logs-table-wrap").scrollTop = scroll;
+      button("logs-copy-selected").disabled = true;
+    }
+    button("logs-copy-page").disabled = page.entries.length === 0;
+    button("logs-next").disabled = page.next_offset === null; button("logs-prev").disabled = previous.length === 0;
+    const peak = Math.max(1, ...page.timeline.map(hour => hour.errors + hour.warnings + hour.other));
+    $("logs-hours").replaceChildren();
+    for (const hour of page.timeline) {
+      const row = document.createElement("tr"); cell(row, hour.utc);
+      const meter = document.createElement("meter"); meter.min = 0; meter.max = peak; meter.value = hour.errors + hour.warnings + hour.other; meter.setAttribute("aria-label", `${hour.utc}: ${meter.value} entries`); cell(row, "").append(meter);
+      for (const value of [hour.errors, hour.warnings, hour.other]) cell(row, String(value));
+      cell(row, hour.coverage === "observed_only" ? "Observed entries only" : "No verified coverage"); $("logs-hours").append(row);
+    }
+    $("logs-timeline-note").textContent = page.timeline.length ? page.timeline_clipped ? "Timeline clipped to 168 hours. Older retained entries can still appear in the table." : "Hourly totals reflect the active entry filters." : "No verified UTC times match these filters.";
+    $("logs-coverage-summary").textContent = `${page.coverage.retained_entries} entries retained; ${page.coverage.evicted_entries} evicted. Limits reached: ${page.coverage.limits.map(label).join(", ") || "none"}. History is incomplete.`;
+    $("logs-sources").replaceChildren();
+    for (const source of page.coverage.sources.filter(source => source.selected)) {
+      const section = document.createElement("section"), heading = document.createElement("h3"); heading.textContent = `${names[source.source] || source.source}: ${label(source.status)}${source.partial ? " (partial)" : ""}`; section.append(heading);
+      for (const text of source.notes) { const p = document.createElement("p"); p.textContent = text; section.append(p); }
+      const list = document.createElement("ul");
+      for (const file of page.coverage.files.filter(file => file.aliases.includes(source.source))) {
+        const item = document.createElement("li"); item.textContent = `${file.path_label}: ${label(file.status)}; ${file.following ? "follow active" : "snapshot only"}${file.scan?.gaps.length ? `; gaps: ${file.scan.gaps.map(label).join(", ")}` : ""}${file.scan?.windows1252_fallback ? "; Windows-1252 fallback used" : ""}`; list.append(item);
+      }
+      section.append(list); $("logs-sources").append(section);
+    }
+  }
+  async function copy(onlySelected: boolean) {
+    if (!displayed) return;
+    const token = generation;
+    const entries = displayed.entries.filter(entry => !onlySelected || selected.has(entry.id));
+    try { await navigator.clipboard.writeText(entries.map(entry => `${time(entry)} | ${names[entry.source] || entry.source} | ${entry.severity}\n${entry.message}`).join("\n\n")); if (active && token === generation) $("logs-status").textContent = `${entries.length} displayed entries copied.`; }
+    catch { if (active && token === generation) $("logs-status").textContent = "Could not copy. Select the displayed text and use Copy."; }
+  }
+  $("logs-filters").addEventListener("submit", event => { event.preventDefault(); apply(); });
+  scope.addEventListener("change", () => apply(true));
+  select("logs-time").addEventListener("change", () => { $("logs-since-wrap").hidden = select("logs-time").value !== "since"; });
+  // shortcut: new dated files need Refresh sources; add session rediscovery before 3.2 qualification.
+  button("logs-refresh").addEventListener("click", () => apply(true));
+  button("logs-back").addEventListener("click", () => host.back());
+  button("logs-latest").addEventListener("click", () => { if (waiting) { offset = 0; previous = []; render(waiting, true); $("logs-table-wrap").scrollTop = 0; $("logs-table-wrap").focus({ preventScroll: true }); } });
+  button("logs-copy-page").addEventListener("click", () => void copy(false));
+  button("logs-copy-selected").addEventListener("click", () => void copy(true));
+  button("logs-next").addEventListener("click", () => { if (displayed?.next_offset !== null && displayed) { previous.push(displayed.filters.offset); offset = displayed.next_offset; field("logs-follow").checked = false; generation++; enqueue("query"); } });
+  button("logs-prev").addEventListener("click", () => { const last = previous.pop(); if (last !== undefined) { offset = last; field("logs-follow").checked = false; generation++; enqueue("query"); } });
+  field("logs-follow").addEventListener("change", () => { if (field("logs-follow").checked) { offset = 0; previous = []; generation++; enqueue("query"); } else { if (queued === "poll") queued = null; $("logs-status").textContent = "Follow paused."; } });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { if (queued === "poll") queued = null; } else if (active) { if (!session) enqueue("open"); else if (field("logs-follow").checked) enqueue("poll"); } });
+  window.setInterval(() => { if (active && !document.hidden && !busy && !queued && session && field("logs-follow").checked) enqueue("poll"); }, 1000);
+  return {
+    enter(server?: string) {
+      active = true; generation++; scope.value = server && servers[server] ? `server:${server}` : "all";
+      select("logs-level").value = "all"; select("logs-time").value = "all"; field("logs-text").value = ""; field("logs-since").value = ""; $("logs-since-wrap").hidden = true;
+      applied = { level: "all", time: "all", text: "" }; offset = 0; previous = []; needsPoll = false; field("logs-follow").checked = true;
+      clearView(); $("logs-notice").textContent = ""; document.title = "Logs — XAMPP Toolbox"; $("logs-title").focus(); enqueue("open");
+    },
+    leave() { active = false; generation++; queued = null; if (session) void close(session); session = null; clearView(); },
+  };
+}

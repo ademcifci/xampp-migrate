@@ -15,6 +15,30 @@ const DIRECTORY_ENTRIES: usize = 1024;
 const SOURCE_FILES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerId {
+    Apache,
+    Mariadb,
+    Tomcat,
+    Mailpit,
+    Mercury,
+    Filezilla,
+}
+
+impl ServerId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Apache => "apache",
+            Self::Mariadb => "mariadb",
+            Self::Tomcat => "tomcat",
+            Self::Mailpit => "mailpit",
+            Self::Mercury => "mercury",
+            Self::Filezilla => "filezilla",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourceId {
     ApacheError,
