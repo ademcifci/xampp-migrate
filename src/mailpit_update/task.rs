@@ -38,7 +38,7 @@ pub trait TaskScheduler {
     /// The task, or `None` when there is no task of that name.
     fn query(&self, name: &str) -> Result<Option<TaskInfo>>;
     /// Creates or replaces the task from `xml` (administrator rights).
-    fn register(&self, name: &str, xml: &str) -> Result<()>;
+    fn register(&self, name: &str, xml: &str, replace: bool) -> Result<()>;
     fn delete(&self, name: &str) -> Result<()>;
     /// Starts the task now.
     fn run(&self, name: &str) -> Result<()>;
@@ -198,8 +198,9 @@ pub fn register_for(
     root: &Path,
     ports: Ports,
 ) -> Result<()> {
-    if let Some(existing) = sched.query(name)? {
-        if !is_ours(&existing, root) {
+    let existing = sched.query(name)?;
+    if let Some(existing) = &existing {
+        if !is_ours(existing, root) {
             return Err(MigrateError::GateBlocked(format!(
                 "a scheduled task named {name} already exists and runs {}, not this install's Mailpit, so it \
                  was left alone. Remove or rename it in Task Scheduler first",
@@ -207,7 +208,7 @@ pub fn register_for(
             )));
         }
     }
-    sched.register(name, &task_xml(root, ports))
+    sched.register(name, &task_xml(root, ports), existing.is_some())
 }
 
 /// The real scheduler: `schtasks.exe` from the system folder, with a time
@@ -240,12 +241,40 @@ impl Schtasks {
 }
 
 /// The task names in `schtasks /Query /FO CSV /NH`, which has the task name
-/// in the second column whatever the language.
-fn csv_task_names(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| line.trim().strip_prefix('"'))
-        .filter_map(|rest| rest.split("\",\"").nth(1).map(|s| s.to_owned()))
-        .collect()
+/// in the first column whatever the language.
+fn csv_task_names(text: &str) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let mut chars = line.trim().chars().peekable();
+        if chars.next() != Some('"') {
+            return Err(MigrateError::Other(
+                "could not parse the scheduled task list".into(),
+            ));
+        }
+        let mut name = String::new();
+        loop {
+            match chars.next() {
+                Some('"') if chars.peek() == Some(&'"') => {
+                    chars.next();
+                    name.push('"');
+                }
+                Some('"') => break,
+                Some(c) => name.push(c),
+                None => {
+                    return Err(MigrateError::Other(
+                        "could not parse the scheduled task list".into(),
+                    ))
+                }
+            }
+        }
+        if !name.starts_with('\\') || chars.next() != Some(',') || chars.next() != Some('"') {
+            return Err(MigrateError::Other(
+                "could not parse the scheduled task list".into(),
+            ));
+        }
+        names.push(name);
+    }
+    Ok(names)
 }
 
 /// The "Last Result" column (7th) of `/Query /FO CSV /NH /V` for one task.
@@ -264,7 +293,7 @@ impl TaskScheduler for Schtasks {
             return Err(Self::failure("list the scheduled tasks", &list));
         }
         let want = name.to_lowercase();
-        if !csv_task_names(&String::from_utf8_lossy(&list.stdout))
+        if !csv_task_names(&String::from_utf8_lossy(&list.stdout))?
             .iter()
             .any(|n| n.to_lowercase() == want)
         {
@@ -282,7 +311,7 @@ impl TaskScheduler for Schtasks {
         parse_task_xml(name, &String::from_utf8_lossy(&xml.stdout), last).map(Some)
     }
 
-    fn register(&self, name: &str, xml: &str) -> Result<()> {
+    fn register(&self, name: &str, xml: &str, replace: bool) -> Result<()> {
         // `schtasks /XML` reads a file; UTF-16 with a byte order mark, as the
         // XML declares.
         let mut bytes: Vec<u8> = vec![0xFF, 0xFE];
@@ -291,14 +320,12 @@ impl TaskScheduler for Schtasks {
         }
         let file = self.scratch.join("mailpit-task.xml");
         crate::safety_io::atomic_write_private(&file, &bytes)?;
-        let result = self.exec(&[
-            "/Create",
-            "/TN",
-            name,
-            "/XML",
-            &file.display().to_string(),
-            "/F",
-        ]);
+        let file_name = file.display().to_string();
+        let mut args = vec!["/Create", "/TN", name, "/XML", &file_name];
+        if replace {
+            args.push("/F");
+        }
+        let result = self.exec(&args);
         let _ = std::fs::remove_file(&file);
         let out = result?;
         if !out.status.success() {
@@ -386,8 +413,11 @@ pub mod fake {
             Ok(self.tasks.borrow().get(name).cloned())
         }
 
-        fn register(&self, name: &str, xml: &str) -> Result<()> {
+        fn register(&self, name: &str, xml: &str, replace: bool) -> Result<()> {
             self.calls.borrow_mut().push(format!("register {name}"));
+            if !replace && self.tasks.borrow().contains_key(name) {
+                return Err(MigrateError::GateBlocked("task already exists".into()));
+            }
             if self.fail_register.get() {
                 return Err(MigrateError::GateBlocked(
                     "Task Scheduler wouldn't register the task: access is denied".into(),
@@ -564,14 +594,24 @@ mod tests {
 
     #[test]
     fn the_scheduler_listing_is_read_by_column() {
-        let list = "\"PC\",\"\\XAMPP Toolbox\\Mailpit\",\"N/A\",\"Ready\"\r\n\
-                    \"PC\",\"\\Other\",\"N/A\",\"Ready\"\r\n";
+        let list = "\"\\XAMPP Toolbox\\Mailpit\",\"N/A\",\"Ready\"\r\n\
+                    \"\\Microsoft\\Windows\\Time Synchronization\\SynchronizeTime\",\"N/A\",\"Ready\"\r\n";
         assert_eq!(
-            csv_task_names(list),
-            vec!["\\XAMPP Toolbox\\Mailpit", "\\Other"]
+            csv_task_names(list).unwrap(),
+            vec![
+                "\\XAMPP Toolbox\\Mailpit",
+                "\\Microsoft\\Windows\\Time Synchronization\\SynchronizeTime"
+            ]
         );
         let verbose = "\"PC\",\"\\XAMPP Toolbox\\Mailpit\",\"N/A\",\"Ready\",\"Service\",\"1/1/2026 1:00:00 AM\",\"267009\",\"x\"\r\n";
         assert_eq!(csv_last_result(verbose).as_deref(), Some("267009"));
+    }
+
+    #[test]
+    fn malformed_task_listing_fails_closed() {
+        assert!(csv_task_names("not csv").is_err());
+        assert!(csv_task_names("\"PC\",\"N/A\",\"Ready\"").is_err());
+        assert!(csv_task_names("\"\\XAMPP Toolbox\\Mailpit").is_err());
     }
 
     #[test]
