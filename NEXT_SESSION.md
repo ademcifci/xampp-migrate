@@ -15,7 +15,8 @@ FileZilla migration, Mercury disable/restore, Mailpit, Servers and Logs.
 - [x] Group Logs counts, source attention, entries, clipboard actions and saved results; move detailed explanations into help.
 - [x] Update guides, feature status and plans to distinguish source UX from built installers.
 - [x] Complete final full UI regression and record results.
-- [ ] Build these UX changes under a new version and qualify installers on a Windows VM.
+- [ ] Build and verify the canonical 3.2.1 release.
+- [ ] Qualify installers on a Windows VM.
 
 UI implementation is committed as `990d790`. Focused v3 browser checks passed
 all 311 checks, including slow-read navigation, component updates/recovery, Mailpit
@@ -31,8 +32,9 @@ WebView/native-dialog and VM qualification remain separate from browser mocks.
 Screenshots are in `.local-work/v3-*.png` and `.local-work/log-viewer-ui.png`.
 The existing 3.2.0 artifacts remain at their recorded hashes; they predate these
 UX changes, so release status is expected to be STALE after this source commit.
-Before rebuilding, bump the release version (for example 3.2.1), regenerate
-notices if lock metadata changes, commit cleanly, and use the canonical script.
+Release preparation has aligned version metadata to 3.2.1 and regenerated notices.
+Next: run the canonical release script from the clean preparation commit, verify
+all artifacts and provenance, then record the result. VM qualification remains separate.
 
 ## 3.2.0 local gate and release build complete
 
