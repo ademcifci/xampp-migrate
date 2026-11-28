@@ -285,7 +285,7 @@ fn mailpit_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
     detail.push_str(&note);
     if running {
         detail.push_str(
-            " Mailpit is running. Stop it before upgrading (Update other components, Stop).",
+            " Mailpit is running. Stop it before upgrading (Components, then Mailpit test mail, Stop).",
         );
     }
     Some(PreflightCheck::new(
@@ -918,10 +918,18 @@ pub(crate) fn php_downgrade_message(
 /// in the XAMPP being installed. A full upgrade would put Tomcat back.
 fn tomcat_downgrade_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
     let staged_root = crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version);
+    let tomcat = inputs.production_root.join("tomcat");
+    // Read-only check: a listing error just means no service sentence.
+    let services: Vec<_> = crate::discover::list_services_via_sc()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| crate::services::service_runs_from(s, &tomcat))
+        .collect();
     tomcat_downgrade_message(
         &inputs.production_root,
         &staged_root,
         &inputs.staged_version,
+        &services,
     )
     .map(|message| {
         PreflightCheck::new(
@@ -933,19 +941,42 @@ fn tomcat_downgrade_check(inputs: &AutopilotInputs) -> Option<PreflightCheck> {
     })
 }
 
+/// `services` are the Windows services that run from the production Tomcat
+/// folder; one naming an exe the staged Tomcat lacks won't start afterwards.
 pub(crate) fn tomcat_downgrade_message(
     production_root: &Path,
     staged_root: &Path,
     xampp_version: &str,
+    services: &[crate::discover::ServiceInfo],
 ) -> Option<String> {
     use crate::component_version::ComponentVersion;
     let installed = crate::extra_components::tomcat_version(&production_root.join("tomcat"))?;
     let staged = crate::extra_components::tomcat_version(&staged_root.join("tomcat"))?;
     (ComponentVersion::parse_release(&staged)? < ComponentVersion::parse_release(&installed)?)
         .then(|| {
-            format!(
-                "This install runs Tomcat {installed}, but XAMPP {xampp_version} brings Tomcat {staged}, so Tomcat would                  go back to an older version. Upgrade anyway and run Update other components again afterwards, or                  don't upgrade XAMPP."
-            )
+            let mut message = format!(
+                "This install runs Tomcat {installed}, but XAMPP {xampp_version} brings Tomcat {staged}, so Tomcat would \
+                 go back to an older version. Upgrade anyway and run Components, then Update Tomcat again afterwards, or \
+                 don't upgrade XAMPP."
+            );
+            for service in services {
+                let Some(exe) = crate::services::service_executable_lenient(&service.image_path)
+                else {
+                    continue;
+                };
+                let Some(file) = exe.file_name() else { continue };
+                if !staged_root.join("tomcat").join("bin").join(file).is_file() {
+                    message.push_str(&format!(
+                        " The Tomcat service {} runs bin\\{}, which XAMPP {xampp_version} doesn't have, so the service \
+                         won't start after the upgrade until you update Tomcat again (Components, then Update Tomcat). \
+                         Web apps written for Tomcat 10 or newer (jakarta) won't run on Tomcat {staged}.",
+                        service.name,
+                        file.to_string_lossy()
+                    ));
+                    break;
+                }
+            }
+            message
         })
 }
 
@@ -1112,17 +1143,40 @@ mod tests {
         let (installed, staged) = (base.join("installed"), base.join("staged"));
         notes(&installed, "9.0.124");
         notes(&staged, "8.5.96");
-        let message = tomcat_downgrade_message(&installed, &staged, "8.2.12").unwrap();
+        let message = tomcat_downgrade_message(&installed, &staged, "8.2.12", &[]).unwrap();
         assert!(
             message.contains("runs Tomcat 9.0.124")
                 && message.contains("XAMPP 8.2.12 brings Tomcat 8.5.96")
-                && message.contains("Update other components again"),
+                && message.contains("Update Tomcat again")
+                && !message.contains("service"),
             "{message}"
         );
+        // A service on a Tomcat exe the staged folder lacks gets a plain warning.
+        let svc = crate::discover::ServiceInfo {
+            name: "Tomcat".into(),
+            state: "RUNNING".into(),
+            image_path: format!(
+                "\"{}\" //RS//Tomcat",
+                installed
+                    .join("tomcat")
+                    .join("bin")
+                    .join("tomcat10.exe")
+                    .display()
+            ),
+        };
+        std::fs::create_dir_all(staged.join("tomcat").join("bin")).unwrap();
+        std::fs::write(staged.join("tomcat").join("bin").join("tomcat8.exe"), "").unwrap();
+        let with = tomcat_downgrade_message(&installed, &staged, "8.2.12", &[svc]).unwrap();
+        assert!(
+            with.contains(
+                "The Tomcat service Tomcat runs bin\\tomcat10.exe, which XAMPP 8.2.12 doesn't have"
+            ) && with.contains("jakarta"),
+            "{with}"
+        );
         // Same or newer in the package, or no Tomcat on either side: nothing to say.
-        assert!(tomcat_downgrade_message(&staged, &installed, "9.0.124").is_none());
-        assert!(tomcat_downgrade_message(&installed, &installed, "9.0.124").is_none());
-        assert!(tomcat_downgrade_message(&installed, &base.join("none"), "8.2.12").is_none());
+        assert!(tomcat_downgrade_message(&staged, &installed, "9.0.124", &[]).is_none());
+        assert!(tomcat_downgrade_message(&installed, &installed, "9.0.124", &[]).is_none());
+        assert!(tomcat_downgrade_message(&installed, &base.join("none"), "8.2.12", &[]).is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1655,7 +1709,7 @@ mod extra_components_tests {
         let check = extra_components_check(&inputs).unwrap();
         assert_eq!(check.status, CheckStatus::Warn);
         assert!(check.detail.contains(
-            "An update to Tomcat 9.0.124 didn't finish; open Update other components to recover it."
+            "An update to Tomcat 9.0.124 didn't finish; open Components, then Update Tomcat to recover it."
         ));
         let _ = std::fs::remove_dir_all(&base);
     }

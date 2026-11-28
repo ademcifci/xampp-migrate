@@ -112,9 +112,9 @@ pub fn install_args(root: &Path, ports: Ports) -> Vec<String> {
     build_args(ports, &db_path(root), &log_path(root))
 }
 
-/// One argument as a command line shows it: quoted when it holds a space.
+/// One argument as a command line shows it: quoted when it holds a space or one of `& | < >`.
 pub fn quote_arg(arg: &str) -> String {
-    if arg.is_empty() || arg.contains([' ', '\t']) {
+    if arg.is_empty() || arg.contains([' ', '\t', '&', '|', '<', '>']) {
         format!("\"{arg}\"")
     } else {
         arg.to_owned()
@@ -314,6 +314,16 @@ mod tests {
         let stop = String::from_utf8(stop_bat(&root())).unwrap();
         assert!(stop.contains("$_.Path -eq 'D:\\my xampp\\mailpit\\mailpit.exe'"));
         assert!(!stop.to_lowercase().contains("taskkill"));
+    }
+
+    #[test]
+    fn a_root_with_an_ampersand_is_quoted_in_the_start_bat() {
+        let bat =
+            String::from_utf8(start_bat(Path::new(r"D:\R&D\xampp"), Ports::default())).unwrap();
+        assert!(
+            bat.contains(r#""D:\R&D\xampp\mailpit\data\mailpit.db""#),
+            "{bat}"
+        );
     }
 
     #[test]

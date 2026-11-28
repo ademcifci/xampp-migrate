@@ -200,7 +200,7 @@ function adminBlock(idPrefix: string, ctx: TomcatSwitchContext, what: string): H
     el("p", {
       text:
         `${what} changes your XAMPP folder and, for a Tomcat service, a Windows service, so it needs administrator rights. ` +
-        "Restart XAMPP Toolbox as administrator, then choose Update other components again. A Tomcat you already " +
+        "Restart XAMPP Toolbox as administrator, then choose Components, then Update Tomcat again. A Tomcat you already " +
         "downloaded and verified isn't downloaded twice; prepare it again to review it.",
     }),
   );

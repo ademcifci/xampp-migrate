@@ -197,7 +197,7 @@ pub fn turn_on_with(env: &dyn Env, c: &Common) -> Result<PowerReport> {
     let Some(mut record) = load_record(work)?.filter(|r| r.state != PowerState::On) else {
         return Ok(report(
             false,
-            "Mailpit wasn't turned off by XAMPP Toolbox, so there's nothing to turn back on."
+            "Mailpit has no Turn off record in this work folder. If it was turned off from another work folder, choose that folder in Settings and turn it back on there."
                 .into(),
             None,
         ));

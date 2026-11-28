@@ -42,6 +42,9 @@ source commit and hashes. Screenshots remain in `.local-work/v3-*.png`.
 
 Next: Windows VM qualification of the MSI (primary), Inno setup, native dialogs
 and real service cases. The build has not been installed or published.
+Keep the `bad5a25` artifacts off test machines, and confirm the installed
+`xampp-toolbox-gui.exe` SHA-256 against `release-hashes.json`, not the version
+string (pass 43 L7).
 
 ## Earlier 3.2.1 UX build (bad5a25); historical evidence
 

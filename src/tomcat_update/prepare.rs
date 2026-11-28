@@ -1139,10 +1139,9 @@ fn build(
                 match server_xml::fallback(&old_xml, &new_xml) {
                     Err(extras) => {
                         blockers.push(format!(
-                            "Your server.xml has settings Tomcat {} can't load ({first}). It also has more than Tomcat's stock structure ({}), so it wasn't replaced. Fix it in the prepared copy at {} or by hand, then prepare again.",
+                            "Your server.xml has settings Tomcat {} can't load ({first}). It also has more than Tomcat's stock structure ({}), so it wasn't replaced. Fix tomcat\\conf\\server.xml in your XAMPP folder, then prepare again.",
                             f.to_version,
-                            extras.join("; "),
-                            f.final_dir.join("conf").join("server.xml").display()
+                            extras.join("; ")
                         ));
                     }
                     Ok(text) => {
@@ -1160,9 +1159,8 @@ fn build(
                         } else {
                             std::fs::write(&server, &old_xml)?;
                             blockers.push(format!(
-                                "Your server.xml has settings Tomcat {} can't load ({first}). Tomcat's own server.xml with your ports didn't load either. Fix it in the prepared copy at {} or by hand, then prepare again.",
-                                f.to_version,
-                                f.final_dir.join("conf").join("server.xml").display()
+                                "Your server.xml has settings Tomcat {} can't load ({first}). Tomcat's own server.xml with your ports didn't load either. Fix tomcat\\conf\\server.xml in your XAMPP folder, then prepare again.",
+                                f.to_version
                             ));
                         }
                     }
@@ -1868,7 +1866,7 @@ mod tests {
             r.blockers
         );
         assert!(r.blockers[0].contains("Bad server.xml thing"));
-        assert!(r.blockers[0].contains("Fix it in the prepared copy at"));
+        assert!(r.blockers[0].contains("Fix tomcat\\conf\\server.xml in your XAMPP folder"));
         assert_eq!(
             runner.tests.get(),
             0,

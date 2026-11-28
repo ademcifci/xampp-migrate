@@ -614,12 +614,12 @@ fn rollback_steps(env: &dyn Env, j: &mut Journal, work: &Path) -> Result<Rollbac
                     .restored
                     .push("The old Mailpit is running again.".into()),
                 Err(e) => report.restored.push(format!(
-                    "The old Mailpit is back but couldn't be started again ({e}). Start it from Update other components."
+                    "The old Mailpit is back but couldn't be started again ({e}). Start it from Components, then Mailpit test mail."
                 )),
             },
             _ => report
                 .restored
-                .push("The old Mailpit is back; start it from Update other components.".into()),
+                .push("The old Mailpit is back; start it from Components, then Mailpit test mail.".into()),
         }
     }
 

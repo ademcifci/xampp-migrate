@@ -693,7 +693,7 @@ fn refuse_if_mailpit_runs(
     match procs.find(exe) {
         Ok(found) if found.is_empty() => Ok(()),
         Ok(_) => Err(std::io::Error::other(
-            "Mailpit is running, so a copy of its messages could be incomplete. Stop Mailpit first (Update other components, Stop), or leave its messages out of the backup",
+            "Mailpit is running, so a copy of its messages could be incomplete. Stop Mailpit first (Components, then Mailpit test mail, Stop), or leave its messages out of the backup",
         )),
         Err(_) => Err(std::io::Error::other(
             "I couldn't check whether Mailpit is running, so its messages were not copied. Try again, or leave its messages out of the backup",

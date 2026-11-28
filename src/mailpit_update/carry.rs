@@ -73,7 +73,7 @@ pub fn regrant_after_upgrade(env: &dyn super::env::Env, root: &Path) -> Result<O
         if let Err(e) = done {
             return Ok(Some(format!(
                 "Warning: could not give Local Service access to {} ({e}). Mailpit may not start with \
-                 Windows until you turn Start with Windows off and on again in Update other components.",
+                 Windows until you turn Start with Windows off and on again in Components, then Mailpit test mail.",
                 sub.display()
             )));
         }
@@ -105,7 +105,7 @@ pub fn require_stopped(
     )))?;
     if !found.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
-            "Stop Mailpit before carrying its messages: {} is running. Use Update other components, Stop, then rebuild the preview",
+            "Stop Mailpit before carrying its messages: {} is running. Use Components, then Mailpit test mail, Stop, then rebuild the preview",
             found.iter().map(|p| format!("{} (PID {})", p.exe.display(), p.pid)).collect::<Vec<_>>().join(", ")
         )));
     }

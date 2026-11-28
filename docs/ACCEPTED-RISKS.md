@@ -52,3 +52,12 @@ by pass 19 L6. The historical deferral and its re-open condition follow.
   - the installer runs only into an empty folder inside the work folder, never against production, and only the expected program files are copied out of it
 - **Re-open only if:** pmail.com starts publishing hashes or signatures, or the owner asks.
 - **Code:** `src/mercury_update/`.
+
+## AR-6. Tomcat downloads are checked against Apache's same-host SHA-512, not its PGP signature
+
+- **Decided:** 2026-11-28 by the owner, after [pass 43 L5](PRODUCTION-READINESS-AUDIT-2026-11-28-pass43.md#l5-tomcat-and-mailpit-downloads-are-checked-only-against-hashes-from-the-same-host-with-no-accepted-risk-entry). Status: accepted.
+- **What it is:** a Tomcat zip is pinned only when its SHA-512 equals the `.sha512` file Apache serves next to it, on the same download server (`src/tomcat_update/release.rs`). Apache also publishes a PGP signature (`.asc`) and a `KEYS` file, which the app doesn't check. A compromised `downloads.apache.org` or `archive.apache.org` could serve a matching zip and hash.
+- **Why accepted:** the attack needs a compromised Apache download server, or a network position, over HTTPS, against one person updating their own machine. That is the same class of risk as AR-1, and PGP verification would add a dependency and key management for little gain in this use case. Mailpit is checked against the SHA-256 digest GitHub computes at upload (`src/mailpit_update/release.rs`), which its design already treats as the PHP-equivalent trust level, so it needs no entry.
+- **What stays in place as the mitigation:** the HTTPS-only download, the SHA-512 match before pinning, re-hashing on every later use, the size bound and the hardened ZIP extractor.
+- **Re-open only if:** the owner asks, or the app starts installing Tomcat for unattended or scheduled runs.
+- **Design if it is ever wanted:** verify the `.asc` against a build-time pinned set of Apache Tomcat release-manager key fingerprints (from Apache's `KEYS`), before pinning.

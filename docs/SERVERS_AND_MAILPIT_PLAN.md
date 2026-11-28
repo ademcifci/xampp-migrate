@@ -84,8 +84,8 @@ From Mailpit's documentation and API spec, checked 2026-11-27:
 | --- | --- |
 | `<xampp>\mailpit\mailpit.exe` | The verified binary. |
 | `<xampp>\mailpit\LICENSE` | Copied from the zip. |
-| `<xampp>\mailpit\data\mailpit.db` | Messages, kept across restarts (`--database`). Folder ACL: SYSTEM, Administrators, the installing user, and **NT AUTHORITY\LOCAL SERVICE** (modify), so the task can write it. |
-| `<xampp>\mailpit\logs\mailpit.log` | `--log-file`. Same ACL as `data\`. |
+| `<xampp>\mailpit\data\mailpit.db` | Messages, kept across restarts (`--database`). When Start with Windows is on, setup adds a Modify grant for **NT AUTHORITY\LOCAL SERVICE** to this folder, so the task can write it; everything else is inherited from the XAMPP folder, like the rest of XAMPP. `mailpit.exe` itself keeps the inherited ACL, the same exposure XAMPP's own Apache and MySQL services already have. |
+| `<xampp>\mailpit\logs\mailpit.log` | `--log-file`. Same Local Service grant as `data\`. |
 | `<xampp>\mailpit\mailpit.json` | Written by the app: version, pinned SHA-256, the exact arguments used, and the task name if registered. This is how a later session or the Servers screen recognises this Mailpit. |
 | `<xampp>\mailpit_start.bat`, `<xampp>\mailpit_stop.bat` | Small scripts in the style of XAMPP's `mercury_start.bat`, so Mailpit can be started without the app. Written with the exact same arguments. |
 | `<work>\mailpit-downloads\` | Downloaded zips. |

@@ -1709,7 +1709,8 @@ fn promote_after_rename(
     )
     .unwrap_or_else(|e| {
         Some(format!(
-            "Warning: could not check Mailpit's folder access ({e}). If Mailpit does not start with              Windows, turn Start with Windows off and on again in Update other components."
+            "Warning: could not check Mailpit's folder access ({e}). If Mailpit does not start with \
+             Windows, turn Start with Windows off and on again in Components, then Mailpit test mail."
         ))
     });
     let snapshot_age = snapshot_newest_mtime(db_snapshot)

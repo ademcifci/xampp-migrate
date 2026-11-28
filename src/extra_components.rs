@@ -434,7 +434,7 @@ fn interrupted_tomcat(root: &Path, work: &Path) -> Option<ExtraComponent> {
 /// The sentence shown for Tomcat while its update is unfinished.
 pub fn interrupted_note(to_version: &str) -> String {
     format!(
-        "An update to Tomcat {to_version} didn't finish; open Update other components to recover it."
+        "An update to Tomcat {to_version} didn't finish; open Components, then Update Tomcat to recover it."
     )
 }
 
@@ -857,7 +857,7 @@ mod tests {
         assert_eq!(found[0].status, ExtraStatus::Unknown);
         assert_eq!(
             found[0].note,
-            "An update to Tomcat 9.0.124 didn't finish; open Update other components to recover it."
+            "An update to Tomcat 9.0.124 didn't finish; open Components, then Update Tomcat to recover it."
         );
         // The version comes from the moved-aside folder when it can be read.
         let prev = root.join("tomcat-previous-8.5.96");

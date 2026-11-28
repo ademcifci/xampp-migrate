@@ -487,7 +487,7 @@ fn mailpit_check(root: &Path, work: &Path) -> Option<ComponentCheck> {
         .flatten()
         .map(|j| {
             format!(
-                "{}; open Update other components to recover it first",
+                "{}; open Components, then Mailpit test mail to recover it first",
                 crate::mailpit_update::journal::describe(&j)
             )
         });
@@ -658,7 +658,7 @@ pub fn update_block(root: &Path, work: &Path, id: &str, turning_off: bool) -> Op
             if turning_off { "off" } else { "back on" }
         )),
         Err(e) => Some(format!(
-            "the {name} update record can't be read ({e}); open Update other components to recover it first"
+            "the {name} update record can't be read ({e}); open the {name} screen in Components to recover it first"
         )),
     }
 }
@@ -809,7 +809,7 @@ pub fn turn_on_with(root: &Path, work: &Path, id: &str, ctx: &Context) -> Result
         .filter(|j| j.state != PowerState::On)
         .ok_or_else(|| {
             MigrateError::GateBlocked(format!(
-                "{} wasn't turned off by XAMPP Toolbox, so there is nothing to turn back on",
+                "{} has no Turn off record in this work folder. If it was turned off from another work folder, choose that folder in Settings and turn it back on there, or set its service back in Windows Services.",
                 spec.name
             ))
         })?;
@@ -1265,7 +1265,7 @@ mod tests {
             error.contains("the Tomcat update record can't be read ("),
             "{error}"
         );
-        assert!(error.contains("open Update other components to recover it first"));
+        assert!(error.contains("screen in Components to recover it first"));
         // Closed: rolled back (a finalized update has no journal at all).
         tomcat_update_journal(&f, "rolled_back");
         assert!(

@@ -38,9 +38,16 @@ fn no_message_carries_a_wrapped_lines_indentation() {
     let mut found = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
-        for (number, line) in text.lines().enumerate() {
-            // Unit tests follow; their fixtures may align columns.
-            if line.starts_with("#[cfg(test)]") {
+        let lines: Vec<&str> = text.lines().collect();
+        for (number, line) in lines.iter().copied().enumerate() {
+            // The test module follows; its fixtures may align columns. A
+            // `#[cfg(test)]` on a helper fn doesn't end the scan.
+            if line.starts_with("#[cfg(test)]")
+                && lines[number + 1..]
+                    .iter()
+                    .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with("#["))
+                    .is_some_and(|l| l.starts_with("mod ") && l.trim_end().ends_with('{'))
+            {
                 break;
             }
             if line.trim_start().starts_with("//") {

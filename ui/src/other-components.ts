@@ -945,7 +945,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     if (power) power.open = true;
     const candidates = ["other-confirm-filezilla", "other-off-filezilla", "other-relaunch", "other-heading-filezilla"];
     for (const id of candidates) {
-      const el = document.getElementById(id) as HTMLElement | null;
+      const el = app.querySelector<HTMLElement>(`[data-component-control="${id}"], #${CSS.escape(id)}`);
       if (!el || el.closest("[hidden]")) continue;
       if (id === "other-off-filezilla" && (el as HTMLButtonElement).disabled) continue;
       el.focus();
