@@ -1662,15 +1662,15 @@ button.danger-outline:disabled {
 .servers-row { margin-top: 1rem; }
 #servers-app { max-width: 1280px; margin: 0 auto; padding: 1.25rem; }
 .servers-error { white-space: pre-wrap; overflow-wrap: anywhere; }
-.task-nav, .component-picker { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.25rem; }
+.task-nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.25rem; }
 .task-nav { padding-bottom: .8rem; border-bottom: 1px solid var(--border-subtle); }
-.task-nav button[aria-current], .component-picker button[aria-pressed="true"] { background: var(--primary); color: white; border-color: var(--primary); }
+.task-nav button[aria-current] { background: var(--primary); color: white; border-color: var(--primary); }
 .server-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .75rem; }
 .server-facts dt { font-size: .85rem; color: var(--text-muted); }
 .server-facts dd { margin: .15rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
 .component-disable { border-top: 1px solid var(--border-subtle); margin-top: 1.5rem; padding-top: 1rem; }
 .component-disable summary { cursor: pointer; font-weight: 600; }
-#other-app [hidden] { display: none !important; }
+.extra-component-app [hidden] { display: none !important; }
 
 #logs-app { max-width: 1280px; margin: 0 auto; padding: 1.25rem; }
 #logs-app .logs-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 1rem; }

@@ -254,14 +254,15 @@ export type OtherComponentsHost = {
   changeMode(): void;
 };
 
+export type ExtraComponentId = "tomcat" | "mailpit" | "filezilla" | "mercury";
+
 export type OtherComponents = {
-  enter(component?: string): Promise<void>;
+  enter(): Promise<void>;
   /** For each job-progress event; ignored unless a job of this page runs. */
   onProgress(message: string): void;
 };
 
 const $ = (id: string) => document.getElementById(id)!;
-const button = (id: string) => $(id) as HTMLButtonElement;
 
 const START_TYPE_TEXT: Record<string, string> = {
   automatic: "Automatic",
@@ -294,30 +295,37 @@ export async function refreshOtherComponentsCard(): Promise<void> {
     : "Check Java compatibility, prepare an update, and manage retained versions. Requires Tomcat in the selected XAMPP folder.";
 }
 
-export function initOtherComponents(host: OtherComponentsHost): OtherComponents {
-  const app = $("other-app");
+export function initOtherComponents(component: ExtraComponentId, host: OtherComponentsHost): OtherComponents {
+  const titles: Record<ExtraComponentId, string> = { tomcat: "Update Tomcat", mailpit: "Mailpit test mail", filezilla: "Migrate FileZilla", mercury: "Disable or restore Mercury" };
+  const descriptions: Record<ExtraComponentId, string> = {
+    tomcat: "Check Java compatibility, choose a release, then prepare and review the update before switching.",
+    mailpit: "Set up local test mail, open the inbox, or maintain an existing Mailpit installation.",
+    filezilla: "Move from the bundled FileZilla 0.9 to 1.x using the migration guide, or disable the old FTP server.",
+    mercury: "Inspect the bundled mail server and disable or restore its startup settings. For local test mail, use Mailpit from Components.",
+  };
+  const template = document.getElementById("extra-component-template") as HTMLTemplateElement;
+  const app = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+  app.id = `${component}-app`;
+  for (const element of app.querySelectorAll<HTMLElement>("[id]")) {
+    const original = element.id;
+    element.dataset.componentControl = original;
+    element.id = original === "other-main" ? `${component}-main` : `${component}-${original}`;
+  }
+  for (const element of app.querySelectorAll<HTMLElement>("[aria-labelledby]")) {
+    element.setAttribute("aria-labelledby", `${component}-${element.getAttribute("aria-labelledby")}`);
+  }
+  template.before(app);
+  const $ = (id: string) => app.querySelector<HTMLElement>(`[data-component-control="${id}"]`) || app.querySelector<HTMLElement>(`#${CSS.escape(id)}`)!;
+  const button = (id: string) => $(id) as HTMLButtonElement;
+  $("other-title").textContent = titles[component];
+  $("other-lead").textContent = descriptions[component];
+  app.querySelector("[data-component-subtitle]")!.textContent = titles[component];
   let busy = false;
   let jobStartedAt = 0;
   let jobMessage = "";
   let jobTimer: number | undefined;
   let xamppRoot = "";
   let elevated = true;
-  let selectedComponent = "";
-
-  function chooseComponent(id: string, moveFocus = true) {
-    selectedComponent = id;
-    for (const section of app.querySelectorAll<HTMLElement>("#other-list > section")) {
-      section.hidden = (section.dataset.component || (section.dataset.mailpit ? "mailpit" : "")) !== id;
-    }
-    for (const choice of app.querySelectorAll<HTMLButtonElement>("[data-other-choice]")) {
-      choice.setAttribute("aria-pressed", String(choice.dataset.otherChoice === id));
-    }
-    if (moveFocus) {
-      $("other-component-note").hidden = true;
-      const heading = app.querySelector<HTMLElement>("#other-list > section:not([hidden]) h3");
-      if (heading) { heading.tabIndex = -1; heading.focus(); }
-    }
-  }
   // The Tomcat sections being filled by the current load; load() waits for them.
   let pendingFills: Promise<void>[] = [];
 
@@ -1320,55 +1328,27 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       xamppRoot = (settings?.xampp_root ?? "").trim();
       elevated = !!(await invoke<boolean>("get_elevation_status").catch(() => false));
       const raw = await invoke<ComponentCheck[] | null>("extra_components_check");
-      const checks = Array.isArray(raw) ? raw : [];
-      if (!selectedComponent) selectedComponent = checks.find(check => check.power_journal_state === "turning_off" || check.power_journal_state === "turning_on")?.component.id || "";
+      const checks = Array.isArray(raw) ? raw.filter(check => check.component.id === component) : [];
       $("other-admin-needed").hidden = elevated || checks.length === 0;
       const list = $("other-list");
       pendingFills = [];
       const sections = checks.map(renderComponent);
-      // The Mailpit block follows Mercury's section, or sits before Mailpit's own
-      // Turn off section, or at the end. It hides itself when there is no folder.
-      const mailpitLoadsStart = pendingFills.length;
-      const mailpitBlock = mailpit.render();
-      const mailpitLoads = pendingFills.slice(mailpitLoadsStart);
-      const after = checks.findIndex((c) => c.component.id === "mercury");
-      const before = checks.findIndex((c) => c.component.id === "mailpit");
-      if (after >= 0) sections.splice(after + 1, 0, mailpitBlock);
-      else if (before >= 0) sections.splice(before, 0, mailpitBlock);
-      else sections.push(mailpitBlock);
+      if (component === "mailpit") sections.unshift(mailpit.render());
       // The library reports Tomcat while an update's journal is open, even
       // with no tomcat folder (a swap that stopped between the two renames).
       // This is the fallback for a journal it can't read, which it can't
       // match to this install.
-      if (!checks.some((c) => c.component.id === "tomcat")) {
+      if (component === "tomcat" && !checks.length) {
         const open = await invoke<TomcatUpdateStatus>("tomcat_update_status").catch(() => null);
         if (open?.journal_unreadable) sections.push(renderMissingTomcat(open));
       }
       list.replaceChildren(...sections);
-      // Tomcat's remote version lookup must not delay choosing another component.
-      await Promise.all(mailpitLoads);
-      const choices = new Map<string, string>();
-      for (const section of sections.filter(section => !section.hidden)) {
-        const id = section.dataset.component || (section.dataset.mailpit ? "mailpit" : "");
-        if (id) choices.set(id, ({ tomcat: "Tomcat", mailpit: "Mailpit · test mail", filezilla: "FileZilla · FTP", mercury: "Mercury · legacy mail" } as Record<string, string>)[id] || id);
-      }
-      const nav = $("other-component-nav"); nav.replaceChildren();
-      for (const [id, name] of choices) {
-        const choice = document.createElement("button"); choice.type = "button"; choice.className = "secondary";
-        choice.textContent = name; choice.dataset.otherChoice = id;
-        choice.addEventListener("click", () => { if (!busy) chooseComponent(id); }); nav.append(choice);
-      }
-      const unavailable = !!selectedComponent && !choices.has(selectedComponent);
-      $("other-component-note").hidden = !unavailable;
-      $("other-component-note").textContent = unavailable ? `The requested component (${selectedComponent}) is not available in this XAMPP folder. The available components are listed above.` : "";
-      chooseComponent(choices.has(selectedComponent) ? selectedComponent : choices.keys().next().value || "", false);
       if (waitForTomcat) {
         await Promise.all(pendingFills);
         tomcatSwitch.applyFocus();
       }
-      status.textContent = checks.length
-        ? `${checks.length} component${checks.length === 1 ? "" : "s"} found in ${xamppRoot}.`
-        : "No FileZilla Server, Mercury, Mailpit or Tomcat folder was found in your XAMPP folder.";
+      status.textContent = `XAMPP folder: ${xamppRoot}`;
+      if (!sections.length || sections.every(section => section.hidden)) status.textContent += ` No ${component} installation was found. Return to Components to choose another task.`;
       if (moveFocus) $("other-title").focus();
     } catch (e) {
       $("other-list").replaceChildren();
@@ -1405,8 +1385,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
   });
 
   return {
-    async enter(component?: string) {
-      if (component) selectedComponent = component;
+    async enter() {
       clearError();
       document.title = "Tomcat, test mail and FTP — XAMPP Toolbox";
       await load(true);

@@ -51,7 +51,7 @@
             <p>
               Update individual components, set up test mail, or manage older bundled servers.
             </p>
-            <button type="button" id="mode-parts" class="secondary">Manage components</button>
+            <button type="button" id="mode-parts" class="secondary">Components</button>
           </li>
           <li class="card mode-choice">
             <h3>Servers and logs</h3><p>Check what is running, start or stop servers, and investigate errors.</p>
@@ -157,7 +157,7 @@
       </header>
       <main id="parts-main" class="mode-main">
         <button type="button" class="secondary servers-link">Servers</button>
-        <h2 id="parts-title" class="page-title" tabindex="-1">Manage components</h2>
+        <h2 id="parts-title" class="page-title" tabindex="-1">Components</h2>
         <p>Choose what you want to maintain. Each component has its own checks and recovery options.</p>
         <p id="parts-status" role="status">Reading installed versions…</p>
         <ul class="mode-choices">
@@ -165,39 +165,39 @@
             <h3>PHP</h3>
             <p id="parts-php-version">Installed version not checked.</p>
             <p>Check security fixes and update the PHP used by your websites.</p>
-            <button type="button" id="mode-php" class="secondary">Update PHP only</button>
+            <button type="button" id="mode-php" class="secondary">Update PHP</button>
           </li>
           <li class="card mode-choice">
             <h3>MariaDB</h3>
             <p id="parts-mariadb-version">Installed version not checked.</p>
             <p>Check support dates, then move to a supported version after a rehearsal on a copy of your databases.</p>
-            <button type="button" id="mode-mariadb" class="secondary">Update MariaDB only</button>
+            <button type="button" id="mode-mariadb" class="secondary">Update MariaDB</button>
           </li>
           <li class="card mode-choice">
             <h3>phpMyAdmin</h3>
             <p id="parts-phpmyadmin-version">Installed version not checked.</p>
             <p>Check your configuration and PHP compatibility, and see available releases.</p>
-            <button type="button" id="mode-phpmyadmin" class="secondary">Update phpMyAdmin only</button>
+            <button type="button" id="mode-phpmyadmin" class="secondary">Update phpMyAdmin</button>
           </li>
           <li class="card mode-choice" id="mode-other-card">
             <h3>Tomcat</h3>
             <p id="mode-other-text">Check Java compatibility, prepare an update, and manage retained versions.</p>
-            <button type="button" id="mode-other" class="secondary">Manage Tomcat</button>
+            <button type="button" id="mode-other" class="secondary">Update Tomcat</button>
           </li>
           <li class="card mode-choice">
             <h3>Test mail · Mailpit</h3>
             <p>Catch mail from your local sites in a browser. Set up Mailpit or manage an existing setup.</p>
-            <button type="button" class="secondary" data-manage-component="mailpit">Manage test mail</button>
+            <button type="button" class="secondary" data-manage-component="mailpit">Set up / open Mailpit</button>
           </li>
           <li class="card mode-choice">
             <h3>FTP · FileZilla</h3>
             <p>Follow the migration guide for FileZilla 1.x, or disable the old bundled server.</p>
-            <button type="button" class="secondary" data-manage-component="filezilla">FileZilla guide</button>
+            <button type="button" class="secondary" data-manage-component="filezilla">Migrate FileZilla</button>
           </li>
           <li class="card mode-choice">
             <h3>Legacy mail · Mercury</h3>
             <p>Inspect or disable Mercury. For local test mail, choose Mailpit instead.</p>
-            <button type="button" class="secondary" data-manage-component="mercury">Manage Mercury</button>
+            <button type="button" class="secondary" data-manage-component="mercury">Disable / restore Mercury</button>
           </li>
         </ul>
       </main>
@@ -994,11 +994,12 @@
     </div>
 
     <!-- Update other components: docs/EXTRA_COMPONENTS_UPDATE_PLAN.md §4 -->
-    <div class="app narrow-app" id="other-app" hidden>
+    <template id="extra-component-template">
+<div class="app narrow-app extra-component-app" hidden>
       <header class="app-header">
         <div class="brand">
           <h1 class="brand-title">XAMPP Toolbox</h1>
-          <p class="subtitle">Components · Tomcat, test mail and FTP</p>
+          <p class="subtitle" data-component-subtitle></p>
         </div>
         <button type="button" id="other-change-mode" class="secondary">Back to components</button>
       </header>
@@ -1006,7 +1007,7 @@
       <main id="other-main" class="auto-main">
         <button type="button" class="secondary servers-link">Servers</button>
         <section class="card auto-card" aria-labelledby="other-title">
-          <h2 id="other-title" class="page-title" tabindex="-1">Tomcat, test mail and FTP</h2>
+          <h2 id="other-title" class="page-title" tabindex="-1"></h2>
 
           <div id="other-error" class="error-summary" tabindex="-1" hidden>
             <h3 class="error-summary-title">There's a problem</h3>
@@ -1014,21 +1015,19 @@
           </div>
 
           <p class="lead" id="other-lead">
-            Choose a component below. Updates, test mail and migration guidance are separate from disabling a server.
+
           </p>
           <p id="other-status" class="result-line" role="status"></p>
 
           <div id="other-admin-needed" class="callout safe-banner" hidden>
             <p>
-              Turning a component off or on changes a Windows service, so it needs administrator
-              rights. The app restarts as administrator; choose Update other components again.
+              Some service or startup changes require administrator rights. You can inspect this
+              component without elevation. After restarting, reopen it from Components.
             </p>
             <button type="button" id="other-relaunch" class="secondary">Restart as administrator</button>
           </div>
 
-          <nav id="other-component-nav" class="component-picker" aria-label="Choose a component"></nav>
-          <p id="other-component-note" role="status" hidden></p>
-          <div id="other-list"></div>
+          <div id="other-list" class="extra-component-list"></div>
 
           <div id="other-job-row" class="job-row" hidden>
             <progress class="operation-progressbar" aria-label="Operation in progress"></progress>
@@ -1039,6 +1038,7 @@
         </section>
       </main>
     </div>
+    </template>
 
     <!-- Update PHP only: docs/PHP_ONLY_MODE_PLAN.md §4.1 -->
     <div class="app narrow-app" id="php-app" hidden>

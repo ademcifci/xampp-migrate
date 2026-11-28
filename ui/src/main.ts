@@ -32,7 +32,7 @@ function allowsEditMenu(target: EventTarget | null): boolean {
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
 import { initPhpMyAdminUpdate } from "./phpmyadmin-update";
 import { initMariaDbUpdate } from "./mariadb-update";
-import { initOtherComponents, refreshOtherComponentsCard } from "./other-components";
+import { initOtherComponents, refreshOtherComponentsCard, type ExtraComponentId } from "./other-components";
 import { initHttps } from "./https";
 import { initSites } from "./sites";
 import { initRecovery, type RecoveryOverview } from "./recovery-copy";
@@ -1617,14 +1617,17 @@ function initGuideNav() {
   });
 }
 
-type Mode = "logs" | "servers" | "choose" | "parts" | "other" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
+type Mode = "logs" | "servers" | "choose" | "parts" | ExtraComponentId | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
   logs: { app: "logs-app", main: "logs-main" },
   servers: { app: "servers-app", main: "servers-main" },
   choose: { app: "mode-app", main: "mode-main" },
   parts: { app: "parts-app", main: "parts-main" },
-  other: { app: "other-app", main: "other-main" },
+  tomcat: { app: "tomcat-app", main: "tomcat-main" },
+  mailpit: { app: "mailpit-app", main: "mailpit-main" },
+  filezilla: { app: "filezilla-app", main: "filezilla-main" },
+  mercury: { app: "mercury-app", main: "mercury-main" },
   mariadb: { app: "mariadb-app", main: "mariadb-main" },
   phpmyadmin: { app: "phpmyadmin-app", main: "phpmyadmin-main" },
   auto: { app: "auto-app", main: "auto-main" },
@@ -1657,7 +1660,7 @@ function showMode(mode: Mode, moveFocus = true) {
   }
   document.querySelectorAll<HTMLButtonElement>("[data-task-destination]").forEach(button => {
     const destination = button.dataset.taskDestination;
-    const selected = destination === mode || destination === "parts" && ["other", "php", "mariadb", "phpmyadmin"].includes(mode);
+    const selected = destination === mode || destination === "parts" && ["tomcat", "mailpit", "filezilla", "mercury", "php", "mariadb", "phpmyadmin"].includes(mode);
     if (selected) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
   });
   $("skip-link").setAttribute("href", `#${MODE_ROOTS[mode].main}`);
@@ -1688,13 +1691,8 @@ const servers = initServers({
   openUpdate(id) {
     if (id === "mariadb") { showMode("mariadb"); void mariaDbUpdate.enter(); }
     else if (id === "apache") openPhpUpdate();
-    else {
-      showMode("other", false);
-      void otherComponents.enter(id).then(() => {
-        document.querySelector<HTMLButtonElement>(`[data-other-choice="${id}"]`)?.click();
-        const heading = document.getElementById(id === "mailpit" ? "other-heading-mailpit-block" : `other-heading-${id}`);
-        if (heading) { heading.tabIndex = -1; heading.focus(); heading.scrollIntoView({ block: "start" }); }
-      });
+    else if (["tomcat", "mailpit", "filezilla", "mercury"].includes(id)) {
+      void openExtraComponent(id as ExtraComponentId);
     }
   },
 });
@@ -1723,7 +1721,12 @@ const phpUpdate = initPhpUpdate({
   },
 });
 
-const otherComponents = initOtherComponents({ changeMode() { openParts(); } });
+const extraComponents = Object.fromEntries((["tomcat", "mailpit", "filezilla", "mercury"] as const).map(id => [id, initOtherComponents(id, { changeMode() { openParts(); } })])) as Record<ExtraComponentId, ReturnType<typeof initOtherComponents>>;
+async function openExtraComponent(id: ExtraComponentId) {
+  if (operationInProgress()) { reportAppError("Wait for the current operation to finish or cancel it before changing tasks."); return; }
+  showMode(id, false);
+  await extraComponents[id].enter();
+}
 const phpMyAdminUpdate = initPhpMyAdminUpdate({ changeMode() { openParts(); } });
 const mariaDbUpdate = initMariaDbUpdate({
   changeMode() { openParts(); },
@@ -1805,7 +1808,7 @@ async function showPhpSecurityNote() {
 }
 
 function initModes() {
-  for (const id of ["servers", "logs", "parts", "other", "php", "mariadb", "phpmyadmin"]) {
+  for (const id of ["servers", "logs", "parts", "tomcat", "mailpit", "filezilla", "mercury", "php", "mariadb", "phpmyadmin"]) {
     const app = $(`${id}-app`);
     const nav = document.createElement("nav"); nav.className = "task-nav"; nav.setAttribute("aria-label", "Toolbox tasks");
     for (const [destination, text] of [["choose", "Home"], ["servers", "Servers"], ["logs", "Logs"], ["parts", "Components"]]) {
@@ -1833,12 +1836,10 @@ function initModes() {
   document.querySelectorAll<HTMLButtonElement>(".servers-link").forEach((el) => el.addEventListener("click", openServers));
   $("mode-parts").addEventListener("click", openParts);
   $("mode-other").addEventListener("click", () => {
-    showMode("other", false);
-    otherComponents.enter("tomcat").catch((e) => setStatusMessage(String(e), "error"));
+    openExtraComponent("tomcat").catch((e) => setStatusMessage(String(e), "error"));
   });
   document.querySelectorAll<HTMLButtonElement>("[data-manage-component]").forEach(button => button.addEventListener("click", () => {
-    showMode("other", false);
-    otherComponents.enter(button.dataset.manageComponent).catch(e => setStatusMessage(String(e), "error"));
+    openExtraComponent(button.dataset.manageComponent as ExtraComponentId).catch(e => setStatusMessage(String(e), "error"));
   }));
   window.addEventListener("toolbox:operation-ended", () => { void refreshOtherComponentsCard(); });
   window.addEventListener("toolbox:stack-refresh", () => { void refreshOtherComponentsCard(); });
@@ -2651,7 +2652,7 @@ listen<string>("job-progress", (e) => {
   onJumpJobProgress(e.payload);
   autopilot.onProgress(e.payload);
   phpUpdate.onProgress(e.payload);
-  otherComponents.onProgress(e.payload);
+  for (const page of Object.values(extraComponents)) page.onProgress(e.payload);
   servers.onProgress(e.payload);
   phpMyAdminUpdate.onProgress(e.payload);
   mariaDbUpdate.onProgress(e.payload);
@@ -2685,7 +2686,7 @@ async function offerResumeOnLaunch() {
   const records = await invoke<{ what: string; file: string; detail: string }[]>("recovery_records").then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
   const canCheck = hasXamppRoot || records.length > 0;
   const showRecordsIfUnopened = () => {
-    if (!records.length || !$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden || !$("phpmyadmin-app").hidden || !$("other-app").hidden) return;
+    if (!records.length || !$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden || !$("phpmyadmin-app").hidden || Object.keys(extraComponents).some(id => !$(`${id}-app`).hidden)) return;
     reportAppError(
       `This work folder has unfinished recovery records: ${records.map((r) => `${r.what} (${r.detail})`).join("; ")}. ` +
         "If no screen opened for them, check Settings: the XAMPP folder must be the install they belong to. Don't delete these files.",
@@ -2845,12 +2846,11 @@ async function offerResumeOnLaunch() {
     const ok = await confirmResume(
       "Resume Tomcat update?",
       finished
-        ? "A Tomcat update has switched and is waiting to be finished. Open Update other components to finish it, or to put the old Tomcat back?"
-        : "A Tomcat update didn't finish, and Tomcat may be stopped. Open Update other components to recover it?",
+        ? "A Tomcat update has switched and is waiting to be finished. Open Update Tomcat to finish it, or to put the old Tomcat back?"
+        : "A Tomcat update didn't finish, and Tomcat may be stopped. Open the component screen to recover it?",
     );
     if (ok) {
-      showMode("other", false);
-      await otherComponents.enter("tomcat");
+      await openExtraComponent("tomcat");
       return;
     }
   }
@@ -2862,11 +2862,10 @@ async function offerResumeOnLaunch() {
     const ok = await confirmResume(
       "Recover a Mailpit change?",
       "A Mailpit change (set up, update, switch back or remove) didn't finish, so Mercury may be turned off or Mailpit half-installed. " +
-        "Open Update other components to recover it?",
+        "Open the component screen to recover it?",
     );
     if (ok) {
-      showMode("other", false);
-      await otherComponents.enter("mailpit");
+      await openExtraComponent("mailpit");
       return;
     }
   }
@@ -2877,11 +2876,11 @@ async function offerResumeOnLaunch() {
     const ok = await confirmResume(
       `Finish "${power.what}"?`,
       `${power.what} was interrupted, so a Windows service or the Control Panel setting may be half-changed. ` +
-        "Open Update other components to resume it?",
+        "Open its component screen to resume it?",
     );
     if (ok) {
-      showMode("other", false);
-      await otherComponents.enter();
+      const id = (["tomcat", "mailpit", "filezilla", "mercury"] as const).find(id => power.file.toLowerCase().includes(id));
+      if (id) await openExtraComponent(id); else openParts();
       return;
     }
   }

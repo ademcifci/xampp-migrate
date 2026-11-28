@@ -73,15 +73,8 @@ async function openComponentTask(page, selector) {
   if (/^#(?:other-|tomcat-|mailpit-|fz-)/.test(selector)) {
     const target = page.locator(selector).first();
     if (!await target.count()) return;
-    const component = await target.evaluate(el => {
-      const section = el.closest('#other-list > section');
-      return section?.dataset.component || (section?.dataset.mailpit ? 'mailpit' : null);
-    });
-    if (component && !await target.isVisible()) {
-      await page.locator(`[data-other-choice="${component}"]`).click();
-      const disclosure = target.locator('xpath=ancestor::details[not(@open)][1]');
-      if (await disclosure.count()) await disclosure.locator('summary').first().click();
-    }
+    const disclosure = target.locator('xpath=ancestor::details[not(@open)][1]');
+    if (await disclosure.count()) await disclosure.locator('summary').first().click();
     return;
   }
   if (!/^#(?:mariadb-|mdb-|phpmyadmin-|php-)/.test(selector)) return;
@@ -2507,7 +2500,7 @@ async function testOtherComponents(browser) {
       case "extra_components_detected":
         return state.detected ?? [];
       case "extra_components_check":
-        return [tomcat(state.journal ?? null)];
+        return state.missing ? [] : [tomcat(state.journal ?? null)];
       case "tomcat_check": {
         if (state.holdRead) await new Promise(resolve => { window.__releaseTomcatRead = resolve; });
         const java8 = { path: "C:\\Program Files\\Java\\jre1.8.0_511", version: "1.8.0_511", feature: 8, read_from: "release file" };
@@ -2577,20 +2570,23 @@ async function testOtherComponents(browser) {
   // No extras: the card is hidden.
   let page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
-  await withMockedTauri(page, handler, { detected: [] });
+  await withMockedTauri(page, handler, { detected: [], missing: true });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
   await page.click("#mode-parts");
   check("component tools stay discoverable without detected extras", await page.isVisible("#mode-other-card"));
+  await page.click("#mode-other");
+  await page.waitForFunction(() => document.querySelector('#tomcat-other-status').textContent.includes('No tomcat installation'));
+  check("missing Tomcat stays on its own screen without substituting another component", await page.isVisible('#tomcat-app') && await page.isHidden('#mailpit-app') && await page.locator('#tomcat-app .other-component').count() === 0);
   await page.close();
 
   page = await browser.newPage();
   await withMockedTauri(page, handler, { holdRead: true });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-parts"); await page.click("#mode-other");
-  await page.waitForSelector('[data-other-choice="tomcat"]');
-  check("slow Tomcat lookup does not block component navigation", await page.isVisible('#other-app [data-task-destination="parts"]') && await page.evaluate(() => !!window.__releaseTomcatRead));
-  await page.locator('#other-app [data-task-destination="parts"]').click();
+  await page.waitForFunction(() => !!window.__releaseTomcatRead);
+  check("slow Tomcat lookup does not block component navigation", await page.isVisible('#tomcat-app [data-task-destination="parts"]') && await page.evaluate(() => !!window.__releaseTomcatRead));
+  await page.locator('#tomcat-app [data-task-destination="parts"]').click();
   check("can leave a component while its read-only version lookup waits", await page.isVisible('#parts-app'));
   await page.close();
 
@@ -2608,8 +2604,10 @@ async function testOtherComponents(browser) {
   await openComponentTask(page, "#mode-other"); await page.focus("#mode-other");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
-  check("keyboard Enter opens the page", await page.isVisible("#other-app"));
-  check("focus moves to the heading", (await focusedId(page)) === "other-title");
+  check("keyboard Enter opens the page", await page.isVisible("#tomcat-app"));
+  check("Tomcat has its own task heading and no component tabs", await page.textContent('#tomcat-other-title') === 'Update Tomcat' && await page.locator('[data-other-choice]').count() === 0);
+  check("Tomcat screen does not render mail or FTP controls", await page.locator('#tomcat-app #mailpit-body, #tomcat-app [data-component="filezilla"], #tomcat-app [data-component="mercury"]').count() === 0);
+  check("focus moves to the heading", (await focusedId(page)) === "tomcat-other-title");
   check("disable controls explain their effect separately from temporary stop", (await page.textContent(".component-disable")).includes("For a temporary stop, use Servers."));
   check("component has its own heading", (await page.textContent("#other-heading-tomcat")) === "Apache Tomcat");
   check("updates come before optional disable controls", !await page.locator('.component-disable').evaluate(el => el.open));
@@ -2673,12 +2671,12 @@ async function testOtherComponents(browser) {
   await page.evaluate(() => (window.__mockState.downloadFails = true));
   await page.click("#tomcat-download");
   await page.waitForTimeout(300);
-  check("a failed download shows the error summary", (await page.textContent("#other-error-text")).includes("doesn't match its published SHA-512"));
+  check("a failed download shows the error summary", (await page.textContent("#tomcat-other-error-text")).includes("doesn't match its published SHA-512"));
   check("the page controls are usable again after the failure", await page.isEnabled("#tomcat-download"));
   await page.evaluate(() => (window.__mockState.downloadFails = false));
   // A move to 10.1 with Java 17 available: the warning and the required acknowledgement.
   await page.evaluate(() => (window.__mockState.java17 = true));
-  await openComponentTask(page, "#other-change-mode"); await page.click("#other-change-mode");
+  await openComponentTask(page, "#tomcat-other-change-mode"); await page.click("#tomcat-other-change-mode");
   await page.waitForTimeout(200);
   await openComponentTask(page, "#mode-other"); await page.focus("#mode-other");
   await page.keyboard.press("Enter");
@@ -2697,7 +2695,7 @@ async function testOtherComponents(browser) {
   await page.waitForTimeout(300);
   check("javax review sends the app to webapps-javaee", (await page.textContent("#tomcat-prepare-review")).includes("blog goes to webapps-javaee\\blog"));
   await page.evaluate(() => (window.__mockState.java17 = false));
-  await openComponentTask(page, "#other-change-mode"); await page.click("#other-change-mode");
+  await openComponentTask(page, "#tomcat-other-change-mode"); await page.click("#tomcat-other-change-mode");
   await page.waitForTimeout(200);
   await openComponentTask(page, "#mode-other"); await page.focus("#mode-other");
   await page.keyboard.press("Enter");
@@ -2714,8 +2712,8 @@ async function testOtherComponents(browser) {
   await page.evaluate(() => (window.__mockState.refuse = true));
   await openComponentTask(page, "#other-off-tomcat"); await page.click("#other-off-tomcat");
   await page.waitForTimeout(300);
-  check("refusal shown in the error summary", (await page.textContent("#other-error-text")).includes("running from the XAMPP Control Panel (java.exe). Stop it there first"));
-  check("focus moves to the error summary", (await focusedId(page)) === "other-error");
+  check("refusal shown in the error summary", (await page.textContent("#tomcat-other-error-text")).includes("running from the XAMPP Control Panel (java.exe). Stop it there first"));
+  check("focus moves to the error summary", (await focusedId(page)) === "tomcat-other-error");
   check("typed folder cleared after the attempt", (await page.inputValue("#other-confirm-tomcat")) === "");
 
   // Success.
@@ -2723,7 +2721,7 @@ async function testOtherComponents(browser) {
   await openComponentTask(page, "#other-confirm-tomcat"); await page.fill("#other-confirm-tomcat", "D:\\xampp");
   await openComponentTask(page, "#other-off-tomcat"); await page.click("#other-off-tomcat");
   await page.waitForTimeout(300);
-  check("error cleared on success", await page.isHidden("#other-error"));
+  check("error cleared on success", await page.isHidden("#tomcat-other-error"));
   check("result message rendered", (await page.textContent("#other-result-tomcat")).includes("is turned off"));
   check("result gets focus", (await focusedId(page)) === "other-result-tomcat");
   check("page now shows the service disabled", (await page.textContent('[data-component="tomcat"] dl')).includes("Tomcat8: Disabled, stopped"));
@@ -2736,7 +2734,7 @@ async function testOtherComponents(browser) {
   const calls = await page.evaluate(() => window.__invokeLog.filter(c => c.cmd.startsWith("extra_components_turn")).map(c => `${c.cmd}:${c.args.component}`));
   check("commands called with the component", calls.join() === "extra_components_turn_off:tomcat,extra_components_turn_off:tomcat,extra_components_turn_on:tomcat");
 
-  await openComponentTask(page, "#other-change-mode"); await page.click("#other-change-mode");
+  await openComponentTask(page, "#tomcat-other-change-mode"); await page.click("#tomcat-other-change-mode");
   await page.waitForTimeout(200);
   check("Back returns to Components", await page.isVisible("#parts-app"));
   await page.close();
@@ -2822,7 +2820,7 @@ async function testFileZillaGuide(browser) {
     await withMockedTauri(page, handler, state);
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.waitForTimeout(300);
-    await openComponentTask(page, "#mode-other"); await page.focus("#mode-other");
+    await page.click("#mode-parts"); await page.locator('[data-manage-component="filezilla"]').focus();
     await page.keyboard.press("Enter");
     await page.waitForTimeout(500);
     return page;
@@ -2832,7 +2830,7 @@ async function testFileZillaGuide(browser) {
   let page = await open({ unused: true });
   check("FileZilla section has the move heading", (await page.textContent("#fz-heading")) === "Move to FileZilla Server 1.x");
   check("intro explains 0.9 can't be updated in place", (await page.textContent('[data-filezilla-guide] > p')).includes("XAMPP Toolbox can't update 0.9 in place, so this page guides you through moving to 1.x, then checks the result."));
-  check("the old placeholder is gone", !(await page.textContent("#other-list")).includes("come in a later step"));
+  check("the old placeholder is gone", !(await page.textContent("#filezilla-other-list")).includes("come in a later step"));
   check("unused note is shown", (await page.textContent("#fz-unused")) === "You don't seem to use FileZilla. Turning it off is enough; you don't need 1.x.");
   check("the note comes before the guide", await page.evaluate(() => !!(document.getElementById("fz-unused").compareDocumentPosition(document.getElementById("fz-details")) & Node.DOCUMENT_POSITION_FOLLOWING)));
   check("the guide is collapsed under a disclosure", !(await page.evaluate(() => document.getElementById("fz-details").open)));
@@ -2855,7 +2853,7 @@ async function testFileZillaGuide(browser) {
   await page.evaluate(() => (window.__mockState.saveFails = true));
   await page.click("#fz-save-copy");
   await page.waitForTimeout(300);
-  check("a failed save shows the error summary", (await page.textContent("#other-error-text")).includes("nothing to save"));
+  check("a failed save shows the error summary", (await page.textContent("#filezilla-other-error-text")).includes("nothing to save"));
   await page.evaluate(() => (window.__mockState.saveFails = false));
   await page.click("#fz-save-copy");
   await page.waitForTimeout(300);
@@ -3063,15 +3061,15 @@ async function testTomcatSwitch(browser) {
     sw.version === "9.0.124" && sw.typedPath === "d:/XAMPP/" && sw.autoRollback === false && sw.acceptJavaxConversion === false);
   check("switching shows its heading and focuses it", (await page.textContent("#tomcat-switching-heading")).includes("Switching to Tomcat 9.0.124") && (await focusedId(page)) === "tomcat-switching-heading");
   check("progress is a polite status region", (await page.getAttribute("#tomcat-switching-progress", "aria-live")) === "polite" && (await page.getAttribute("#tomcat-switching-progress", "role")) === "status");
-  check("every control is locked while the switch runs", await page.isDisabled("#other-change-mode") && await page.isDisabled("#other-off-tomcat"));
-  check("task navigation and component picker are locked during the switch", await page.isDisabled('#other-app [data-task-destination="logs"]') && await page.isDisabled('[data-other-choice="tomcat"]'));
+  check("every control is locked while the switch runs", await page.isDisabled("#tomcat-other-change-mode") && await page.isDisabled("#other-off-tomcat"));
+  check("task navigation is locked during the switch", await page.isDisabled('#tomcat-app [data-task-destination="logs"]'));
   const emit = (payload) => page.evaluate((p) => window.__callbacks?.[window.__mockState.progressHandler]?.({ event: "job-progress", id: 1, payload: p }), payload);
   await emit("Copying the new Tomcat next to the current one (Tomcat keeps running)");
   check("progress text follows the job", (await page.textContent("#tomcat-switching-progress")).includes("Copying the new Tomcat"));
-  check("Cancel is available before the point of no return", await page.isVisible("#other-cancel") && await page.isEnabled("#other-cancel"));
+  check("Cancel is available before the point of no return", await page.isVisible("#tomcat-other-cancel") && await page.isEnabled("#tomcat-other-cancel"));
   check("no point-of-no-return note yet", await page.isHidden("#tomcat-switching-ponr"));
   await emit("Stopping the Tomcat9 service");
-  check("Cancel is disabled past the point of no return", await page.isDisabled("#other-cancel"));
+  check("Cancel is disabled past the point of no return", await page.isDisabled("#tomcat-other-cancel"));
   check("the point of no return is said in words", (await page.textContent("#tomcat-switching-ponr")).includes("Past the point where it can be cancelled"));
   await page.evaluate(() => (window.__mockState.releaseSwitch = true));
   await page.waitForSelector("#tomcat-finish");
@@ -3122,7 +3120,7 @@ async function testTomcatSwitch(browser) {
   await page.waitForFunction(() => window.__mockState.rollbackArgs);
   check("rolling back asks first", (await tomcatDialogs(page)).some((m) => m.includes("Put Tomcat 8.5.96 back?")));
   check("rolling back passes the typed folder", (await page.evaluate(() => window.__mockState.rollbackArgs.typedPath)) === "D:\\xampp");
-  check("Cancel is hidden during a rollback", await page.isHidden("#other-cancel"));
+  check("Cancel is hidden during a rollback", await page.isHidden("#tomcat-other-cancel"));
   await page.evaluate(() => (window.__mockState.releaseRollback = true));
   await page.waitForFunction(() => document.querySelector("#tomcat-finish-heading")?.textContent === "Tomcat 8.5.96 was put back.");
   check("after rolling back the panel says the old Tomcat is back and takes focus", (await focusedId(page)) === "tomcat-finish");
@@ -3233,7 +3231,7 @@ async function testTomcatSwitch(browser) {
   const prompted = await page.evaluate(() =>
     window.__invokeLog.some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Resume Tomcat update?"));
   check("an open Tomcat update is offered on launch", prompted);
-  check("the launch prompt opens the Recover panel", await page.isVisible("#other-app") && await page.isVisible("#tomcat-recover-run"));
+  check("the launch prompt opens the Recover panel", await page.isVisible("#tomcat-app") && await page.isVisible("#tomcat-recover-run"));
   await page.close();
 
   page = await newPage({ step: "switched" });
@@ -3394,17 +3392,21 @@ async function testMailpit(browser) {
   // Not set up.
   let page = await newPage({ installed: false });
   await openOther(page);
-  check("test mail opens its own component panel", await page.getAttribute('[data-other-choice="mailpit"]', 'aria-pressed') === 'true' && await page.locator('[data-component="mercury"]').isHidden());
+  check("test mail opens its own component panel", await page.isVisible("#mailpit-app") && await page.isHidden("#mercury-app") && await page.locator("#mailpit-app [data-other-choice]").count() === 0);
   await page.screenshot({ path: ".local-work/v3-mailpit.png", fullPage: true });
   check("test-mail checkbox labels have usable width", await page.locator('#mailpit-php-test').evaluate(el => el.getBoundingClientRect().width < 24 && el.nextElementSibling.getBoundingClientRect().width > 200));
   await page.setViewportSize({ width: 480, height: 800 });
   check("test-mail panel fits a narrow window", await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await page.screenshot({ path: ".local-work/v3-mailpit-narrow.png", fullPage: true });
   await page.setViewportSize({ width: 1100, height: 1000 });
-  await page.locator('[data-other-choice="mercury"]').click();
+  await page.locator('#mailpit-app [data-task-destination="parts"]').click();
+  await page.locator('[data-manage-component="mercury"]').click();
+  await page.waitForSelector('#other-heading-mercury');
   await page.screenshot({ path: ".local-work/v3-mercury.png", fullPage: true });
   check("legacy mail stays separate from test-mail setup", await page.isHidden('#mailpit-body') && await page.isVisible('[data-component="mercury"]'));
-  await page.locator('[data-other-choice="mailpit"]').click();
+  await page.locator('#mercury-app [data-task-destination="parts"]').click();
+  await openOther(page);
+  check("component screens retain unique DOM ids after navigation", await page.evaluate(() => { const ids = [...document.querySelectorAll('[id]')].map(el => el.id); return new Set(ids).size === ids.length; }));
   check("not set up: the block has its heading and says what Mailpit does", (await page.textContent("#other-heading-mailpit-block")) === "Use Mailpit for test mail" && (await page.textContent("#mailpit-intro")).includes("http://127.0.0.1:8025"));
   check("not set up: Set up is the action; no Start, Stop or Remove", await page.isVisible("#mailpit-setup") && (await page.$("#mailpit-start")) === null && (await page.$("#mailpit-remove")) === null);
   check("not set up: auto-rollback is on and the PHP test off by default", await page.isChecked("#mailpit-auto-rollback") && !(await page.isChecked("#mailpit-php-test")));
@@ -3487,7 +3489,7 @@ async function testMailpit(browser) {
   page = await newPage({ installed: false, open: true });
   await page.waitForSelector("#mailpit-recover");
   check("an open change is offered on launch", await page.evaluate(() => window.__invokeLog.some((c) => c.cmd === "plugin:dialog|message" && c.args?.title === "Recover a Mailpit change?")));
-  check("the launch prompt opens the page with Recover", await page.isVisible("#other-app") && await page.isVisible("#mailpit-recover"));
+  check("the launch prompt opens the page with Recover", await page.isVisible("#mailpit-app") && await page.isVisible("#mailpit-recover"));
   check("an open change says what is open", (await page.textContent("#mailpit-open-note")).includes("setting up Mailpit"));
   check("only Recover is offered: no Set up, Start, Update or Remove", (await page.$("#mailpit-setup")) === null && (await page.$("#mailpit-start")) === null && (await page.$("#mailpit-remove")) === null);
   check("Recover is disabled until the folder is typed", await page.isDisabled("#mailpit-recover"));
