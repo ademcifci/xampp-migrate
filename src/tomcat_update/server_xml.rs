@@ -339,19 +339,16 @@ pub struct TestRewrite {
 /// The test copy of `server.xml`: shutdown port and the (first) plain HTTP
 /// connector's port replaced, bound to loopback only; AJP and HTTPS connectors
 /// removed (and further plain HTTP ones, which can't share the port); `<Context>`
-/// elements removed unless `keep_contexts`. Comments are not touched.
-pub fn rewrite_for_test(text: &str, ports: &TestPorts, keep_contexts: bool) -> TestRewrite {
+/// elements removed. Every Host deploys only from test-base folders. Comments are not touched.
+pub fn rewrite_for_test(text: &str, ports: &TestPorts) -> TestRewrite {
     let (mut masked, comments) = mask_comments(text);
     let mut out = TestRewrite::default();
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
 
     if let Some(s) = elements(&masked, "Server").into_iter().next() {
         let tag = s.tag(&masked).to_owned();
-        edits.push((
-            s.start,
-            s.tag_end,
-            set_attr(&tag, "port", &ports.shutdown.to_string()),
-        ));
+        let tag = set_attr(&tag, "port", &ports.shutdown.to_string());
+        edits.push((s.start, s.tag_end, set_attr(&tag, "address", "127.0.0.1")));
     }
     let mut first_http = true;
     for c in elements(&masked, "Connector") {
@@ -373,11 +370,38 @@ pub fn rewrite_for_test(text: &str, ports: &TestPorts, keep_contexts: bool) -> T
             edits.push((c.start, c.end, String::new()));
         }
     }
-    if !keep_contexts {
-        for c in elements(&masked, "Context") {
-            out.removed_contexts += 1;
-            edits.push((c.start, c.end, String::new()));
-        }
+    let hosts = elements(&masked, "Host");
+    let default_host = elements(&masked, "Engine")
+        .first()
+        .and_then(|engine| attr(engine.tag(&masked), "defaultHost"))
+        .unwrap_or_else(|| "localhost".into());
+    let primary = hosts
+        .iter()
+        .position(|host| {
+            attr(host.tag(&masked), "name")
+                .is_some_and(|name| name.eq_ignore_ascii_case(&default_host))
+        })
+        .unwrap_or(0);
+    for (index, host) in hosts.into_iter().enumerate() {
+        let tag = host.tag(&masked);
+        let app_base = if index == primary {
+            "webapps".to_owned()
+        } else {
+            format!("test-webapps-{index}")
+        };
+        let legacy_base = if index == primary {
+            "webapps-javaee".to_owned()
+        } else {
+            format!("test-legacy-{index}")
+        };
+        let tag = set_attr(tag, "appBase", &app_base);
+        let tag = set_attr(&tag, "legacyAppBase", &legacy_base);
+        let tag = set_attr(&tag, "xmlBase", &format!("test-contexts-{index}"));
+        edits.push((host.start, host.tag_end, tag));
+    }
+    for c in elements(&masked, "Context") {
+        out.removed_contexts += 1;
+        edits.push((c.start, c.end, String::new()));
     }
     edits.sort_by_key(|e| std::cmp::Reverse((e.0, e.1)));
     for (start, end, with) in edits {
@@ -552,12 +576,11 @@ mod tests {
                 shutdown: 40001,
                 http: 40002,
             },
-            false,
         );
         assert_eq!(r.removed_ajp, 1);
         assert_eq!(r.removed_https, 1);
         assert_eq!(r.http_connectors, 1);
-        assert!(r.text.contains("<Server port=\"40001\""));
+        assert!(r.text.contains("port=\"40001\""));
         assert!(r.text.contains("port=\"40002\""));
         assert!(r.text.contains("address=\"127.0.0.1\""));
         assert!(!r.text.contains("8009\" secretRequired"));
@@ -569,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn test_copy_drops_contexts_unless_kept() {
+    fn test_copy_drops_contexts() {
         let src = STOCK_9.replace(
             "<Valve ",
             "<Context path=\"/a\" docBase=\"C:/a\"><Resource name=\"jdbc/x\"/></Context><Valve ",
@@ -578,11 +601,43 @@ mod tests {
             shutdown: 1,
             http: 2,
         };
-        let r = rewrite_for_test(&src, &ports, false);
+        let r = rewrite_for_test(&src, &ports);
         assert_eq!(r.removed_contexts, 1);
         assert!(!r.text.contains("docBase"));
-        let r = rewrite_for_test(&src, &ports, true);
-        assert!(r.text.contains("docBase"));
+    }
+
+    #[test]
+    fn test_base_targets_default_host_even_when_it_is_not_first() {
+        let src = STOCK_9.replace(
+            "<Host name=\"localhost\"",
+            "<Host name=\"other\" appBase=\"C:/live\"/>\n<Host name=\"localhost\"",
+        );
+        let rewritten = rewrite_for_test(
+            &src,
+            &TestPorts {
+                shutdown: 1,
+                http: 2,
+            },
+        );
+        let (masked, _) = mask_comments(&rewritten.text);
+        let hosts = elements(&masked, "Host");
+        assert_eq!(
+            attr(hosts[0].tag(&masked), "appBase").as_deref(),
+            Some("test-webapps-0")
+        );
+        assert_eq!(
+            attr(hosts[1].tag(&masked), "appBase").as_deref(),
+            Some("webapps")
+        );
+        assert_eq!(
+            attr(hosts[1].tag(&masked), "legacyAppBase").as_deref(),
+            Some("webapps-javaee")
+        );
+        let server = elements(&masked, "Server");
+        assert_eq!(
+            attr(server[0].tag(&masked), "address").as_deref(),
+            Some("127.0.0.1")
+        );
     }
 
     #[test]

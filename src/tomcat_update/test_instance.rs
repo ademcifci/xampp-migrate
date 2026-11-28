@@ -156,8 +156,7 @@ pub fn bootstrap_command(
     cmd
 }
 
-/// Builds the test base: the prepared `conf\` (without the per-app context
-/// descriptors unless own apps are deployed), the stock ROOT, empty `logs`,
+/// Builds the test base: top-level configuration files, the stock ROOT, empty `logs`,
 /// `temp` and `work`, and, when asked for, the own apps. Returns what the
 /// `server.xml` rewrite did.
 pub fn build_base(ctx: &TestContext, ports: &TestPorts) -> Result<server_xml::TestRewrite> {
@@ -174,9 +173,10 @@ pub fn build_base(ctx: &TestContext, ports: &TestPorts) -> Result<server_xml::Te
         crate::jobs::check_cancelled()?;
         let entry = entry?;
         let name = entry.file_name();
-        // Context descriptors (`conf\Catalina\localhost\*.xml`) can point at
-        // an own app anywhere on the disk.
-        if !ctx.deploy_own_apps && name.to_string_lossy().eq_ignore_ascii_case("Catalina") {
+        // Engine/host context descriptors and the default context may point
+        // to live deployments; the test uses only the explicit app copies.
+        if entry.file_type()?.is_dir() || name.to_string_lossy().eq_ignore_ascii_case("context.xml")
+        {
             continue;
         }
         crate::php_update::prepare::copy_tree(&entry.path(), &conf_to.join(&name))?;
@@ -184,7 +184,7 @@ pub fn build_base(ctx: &TestContext, ports: &TestPorts) -> Result<server_xml::Te
     let server = conf_to.join("server.xml");
     let text = std::fs::read_to_string(&server)
         .map_err(|e| MigrateError::Other(format!("couldn't read {}: {e}", server.display())))?;
-    let rewrite = server_xml::rewrite_for_test(&text, ports, ctx.deploy_own_apps);
+    let rewrite = server_xml::rewrite_for_test(&text, ports);
     std::fs::write(&server, &rewrite.text)?;
 
     crate::php_update::prepare::copy_tree(ctx.stock_root, &ctx.base.join("webapps").join("ROOT"))?;
@@ -603,7 +603,24 @@ mod tests {
         let work = temp("base");
         let home = work.join("home");
         std::fs::create_dir_all(home.join("conf").join("Catalina").join("localhost")).unwrap();
-        std::fs::write(home.join("conf").join("server.xml"), STOCK_9).unwrap();
+        let external = work.join("external-live");
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(external.join("ROOT.war"), b"live application").unwrap();
+        let custom = STOCK_9
+            .replace(
+                "appBase=\"webapps\"",
+                &format!(
+                    "appBase=\"{}\" legacyAppBase=\"{}\" xmlBase=\"{}\"",
+                    external.display(),
+                    external.display(),
+                    external.display()
+                ),
+            )
+            .replace(
+                "<Valve ",
+                "<Context path=\"/external\" docBase=\"C:/live\"/><Valve ",
+            );
+        std::fs::write(home.join("conf").join("server.xml"), &custom).unwrap();
         std::fs::write(home.join("conf").join("web.xml"), "<web-app/>").unwrap();
         std::fs::write(
             home.join("conf")
@@ -642,6 +659,11 @@ mod tests {
         build_base(&ctx, &ports).unwrap();
         let server = std::fs::read_to_string(ctx.base.join("conf").join("server.xml")).unwrap();
         assert!(server.contains("port=\"30001\"") && server.contains("port=\"30002\""));
+        assert!(server.contains("appBase=\"webapps\""));
+        assert!(server.contains("legacyAppBase=\"webapps-javaee\""));
+        assert!(server.contains("xmlBase=\"test-contexts-0\""));
+        assert!(!server.contains(&external.display().to_string()));
+        assert!(!server.contains("docBase"));
         assert!(!ctx.base.join("conf").join("Catalina").exists());
         assert_eq!(
             std::fs::read_to_string(ctx.base.join("webapps/ROOT/index.jsp")).unwrap(),
@@ -651,7 +673,7 @@ mod tests {
         // Production's prepared copy is unchanged.
         assert_eq!(
             std::fs::read_to_string(home.join("conf").join("server.xml")).unwrap(),
-            STOCK_9
+            custom
         );
 
         let ctx2 = TestContext {
@@ -659,7 +681,15 @@ mod tests {
             ..ctx
         };
         build_base(&ctx2, &ports).unwrap();
-        assert!(ctx2.base.join("conf/Catalina/localhost/blog.xml").exists());
+        // Descriptors are not consulted: their docBase can point at production.
+        let rewritten = std::fs::read_to_string(ctx2.base.join("conf/server.xml")).unwrap();
+        assert!(rewritten.contains("xmlBase=\"test-contexts-0\""));
+        assert!(!rewritten.contains(&external.display().to_string()));
+        assert!(!rewritten.contains("docBase"));
+        assert_eq!(
+            std::fs::read(external.join("ROOT.war")).unwrap(),
+            b"live application"
+        );
         assert_eq!(
             std::fs::read_to_string(ctx2.base.join("webapps/blog/index.jsp")).unwrap(),
             "mine"
