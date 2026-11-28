@@ -17,7 +17,7 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] CLI list/show implemented
 - [x] Desktop exact-file session approval implemented
 - [x] Full filtered clipboard copy with coverage implemented
-- [ ] UTF-8 text/JSON file export implemented
+- [x] UTF-8 text/JSON file export implemented
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
@@ -38,9 +38,9 @@ Legacy text remains unknown; Toolbox JSON exposes recognized fields only.
 File coverage records scanned bytes, offsets, encoding assumptions and gaps.
 The development CLI exposes `logs list` and `logs show`, using the shared snapshot
 and query implementation. JSON streams every matching retained entry with one
-copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). UTF-8 text/JSON
-file export and runtime override checks remain pending. Full filtered clipboard
-copy is implemented.
+copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). Full filtered
+clipboard copy and UTF-8 text/JSON file export are implemented. Runtime override
+checks remain pending.
 Shared snapshots now deduplicate file identities and retain at most 8,000 entries
 or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
 budget and expose per-source/file status, aliases and gaps. Once retention fills,
@@ -176,8 +176,37 @@ partial result. Leaving/changing the view discards pending responses. Clipboard
 denial is reported without reopening the session. Contents bypass diagnostics.
 The copy warns that history is incomplete and operational details may be private.
 
-UTF-8 text/JSON file export and runtime checks remain pending. CLI follow remains
-outside 3.2.
+Export text and Export JSON now serialize the full filtered retained result at
+the displayed revision. Text reuses the clipboard formatter; JSON shares the
+CLI serializer and includes records, filters, revision/query time, counts,
+timeline, coverage and an incomplete-history/privacy notice. Approval references
+are omitted. Each desktop export has a separate 16 MiB serialized-output cap,
+including JSON escaping; overflow writes nothing and requires narrower filters.
+
+The backend opens a native Save dialog; browser arguments contain no write path.
+An existing destination requires explicit Replace confirmation. Destinations
+must be local regular files in existing directories without reparse redirects,
+network paths or alternate streams. The selected parent identity and existing
+file identity/length/modified time are rechecked before writing. Current bounded
+discovery (including unselected sources and missing configured destinations)
+and retained file reports protect known source paths and hard-link identities.
+Logs are never copied as backup. The existing private atomic writer restricts
+the temporary file before writing and syncs it; a same-volume native move publishes
+the result. An initially absent destination uses no-replace semantics, so an
+arriving file cannot be overwritten. Parent/ancestor guards and the shared handle
+budget cover the write. Source protection follows bounded configured discovery;
+runtime overrides remain unverified.
+
+Save/Replace dialogs hold no viewer mutex. After confirmation, the host checks
+the session, roots, revision and mutation job again, serializes under the session
+mutex, rechecks source destinations and validates immediately before writing.
+Follow pauses; leaving or changing filters cancels the old session while a dialog
+is outstanding. Stale/error/canceled exports never automatically retry or open
+a replacement session for writing. Errors after a concurrent invalidation can
+arrive after a completed atomic write, so the UI asks the operator to check the
+destination before retrying. Contents and dialog paths bypass diagnostic logging.
+
+Runtime checks remain pending. CLI follow remains outside 3.2.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine

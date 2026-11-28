@@ -40,7 +40,19 @@ Show latest or apply the filters before requesting the copy again. It does not
 silently copy a different revision. Results over 16 MiB fail without changing the
 clipboard; narrow the filters and retry. Empty results still copy their coverage.
 Session approval references are omitted. Logs may contain private operational
-details despite redaction; history remains incomplete. File export is pending.
+details despite redaction; history remains incomplete.
+
+**Export text** and **Export JSON** save the full filtered retained result with
+the same revision and metadata. Text is UTF-8; JSON includes structured records.
+Choose a destination in the native Save dialog. If it exists, confirm **Replace**;
+Cancel writes nothing. Source logs and their hard links cannot be destinations,
+including unselected sources. Changed files/folders, redirected/network paths
+and alternate streams are rejected. Files use the existing private atomic writer.
+The export has a separate 16 MiB output cap, including JSON escaping; narrow the
+filters if needed. Follow pauses and exports never automatically retry. Leaving
+or changing filters during Save cancels the old session. If an error occurs,
+check the chosen destination before retrying; a write may have finished just
+before a concurrent session invalidation.
 
 Hiding pauses polling, returning resumes the cursor, and leaving closes the
 session. Late opens are disposed before a replacement opens. Expiry triggers a
@@ -74,14 +86,13 @@ A file changed during review must be reviewed again. An old confirmation cannot
 approve a replacement session. Sessions allow up to 320 approved paths; Refresh
 sources starts a new session when that limit is reached. Approval labels and log
 contents do not pass through diagnostic command logging. CLI queries continue
-to support exact-file approval. Runtime checks and UTF-8 text/JSON file export
-remain pending.
+to support exact-file approval. Runtime checks remain pending.
 
 ### Development IPC
 
 Development IPC provides `logs_open(selection)`, `logs_query(session, query)`,
-`logs_poll(session)`, `logs_approve(session, approval)`, `logs_copy(session, query)`
-and `logs_close(session)`.
+`logs_poll(session)`, `logs_approve(session, approval)`, `logs_copy(session, query)`,
+`logs_export(session, query, format)` and `logs_close(session)`.
 Selection is `"all"`,
 `{"source":"php-error"}` (with any registered source ID) or
 `{"server":"apache"}` (with a registered server ID). Open returns an
@@ -105,6 +116,16 @@ under the same request mutex, without advancing the dataset, and strips approval
 references from metadata. `copy_limit` rejects the complete result above 16 MiB;
 no partial text is returned. The UI serializes the request with follow, discards
 results after navigation/filter changes and never automatically retries a copy.
+
+`logs_export` accepts `text` or `json` and returns an entry count, or null on
+Save/Replace cancellation. It runs the native dialogs on a blocking worker with
+no viewer lock held, revalidates the session before writing, and never accepts a
+browser destination. Serialization and commit use the session request mutex;
+exports do not reserve the global mutation slot. Static `export` error details
+are `source_file`, `destination` or `output_limit`. Ordinary destination errors
+keep the dataset available for another explicit export. Source checks use the
+bounded discovered catalog and retained file reports; runtime paths remain
+unverified. Paths/contents bypass diagnostic command logging.
 
 Only one request uses the viewer at a time, on a blocking worker. Errors carry
 `code` and optional `detail`, including busy, stale session, expired, stale roots,

@@ -1,9 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use clap::Subcommand;
-use serde::{
-    ser::{SerializeSeq, SerializeStruct},
-    Serialize, Serializer,
-};
+use serde::Serialize;
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
@@ -185,11 +182,7 @@ pub fn run(root: Option<&Path>, work: &Path, command: Commands) -> anyhow::Resul
             if json {
                 serde_json::to_writer(
                     io::stdout().lock(),
-                    &Output {
-                        snapshot: &snapshot,
-                        roots: &roots,
-                        query: &query,
-                    },
+                    &snapshot.filtered_json(&roots, &query),
                 )?;
                 println!();
             } else {
@@ -247,56 +240,6 @@ pub fn run(root: Option<&Path>, work: &Path, command: Commands) -> anyhow::Resul
     }
     io::stdout().flush()?;
     Ok(())
-}
-
-struct Output<'a> {
-    snapshot: &'a Snapshot,
-    roots: &'a Roots,
-    query: &'a Query,
-}
-impl Serialize for Output<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut page = self
-            .snapshot
-            .query(self.roots, self.query)
-            .map_err(serde::ser::Error::custom)?;
-        // Entries are streamed page by page, with one copy of shared metadata.
-        page.entries.clear();
-        let mut object = serializer.serialize_struct("LogSnapshot", 9)?;
-        object.serialize_field("revision", &page.revision)?;
-        object.serialize_field("query_time", &page.query_time)?;
-        object.serialize_field("filters", &page.filters)?;
-        object.serialize_field("matching_entries", &page.matching_entries)?;
-        object.serialize_field("counts", &page.counts)?;
-        object.serialize_field("timeline", &page.timeline)?;
-        object.serialize_field("timeline_clipped", &page.timeline_clipped)?;
-        object.serialize_field("coverage", &page.coverage)?;
-        object.serialize_field("entries", &Entries(self))?;
-        object.end()
-    }
-}
-struct Entries<'a, 'b>(&'a Output<'b>);
-impl Serialize for Entries<'_, '_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(None)?;
-        let mut query = self.0.query.clone();
-        loop {
-            let page = self
-                .0
-                .snapshot
-                .query(self.0.roots, &query)
-                .map_err(serde::ser::Error::custom)?;
-            for entry in &page.entries {
-                sequence.serialize_element(entry)?;
-            }
-            if let Some(offset) = page.next_offset {
-                query.offset = offset;
-            } else {
-                break;
-            }
-        }
-        sequence.end()
-    }
 }
 
 #[cfg(test)]

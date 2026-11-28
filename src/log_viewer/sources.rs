@@ -134,7 +134,7 @@ pub struct SourceFile {
     #[serde(skip)]
     pub candidate: Option<Candidate>,
     #[serde(skip)]
-    discovered_path: PathBuf,
+    pub(super) discovered_path: PathBuf,
 }
 
 #[derive(Debug, Serialize)]

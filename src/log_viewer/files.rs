@@ -172,6 +172,131 @@ impl Candidate {
     }
 }
 
+/// A destination chosen in a native Save dialog, bound to its observed identity.
+#[derive(Debug)]
+pub struct ExportTarget {
+    path: PathBuf,
+    parent: FileIdentity,
+    stamp: Option<ExportStamp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ExportStamp {
+    identity: FileIdentity,
+    length: u64,
+    modified: std::time::SystemTime,
+}
+
+impl ExportTarget {
+    pub fn inspect(path: &Path) -> Result<Self, FileError> {
+        validate_path(path)?;
+        let parent = checked_parent(path.parent().ok_or(FileError::UnsafePath)?)?;
+        let path = parent
+            .path
+            .join(path.file_name().ok_or(FileError::UnsafePath)?);
+        let stamp = export_stamp(&path)?;
+        Ok(Self {
+            path,
+            parent: parent.identity,
+            stamp,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn identity(&self) -> Option<FileIdentity> {
+        self.stamp.map(|stamp| stamp.identity)
+    }
+    pub fn exists(&self) -> bool {
+        self.stamp.is_some()
+    }
+
+    pub fn write_private(&self, bytes: &[u8]) -> Result<(), FileError> {
+        #[cfg(windows)]
+        {
+            // Keep the parent and its ancestors fixed through temp creation and rename.
+            let parent = checked(
+                self.path.parent().ok_or(FileError::UnsafePath)?,
+                true,
+                false,
+            )?;
+            let stamp = export_stamp(&self.path)?;
+            if parent.identity != self.parent || stamp != self.stamp {
+                return Err(FileError::Changed);
+            }
+            let _output = HandlePermit::acquire()?;
+            let staged = parent.path.join(format!(
+                ".xampp-log-export-{:016x}.tmp",
+                rand::random::<u64>()
+            ));
+            let result = (|| {
+                crate::safety_io::atomic_write_private(&staged, bytes).map_err(io_error)?;
+                if export_stamp(&self.path)? != self.stamp {
+                    return Err(FileError::Changed);
+                }
+                // Without REPLACE_EXISTING, an arriving file cannot be overwritten
+                // when the Save dialog selected a previously absent destination.
+                use std::os::windows::ffi::OsStrExt;
+                use windows_sys::Win32::Storage::FileSystem::{
+                    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+                };
+                let from: Vec<u16> = staged.as_os_str().encode_wide().chain(Some(0)).collect();
+                let to: Vec<u16> = self.path.as_os_str().encode_wide().chain(Some(0)).collect();
+                let flags = MOVEFILE_WRITE_THROUGH
+                    | if self.exists() {
+                        MOVEFILE_REPLACE_EXISTING
+                    } else {
+                        0
+                    };
+                if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
+                    return Err(FileError::Unreadable);
+                }
+                Ok(())
+            })();
+            if result.is_err() {
+                let _ = std::fs::remove_file(&staged);
+            }
+            result
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = bytes;
+            Err(FileError::Unsupported)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn export_stamp(path: &Path) -> Result<Option<ExportStamp>, FileError> {
+    match open_path(path, false, false) {
+        Ok(opened) => {
+            let metadata = opened.file.metadata().map_err(io_error)?;
+            Ok(Some(ExportStamp {
+                identity: opened.identity,
+                length: metadata.len(),
+                modified: metadata.modified().map_err(io_error)?,
+            }))
+        }
+        Err(FileError::Missing) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(not(windows))]
+fn export_stamp(_path: &Path) -> Result<Option<ExportStamp>, FileError> {
+    Err(FileError::Unsupported)
+}
+
+#[cfg(windows)]
+fn checked_parent(path: &Path) -> Result<Opened, FileError> {
+    checked(path, true, false)
+}
+#[cfg(not(windows))]
+fn checked_parent(_path: &Path) -> Result<Opened, FileError> {
+    Err(FileError::Unsupported)
+}
+
 /// Session roots are checked without following junctions or symbolic links.
 #[derive(Debug)]
 pub struct Roots {

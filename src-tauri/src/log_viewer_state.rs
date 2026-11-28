@@ -9,8 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 use xampp_toolbox::log_viewer::{
-    files::{AuthorizedFile, FileError, HandleBudget, Roots},
-    snapshot::{Copied, LiveSnapshot, Page, PollSummary, Query, QueryError, Selection},
+    files::{AuthorizedFile, ExportTarget, FileError, HandleBudget, Roots},
+    snapshot::{
+        Copied, ExportError, ExportFormat, LiveSnapshot, Page, PollSummary, Query, QueryError,
+        Selection,
+    },
     sources,
 };
 
@@ -34,6 +37,7 @@ pub(crate) enum ViewerError {
     NoRoot,
     File(FileError),
     Query(QueryError),
+    Export(ExportError),
 }
 
 #[derive(Serialize)]
@@ -179,7 +183,9 @@ impl Viewer {
             result
         })();
         // Invalid queries and stale approvals can be reviewed without losing the dataset.
-        if result.is_err() && !matches!(&result, Err(ViewerError::Query(_))) {
+        if result.is_err()
+            && !matches!(&result, Err(ViewerError::Query(_) | ViewerError::Export(_)))
+        {
             guard.take();
             self.active
                 .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire)
@@ -217,6 +223,65 @@ impl Viewer {
                 .snapshot()
                 .copy_filtered(&session.roots, &query)
                 .map_err(ViewerError::Query)
+        })
+    }
+
+    pub fn export_target(
+        &self,
+        id: &str,
+        selected: SelectedRoots,
+        query: &Query,
+        path: &std::path::Path,
+        validate: impl Fn() -> Result<(), ViewerError>,
+    ) -> Result<ExportTarget, ViewerError> {
+        self.request(id, selected, validate, |session| {
+            session
+                .dataset
+                .snapshot()
+                .query(&session.roots, query)
+                .map_err(ViewerError::Query)?;
+            let catalog = sources::discover(&session.roots);
+            session
+                .dataset
+                .snapshot()
+                .export_target(path, &catalog)
+                .map_err(ViewerError::Export)
+        })
+    }
+
+    pub fn export(
+        &self,
+        id: &str,
+        selected: SelectedRoots,
+        query: &Query,
+        format: ExportFormat,
+        target: &ExportTarget,
+        validate: impl Fn() -> Result<(), ViewerError>,
+    ) -> Result<usize, ViewerError> {
+        self.request(id, selected, &validate, |session| {
+            let copied = session
+                .dataset
+                .snapshot()
+                .export_filtered(&session.roots, query, format)
+                .map_err(|error| {
+                    if error == QueryError::CopyLimit {
+                        ViewerError::Export(ExportError::OutputLimit)
+                    } else {
+                        ViewerError::Query(error)
+                    }
+                })?;
+            let catalog = sources::discover(&session.roots);
+            session
+                .dataset
+                .snapshot()
+                .export_target(target.path(), &catalog)
+                .map_err(ViewerError::Export)?;
+            // A root change, close or reserved job during serialization cancels the write.
+            self.check(session.id, &validate)?;
+            target
+                .write_private(copied.text.as_bytes())
+                .map_err(|_| ViewerError::Export(ExportError::Destination))?;
+            Ok(copied.entries)
         })
     }
 

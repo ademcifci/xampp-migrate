@@ -71,7 +71,7 @@ impl Snapshot {
     }
 }
 
-struct BoundedText(Vec<u8>);
+pub(super) struct BoundedText(pub(super) Vec<u8>);
 impl Write for BoundedText {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > COPY_BYTES.saturating_sub(self.0.len()) {

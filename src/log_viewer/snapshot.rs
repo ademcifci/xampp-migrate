@@ -23,8 +23,10 @@ const TIMELINE_HOURS: i64 = 168;
 static REVISION: AtomicU64 = AtomicU64::new(1);
 
 mod copy;
+mod export;
 mod live;
 pub use copy::Copied;
+pub use export::{ExportError, ExportFormat};
 pub use live::{LiveSnapshot, PollSummary};
 
 #[derive(Debug, Clone, Copy, Deserialize)]

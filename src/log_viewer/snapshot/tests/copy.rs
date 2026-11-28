@@ -60,6 +60,37 @@ fn filtered_copy_spans_pages_with_one_revision_and_redacted_metadata() {
     assert_eq!(metadata["coverage"]["history_complete"], false);
     assert_eq!(metadata["coverage"]["retained_entries"], 650);
     assert!(metadata["entries"].as_array().unwrap().is_empty());
+    let json = snapshot
+        .export_filtered(&roots, &query, ExportFormat::Json)
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&json.text).unwrap();
+    assert_eq!(json["entries"].as_array().unwrap().len(), 450);
+    for key in [
+        "revision",
+        "query_time",
+        "filters",
+        "matching_entries",
+        "counts",
+        "timeline",
+        "coverage",
+    ] {
+        assert_eq!(json[key], metadata[key], "{key}");
+    }
+    let ids: std::collections::HashSet<_> = json["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 450);
+    assert!(!json.to_string().contains("copy-secret-123"));
+    assert_eq!(
+        snapshot
+            .export_filtered(&roots, &query, ExportFormat::Text)
+            .unwrap()
+            .text,
+        copied.text
+    );
     query.revision += 1;
     assert_eq!(
         snapshot.copy_filtered(&roots, &query).unwrap_err(),
@@ -100,4 +131,9 @@ fn filtered_copy_omits_session_approval_capabilities() {
     assert!(!copied.text.contains(reference));
     assert!(!copied.text.contains("private unapproved contents"));
     assert!(copied.text.contains("approval_required"));
+    let json = snapshot
+        .export_filtered(&roots, &query, ExportFormat::Json)
+        .unwrap();
+    assert!(!json.text.contains(reference));
+    assert!(!json.text.contains("private unapproved contents"));
 }

@@ -24,8 +24,9 @@ implemented in the library. The development Logs page adds filters, counts,
 timeline, paging, copy and visibility-aware follow from Servers. Follow discovers
 new log files about every five seconds without replacing the view's dataset.
 External files support exact-file approval for the current viewer session.
-Copy filtered copies all matching retained entries with filters and coverage.
-Runtime checks and UTF-8 text/JSON file export are pending. The 3.1 installers
+Copy filtered and UTF-8 text/JSON export include all matching retained entries
+with filters and coverage. Exports use the native Save dialog and protect source
+logs from replacement. Runtime checks remain pending. The 3.1 installers
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 
 ## Requirements

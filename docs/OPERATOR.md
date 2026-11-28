@@ -28,8 +28,14 @@ sources** for a fresh capture. For an external candidate, expand **Sources, file
 and coverage**, choose **Review external file** and confirm **Read file** after
 reviewing its source and path label. This approves only that exact file for the
 current session; replacements and siblings need their own approval. Closing,
-refreshing, expiry or a folder/job change clears grants. Runtime checks and UTF-8
-text/JSON file export remain pending. See [GUI usage](GUI.md#logs-32-development),
+refreshing, expiry or a folder/job change clears grants. **Export text** and
+**Export JSON** save all matching retained entries with filters and coverage using
+the native Save dialog and private file writing. Confirm Replace for existing
+files; source logs and their hard links cannot be destinations. Each export is
+limited to 16 MiB, including JSON escaping. Follow pauses, and stale results or
+failed exports require another explicit request. Check the chosen destination
+after an error before retrying. Runtime checks remain pending.
+See [GUI usage](GUI.md#logs-32-development),
 [progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
 
 ## Supported installs

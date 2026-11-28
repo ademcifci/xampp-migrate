@@ -89,7 +89,15 @@ siblings need a separate review. Closing, refreshing, expiry or folder/job
 invalidation clears grants; they are not saved or logged. A changed/expired
 confirmation cannot silently approve a new file or session. Read/page budgets
 continue to apply after approval. Sessions allow up to 320 approved paths.
-Service/runtime overrides and UTF-8 text/JSON file export remain pending;
+Export text/JSON saves the full filtered retained result through a native Save
+dialog, with explicit Replace confirmation for an existing destination. Source
+paths and hard-link identities are refused, including unselected discovered
+sources. Changed or unsafe destinations are rejected. Files use the existing
+private atomic writer, with a separate 16 MiB output cap; JSON escaping counts.
+Export pauses follow and rechecks the session/revision before writing. It never
+automatically retries; check the chosen destination after an error. Dialog paths
+and contents bypass diagnostic logging. JSON uses the same serializer as CLI.
+Service/runtime overrides remain pending;
 Refresh sources performs a new bounded capture and requires fresh file approvals.
 See [GUI usage](GUI.md#logs-32-development).
 Continue using the existing session files and bounded failure excerpts

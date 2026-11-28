@@ -11,9 +11,18 @@ async function logsMock(cmd, args, state) {
   if (cmd === "servers_snapshot") return { root: "D:\\fixture", elevated: false, rows: [{ id: "apache", name: "Apache", version: "2.4", status: "Running", how: "Service", pids: [7], ports: [], can_start: false, can_stop: true, can_restart: true, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null }] };
   if (cmd === "servers_action") return { outcomes: [{ id: "apache", success: false, message: "Failed fixture log tail" }] };
   if (cmd === "logs_close") { state.closed.push(args.session); return true; }
-  if (!["logs_open", "logs_query", "logs_poll", "logs_approve", "logs_copy"].includes(cmd)) return null;
+  if (!["logs_open", "logs_query", "logs_poll", "logs_approve", "logs_copy", "logs_export"].includes(cmd)) return null;
   state.concurrent++; state.maximum = Math.max(state.maximum, state.concurrent);
   try {
+    if (cmd === "logs_export") {
+      (state.exportRequests ||= []).push(args);
+      if (state.holdExport) await new Promise(resolve => { window.__releaseExport = resolve; });
+      if (state.closed.includes(args.session)) throw { code: "stale_session" };
+      if (state.exportError) { const error = state.exportError; state.exportError = null; throw error; }
+      if (!state.exportConfirmed) return null;
+      (state.exports ||= []).push(args);
+      return 3;
+    }
     if (cmd === "logs_copy") {
       (state.copyRequests ||= []).push(args);
       if (state.holdCopy) await new Promise(resolve => { window.__releaseLogCopy = resolve; });
@@ -154,6 +163,47 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   await race.close();
   await testExternalApproval(browser, url, withMockedTauri, check);
   await testFilteredCopy(browser, url, withMockedTauri, check);
+  await testExport(browser, url, withMockedTauri, check);
+}
+
+async function testExport(browser, url, withMockedTauri, check) {
+  console.log("Logs: text/JSON export, native cancellation and stale operations");
+  const page = await browser.newPage();
+  await withMockedTauri(page, logsMock, { opens: 0, polls: 0, queries: 0, revision: 1, closed: [], concurrent: 0, maximum: 0 });
+  await page.goto(url, { waitUntil: "networkidle" }); await page.click("#mode-servers"); await page.click("#servers-logs"); await page.waitForSelector("#logs-entries tr");
+  await page.click("#logs-export-text"); await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("Export canceled"));
+  check("canceling native export writes nothing and pauses follow", !await page.isChecked("#logs-follow") && await page.evaluate(() => !(window.__mockState.exports || []).length));
+  await page.evaluate(() => { window.__mockState.exportConfirmed = true; });
+  await page.click("#logs-export-json"); await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("3 matching retained entries exported"));
+  check("export sends the displayed revision and JSON format without a browser path", await page.evaluate(() => { const args = window.__mockState.exportRequests.at(-1); return args.query.revision === 1 && args.query.offset === 0 && args.format === "json" && JSON.stringify(Object.keys(args).sort()) === JSON.stringify(["format", "query", "session"]); }));
+  await page.click("#logs-next"); await page.waitForFunction(() => document.querySelector("#logs-entries").textContent.includes("unknown time fixture"));
+  await page.click("#logs-export-text"); await page.waitForFunction(() => window.__mockState.exports.length === 2);
+  check("text export from later pages still requests the full filtered result", await page.evaluate(() => window.__mockState.exports[1].format === "text" && window.__mockState.exports[1].query.offset === 0));
+  for (const [code, detail, message] of [["export", "source_file", "source log"], ["export", "destination", "destination is unsafe"], ["export", "output_limit", "exceeds 16 MiB"], ["query", "stale_revision", "displayed revision changed"]]) {
+    await page.evaluate(error => { window.__mockState.exportError = error; }, { code, detail });
+    await page.click("#logs-export-json"); await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("Export did not complete"));
+    check(`${detail} is explicit and never automatically retried`, (await page.textContent("#logs-status")).includes(message) && await page.evaluate(() => window.__mockState.exports.length === 2));
+  }
+  await page.evaluate(() => { window.__mockState.holdExport = true; });
+  await page.click("#logs-export-json"); await page.waitForFunction(() => !!window.__releaseExport);
+  const before = await page.evaluate(() => window.__mockState.exportRequests.length);
+  await page.evaluate(() => document.querySelector("#logs-export-text").click());
+  await page.waitForTimeout(1100);
+  check("export prevents duplicate requests and keeps follow paused", await page.evaluate(count => window.__mockState.exportRequests.length === count, before) && !await page.isChecked("#logs-follow"));
+  await page.click("#logs-back"); await page.click("#servers-logs");
+  await page.evaluate(() => { window.__mockState.holdExport = false; window.__releaseExport(); });
+  await page.waitForFunction(() => window.__mockState.opens === 2);
+  check("leaving during Save cannot write from the old session", await page.evaluate(() => window.__mockState.exports.length === 2 && window.__mockState.closed.includes("session-1")));
+  await page.waitForSelector("#logs-entries tr"); await page.uncheck("#logs-follow");
+  await page.evaluate(() => { window.__mockState.holdExport = true; });
+  await page.click("#logs-export-json"); await page.waitForFunction(() => window.__mockState.exportRequests.length === 9);
+  await page.fill("#logs-text", "Apache"); await page.locator("#logs-filters button[type=submit]").click();
+  await page.waitForFunction(() => window.__mockState.closed.includes("session-2"));
+  await page.evaluate(() => { window.__mockState.holdExport = false; window.__releaseExport(); });
+  await page.waitForFunction(() => window.__mockState.opens === 3);
+  check("changing filters during export cancels its session before writing", await page.evaluate(() => window.__mockState.exports.length === 2));
+  check("export stays serialized and bypasses diagnostic logging", await page.evaluate(() => window.__mockState.maximum === 1 && !(window.__diagnosticEvents || []).some(event => event.operation === "logs_export")));
+  await page.close();
 }
 
 async function testFilteredCopy(browser, url, withMockedTauri, check) {

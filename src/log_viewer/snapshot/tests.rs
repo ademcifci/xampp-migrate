@@ -3,6 +3,7 @@ use super::*;
 mod approvals;
 mod copy;
 mod discovery;
+mod export;
 
 struct Fixture(PathBuf);
 impl Fixture {

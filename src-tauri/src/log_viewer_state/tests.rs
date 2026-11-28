@@ -41,6 +41,171 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn export_writes_one_revision_and_preserves_the_session_on_destination_errors() {
+    let fixture = Fixture::new();
+    let viewer = Viewer::default();
+    let opened = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    let query = Query::new(opened.page.revision);
+    let path = fixture.0.join("export.json");
+    let target = viewer
+        .export_target(
+            &opened.session,
+            fixture.selected(),
+            &query,
+            &path,
+            || Ok(()),
+        )
+        .unwrap();
+    assert!(!path.exists());
+    let count = viewer
+        .export(
+            &opened.session,
+            fixture.selected(),
+            &query,
+            ExportFormat::Json,
+            &target,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+    let exported: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(exported["revision"], query.revision);
+    assert_eq!(exported["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        viewer
+            .export(
+                &opened.session,
+                fixture.selected(),
+                &query,
+                ExportFormat::Text,
+                &target,
+                || Ok(())
+            )
+            .unwrap_err(),
+        ViewerError::Export(ExportError::Destination)
+    );
+    assert!(viewer
+        .query(
+            &opened.session,
+            fixture.selected(),
+            query.clone(),
+            || Ok(())
+        )
+        .is_ok());
+    let source = fixture.0.join("install/php/error.log");
+    assert_eq!(
+        viewer
+            .export_target(&opened.session, fixture.selected(), &query, &source, || Ok(
+                ()
+            ))
+            .unwrap_err(),
+        ViewerError::Export(ExportError::SourceFile)
+    );
+    let target = viewer
+        .export_target(
+            &opened.session,
+            fixture.selected(),
+            &query,
+            &path,
+            || Ok(()),
+        )
+        .unwrap();
+    viewer
+        .poll(&opened.session, fixture.selected(), || Ok(()))
+        .unwrap();
+    assert_eq!(
+        viewer
+            .export(
+                &opened.session,
+                fixture.selected(),
+                &query,
+                ExportFormat::Json,
+                &target,
+                || Ok(())
+            )
+            .unwrap_err(),
+        ViewerError::Query(QueryError::StaleRevision)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap(),
+        exported
+    );
+}
+
+#[test]
+fn close_or_job_change_before_export_commit_leaves_the_destination_absent() {
+    use std::sync::atomic::AtomicUsize;
+    let fixture = Fixture::new();
+    let viewer = Viewer::default();
+    let opened = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    let query = Query::new(opened.page.revision);
+    let path = fixture.0.join("export.txt");
+    let target = viewer
+        .export_target(
+            &opened.session,
+            fixture.selected(),
+            &query,
+            &path,
+            || Ok(()),
+        )
+        .unwrap();
+    let validations = AtomicUsize::new(0);
+    let result = viewer.export(
+        &opened.session,
+        fixture.selected(),
+        &query,
+        ExportFormat::Text,
+        &target,
+        || {
+            if validations.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(())
+            } else {
+                Err(ViewerError::Busy)
+            }
+        },
+    );
+    assert_eq!(result.unwrap_err(), ViewerError::Busy);
+    assert!(!path.exists());
+    assert_eq!(
+        viewer
+            .export(
+                &opened.session,
+                fixture.selected(),
+                &query,
+                ExportFormat::Text,
+                &target,
+                || Ok(())
+            )
+            .unwrap_err(),
+        ViewerError::StaleSession
+    );
+    let opened = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    let query = Query::new(opened.page.revision);
+    viewer.close(&opened.session);
+    assert_eq!(
+        viewer
+            .export(
+                &opened.session,
+                fixture.selected(),
+                &query,
+                ExportFormat::Text,
+                &target,
+                || Ok(())
+            )
+            .unwrap_err(),
+        ViewerError::StaleSession
+    );
+    assert!(!path.exists());
+}
+
+#[test]
 fn filtered_copy_uses_the_current_session_without_advancing_or_reopening_it() {
     let fixture = Fixture::new();
     let viewer = Viewer::default();
