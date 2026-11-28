@@ -53,6 +53,10 @@
             </p>
             <button type="button" id="mode-parts" class="secondary">Update part of XAMPP</button>
           </li>
+          <li class="card mode-choice">
+            <h3>Servers</h3><p>See and control the servers in your XAMPP folder.</p>
+            <button type="button" id="mode-servers" class="secondary">Servers</button>
+          </li>
           <li class="card mode-choice" id="mode-other-card" hidden>
             <h3>Update other components</h3>
             <p id="mode-other-text">
@@ -104,12 +108,26 @@
       </main>
     </div>
 
+    <div class="app" id="servers-app" hidden>
+      <header class="app-header"><div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Servers</p></div><button type="button" id="servers-back" class="secondary">Back</button></header>
+      <main id="servers-main" class="mode-main">
+        <h2 id="servers-title" class="page-title" tabindex="-1">Servers</h2>
+        <p id="servers-root"></p><p id="servers-elevation"></p>
+        <button type="button" id="servers-relaunch" class="secondary" hidden>Restart as administrator</button>
+        <p id="servers-status" role="status" aria-live="polite"></p>
+        <div id="servers-job" role="status" hidden><span id="servers-progress"></span> <button type="button" id="servers-cancel">Cancel</button></div>
+        <div class="component-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all">Stop all</button></div>
+        <div id="servers-list"></div>
+      </main>
+    </div>
+
     <div class="app narrow-app" id="parts-app" hidden>
       <header class="app-header">
         <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Update part of XAMPP</p></div>
         <button type="button" id="parts-back" class="secondary">Back</button>
       </header>
       <main id="parts-main" class="mode-main">
+        <button type="button" class="secondary servers-link">Servers</button>
         <h2 id="parts-title" class="page-title" tabindex="-1">Which part do you want to update?</h2>
         <p id="parts-status" role="status">Reading installed versions…</p>
         <ul class="mode-choices">
@@ -141,6 +159,7 @@
         <button type="button" id="mariadb-change-mode" class="secondary">Change mode</button>
       </header>
       <main id="mariadb-main" class="auto-main">
+        <button type="button" class="secondary servers-link">Servers</button>
         <section class="card auto-card" aria-labelledby="mariadb-title">
           <h2 id="mariadb-title" class="page-title" tabindex="-1">Check MariaDB</h2>
 
@@ -329,6 +348,7 @@
         <button type="button" id="phpmyadmin-change-mode" class="secondary">Change mode</button>
       </header>
       <main id="phpmyadmin-main" class="auto-main">
+        <button type="button" class="secondary servers-link">Servers</button>
         <section class="card auto-card" aria-labelledby="phpmyadmin-title">
           <h2 id="phpmyadmin-title" class="page-title" tabindex="-1">Check phpMyAdmin</h2>
 
@@ -934,6 +954,7 @@
       </header>
 
       <main id="other-main" class="auto-main">
+        <button type="button" class="secondary servers-link">Servers</button>
         <section class="card auto-card" aria-labelledby="other-title">
           <h2 id="other-title" class="page-title" tabindex="-1">Update other components</h2>
 
@@ -982,6 +1003,7 @@
       </header>
 
       <main id="php-main" class="auto-main">
+        <button type="button" class="secondary servers-link">Servers</button>
         <section class="card auto-card" aria-labelledby="php-title">
           <h2 id="php-title" class="page-title" tabindex="-1">Check PHP</h2>
 

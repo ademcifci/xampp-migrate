@@ -40,6 +40,18 @@ pub trait ProcessControl {
     /// Starts `exe` so it keeps running after this app closes, with its
     /// output discarded. `args` are passed one by one.
     fn start_detached(&self, exe: &Path, args: &[String], cwd: &Path) -> Result<Started>;
+    /// Start Java without inherited JVM option injection variables.
+    fn start_detached_clean_java(
+        &self,
+        exe: &Path,
+        args: &[String],
+        cwd: &Path,
+    ) -> Result<Started> {
+        let _ = (exe, args, cwd);
+        Err(MigrateError::GateBlocked(
+            "This process controller cannot start Java with a clean environment.".into(),
+        ))
+    }
     /// Every running program whose image path is exactly `exe`.
     fn find(&self, exe: &Path) -> Result<Vec<Running>>;
     /// Find processes for a consistent database copy, refusing unreadable identities.
@@ -148,8 +160,14 @@ impl Drop for StdHandlesNotInheritable {
 /// The real thing.
 pub struct LiveProcesses;
 
-impl ProcessControl for LiveProcesses {
-    fn start_detached(&self, exe: &Path, args: &[String], cwd: &Path) -> Result<Started> {
+impl LiveProcesses {
+    fn spawn_detached(
+        &self,
+        exe: &Path,
+        args: &[String],
+        cwd: &Path,
+        clean_java: bool,
+    ) -> Result<Started> {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -171,7 +189,20 @@ impl ProcessControl for LiveProcesses {
             let spawn = |flags: u32| {
                 // Not `platform::command`: that adds the console group
                 // flags, and this program must not share this app's console.
-                std::process::Command::new(exe)
+                let mut command = std::process::Command::new(exe);
+                if clean_java {
+                    for key in [
+                        "JAVA_TOOL_OPTIONS",
+                        "_JAVA_OPTIONS",
+                        "JDK_JAVA_OPTIONS",
+                        "CLASSPATH",
+                        "CATALINA_OPTS",
+                        "JAVA_OPTS",
+                    ] {
+                        command.env_remove(key);
+                    }
+                }
+                command
                     .args(args)
                     .current_dir(cwd)
                     .stdin(Stdio::null())
@@ -209,11 +240,25 @@ impl ProcessControl for LiveProcesses {
         }
         #[cfg(not(windows))]
         {
-            let _ = (exe, args, cwd);
+            let _ = (exe, args, cwd, clean_java);
             Err(MigrateError::Other(
                 "starting a detached program needs Windows".into(),
             ))
         }
+    }
+}
+
+impl ProcessControl for LiveProcesses {
+    fn start_detached(&self, exe: &Path, args: &[String], cwd: &Path) -> Result<Started> {
+        self.spawn_detached(exe, args, cwd, false)
+    }
+    fn start_detached_clean_java(
+        &self,
+        exe: &Path,
+        args: &[String],
+        cwd: &Path,
+    ) -> Result<Started> {
+        self.spawn_detached(exe, args, cwd, true)
     }
 
     fn find(&self, exe: &Path) -> Result<Vec<Running>> {

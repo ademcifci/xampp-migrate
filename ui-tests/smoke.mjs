@@ -3282,6 +3282,62 @@ async function mailpitMock(cmd, args, state) {
   }
 }
 
+async function testServers(browser) {
+  console.log("Servers: status, actions and refresh");
+  const page = await browser.newPage();
+  await withMockedTauri(page, async (cmd, args, state) => {
+    if (cmd === "servers_snapshot") {
+      state.reads++; if (state.fail) throw new Error("read failed"); state.concurrent++; state.max = Math.max(state.max, state.concurrent);
+      if (state.hold) await new Promise(resolve => { window.__releaseServers = resolve; });
+      state.concurrent--;
+      return { root: "D:\\fixture", elevated: false, rows: [
+        { id: "apache", name: "Apache", version: null, status: "Unknown", how: "Windows service", pids: [], ports: [{port: 80, holder: "Other PID 7"}], can_start: true, can_stop: false, can_restart: false, needs_admin_start: true, needs_admin_stop: true, needs_admin_restart: true, stop_needs_password: false, reason: "Not available" },
+        { id: "mariadb", name: "MariaDB", version: "11.4", status: "Running", how: "Control Panel", pids: [42], ports: [{port: 3306, holder: null}], can_start: false, can_stop: true, can_restart: false, needs_admin_start: true, needs_admin_stop: false, needs_admin_restart: true, stop_needs_password: true, reason: null }
+      ] };
+    }
+    if (cmd === "servers_action") { state.action = args; return { outcomes: [{id: "mariadb", action: args.action, success: false, message: "Failed <img src=x>\\nlog tail"}, {id: "apache", action: args.action, success: true, message: "Done"}] }; }
+    return null;
+  }, { reads: 0, concurrent: 0, max: 0, hold: false });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-servers");
+  await page.waitForSelector(".servers-row");
+  const rows = page.locator(".servers-row");
+  check("unknown version and status, PID and port owner render", (await rows.nth(0).innerText()).includes("Unknown") && (await rows.nth(0).innerText()).includes("Other PID 7") && (await rows.nth(1).innerText()).includes("42"));
+  check("capability and administrator rights disable actions independently", await rows.nth(0).getByRole("button", {name:"Start", exact:true}).isDisabled() && await rows.nth(1).getByRole("button", {name:"Stop", exact:true}).isEnabled());
+  await page.fill("#servers-db-password", "secret");
+  await rows.nth(1).getByRole("button", {name:"Stop", exact:true}).click();
+  await page.waitForFunction(() => !!window.__mockState.action);
+  check("action sends snapshot root and temporary password", await page.evaluate(() => window.__mockState.action.root === "D:\\fixture" && window.__mockState.action.id === "mariadb" && window.__mockState.action.password === "secret") && await page.inputValue("#servers-db-password") === "");
+  await page.waitForFunction(() => document.querySelector(".servers-error:not([hidden])"));
+  check("failure log is text, not HTML", (await rows.nth(1).locator(".servers-error").innerText()).includes("<img src=x>") && await rows.nth(1).locator("img").count() === 0);
+  const stop = rows.nth(1).getByRole("button", {name:"Stop", exact:true}); await stop.focus();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(150);
+  check("refresh preserves focused action", await stop.evaluate(el => el === document.activeElement));
+  await page.evaluate(() => { window.__mockState.hold = true; window.dispatchEvent(new Event("focus")); });
+  await page.waitForFunction(() => !!window.__releaseServers);
+  await page.evaluate(() => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("focus")); });
+  await page.evaluate(() => { window.__mockState.hold = false; window.__releaseServers(); });
+  await page.waitForTimeout(100);
+  check("refresh requests do not overlap", await page.evaluate(() => window.__mockState.max === 1));
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, value: true }); document.dispatchEvent(new Event("visibilitychange")); });
+  const hiddenReads = await page.evaluate(() => window.__mockState.reads);
+  await page.waitForTimeout(3200);
+  check("hidden screen stops polling", await page.evaluate(() => window.__mockState.reads) === hiddenReads);
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, value: false }); document.dispatchEvent(new Event("visibilitychange")); });
+  await page.waitForTimeout(100);
+  await page.click("#servers-stop-all");
+  await page.waitForFunction(() => window.__mockState.action.id === "all");
+  check("batch uses backend all action and shows individual results", (await page.textContent("#servers-status")).includes("apache: Done"));
+  await page.evaluate(() => { window.__mockState.fail = true; window.dispatchEvent(new Event("focus")); });
+  await page.waitForFunction(() => document.querySelector("#servers-status").textContent.includes("read failed"));
+  check("read failure marks stale data and disables actions", await stop.isDisabled() && (await page.textContent("#servers-status")).includes("out of date"));
+  await page.evaluate(() => { window.__mockState.fail = false; window.dispatchEvent(new Event("focus")); });
+  await page.waitForFunction(() => !document.querySelector("#servers-status").textContent.includes("read failed"));
+  check("successful refresh clears read error", await stop.isEnabled());
+  await page.close();
+}
+
 async function testMailpit(browser) {
   console.log("Mailpit: not set up, set up, start/stop, update, finish, remove, recover, backup option, launch prompt");
   const newPage = async (state) => {
@@ -5709,7 +5765,9 @@ async function main() {
       process.env.XM_TEST_CHROMIUM_PATH ? { executablePath: process.env.XM_TEST_CHROMIUM_PATH } : {},
     );
     try {
-      if (process.env.XM_TEST_SCENARIO === "components") {
+      if (process.env.XM_TEST_SCENARIO === "servers") {
+        await testServers(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "components") {
         await testComponentPageLayout(browser);
         await testPhpCheck(browser);
         await testMariaDbCheck(browser);
@@ -5797,6 +5855,7 @@ async function main() {
       await testFileZillaGuide(browser);
       await testTomcatSwitch(browser);
       await testMailpit(browser);
+      await testServers(browser);
       await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);
       await testMariaDbTablespaceRepair(browser);

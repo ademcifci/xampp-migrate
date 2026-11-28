@@ -1,3 +1,4 @@
+import { initServers } from "./servers";
 import { invoke, initDiagnostics, redactSessionSecrets } from "./diagnostics";
 import { initCurrentStack } from "./current-stack";
 import { listen } from "@tauri-apps/api/event";
@@ -1615,9 +1616,10 @@ function initGuideNav() {
   });
 }
 
-type Mode = "choose" | "parts" | "other" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
+type Mode = "servers" | "choose" | "parts" | "other" | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
+  servers: { app: "servers-app", main: "servers-main" },
   choose: { app: "mode-app", main: "mode-main" },
   parts: { app: "parts-app", main: "parts-main" },
   other: { app: "other-app", main: "other-main" },
@@ -1639,6 +1641,7 @@ let currentMode: Mode | null = null;
 
 function showMode(mode: Mode, moveFocus = true) {
   const entering = mode !== currentMode;
+  if (currentMode === "servers" && mode !== "servers") servers.leave();
   currentMode = mode;
   // Advanced and Run-a-step save the form before they act: show (and so
   // save) what is saved now, not what the form held when it was last
@@ -1670,6 +1673,22 @@ function showMode(mode: Mode, moveFocus = true) {
     );
   }
 }
+
+const servers = initServers({
+  back() { showMode("choose"); },
+  openUpdate(id) {
+    if (id === "mariadb") { showMode("mariadb"); void mariaDbUpdate.enter(); }
+    else if (id === "apache") openPhpUpdate();
+    else {
+      showMode("other", false);
+      void otherComponents.enter().then(() => {
+        const heading = document.getElementById(id === "mailpit" ? "other-heading-mailpit-block" : `other-heading-${id}`);
+        if (heading) { heading.tabIndex = -1; heading.focus(); heading.scrollIntoView({ block: "start" }); }
+      });
+    }
+  },
+});
+function openServers() { showMode("servers"); servers.enter(); }
 
 const autopilot = initAutopilot({
   openCutoverWizard() {
@@ -1780,6 +1799,8 @@ function initModes() {
     autopilot.enter().catch((e) => setStatusMessage(String(e), "error"));
   });
   $("mode-advanced").addEventListener("click", () => showMode("advanced"));
+  $("mode-servers").addEventListener("click", openServers);
+  document.querySelectorAll<HTMLButtonElement>(".servers-link").forEach((el) => el.addEventListener("click", openServers));
   $("mode-parts").addEventListener("click", openParts);
   $("mode-other").addEventListener("click", () => {
     showMode("other", false);
@@ -2597,6 +2618,7 @@ listen<string>("job-progress", (e) => {
   autopilot.onProgress(e.payload);
   phpUpdate.onProgress(e.payload);
   otherComponents.onProgress(e.payload);
+  servers.onProgress(e.payload);
   phpMyAdminUpdate.onProgress(e.payload);
   mariaDbUpdate.onProgress(e.payload);
   https.onProgress(e.payload);

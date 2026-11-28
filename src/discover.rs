@@ -263,7 +263,7 @@ fn service_state_name(state: u32) -> &'static str {
 /// code page (mangling non-ASCII install paths) and whose `STATE` line no
 /// caller could compare against.
 #[cfg(windows)]
-fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
+pub(crate) fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_MORE_DATA};
     use windows_sys::Win32::System::Services::{
         CloseServiceHandle, EnumServicesStatusExW, OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW,
@@ -380,6 +380,11 @@ unsafe fn service_binary_path(
 /// so a parsed `STATE` line isn't there on every machine.
 #[cfg(windows)]
 pub fn service_current_state(name: &str) -> std::io::Result<u32> {
+    service_state_and_pid(name).map(|(state, _)| state)
+}
+
+#[cfg(windows)]
+pub(crate) fn service_state_and_pid(name: &str) -> std::io::Result<(u32, u32)> {
     use windows_sys::Win32::System::Services::{
         CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
         SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
@@ -413,7 +418,7 @@ pub fn service_current_state(name: &str) -> std::io::Result<u32> {
     let result = if ok == 0 {
         Err(std::io::Error::last_os_error())
     } else {
-        Ok(status.dwCurrentState)
+        Ok((status.dwCurrentState, status.dwProcessId))
     };
     unsafe {
         CloseServiceHandle(service);
@@ -424,6 +429,13 @@ pub fn service_current_state(name: &str) -> std::io::Result<u32> {
 
 #[cfg(not(windows))]
 pub fn service_current_state(_name: &str) -> std::io::Result<u32> {
+    Err(std::io::Error::other(
+        "Windows services are only available on Windows",
+    ))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn service_state_and_pid(_name: &str) -> std::io::Result<(u32, u32)> {
     Err(std::io::Error::other(
         "Windows services are only available on Windows",
     ))
@@ -472,7 +484,7 @@ unsafe fn wide_string(p: *const u16) -> String {
 }
 
 #[cfg(not(windows))]
-fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
+pub(crate) fn list_services_via_scm() -> std::io::Result<Vec<ServiceInfo>> {
     Err(std::io::Error::other(
         "Windows services are only available on Windows",
     ))

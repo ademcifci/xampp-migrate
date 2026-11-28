@@ -181,6 +181,13 @@ enum Commands {
         #[command(subcommand)]
         command: MailpitCommands,
     },
+    /// Inspect and control this XAMPP installation's servers
+    Servers {
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        command: Option<ServersCommands>,
+    },
     /// Update MariaDB only (replace the mysql folder; Apache and PHP stay)
     #[command(name = "mariadb")]
     MariaDb {
@@ -224,6 +231,13 @@ enum Commands {
         #[command(subcommand)]
         command: SitesCommands,
     },
+}
+
+#[derive(Subcommand)]
+enum ServersCommands {
+    Start { module: String },
+    Stop { module: String },
+    Restart { module: String },
 }
 
 #[derive(Subcommand)]
@@ -2264,6 +2278,69 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             },
         },
+        Commands::Servers { json, command } => {
+            let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+            if let Some(command) = command {
+                let (action, module) = match command {
+                    ServersCommands::Start { module } => ("start", module),
+                    ServersCommands::Stop { module } => ("stop", module),
+                    ServersCommands::Restart { module } => ("restart", module),
+                };
+                let password = std::env::var("XAMPP_TOOLBOX_DB_PASSWORD").ok();
+                let report = xampp_toolbox::modules::action(
+                    &root,
+                    &work_root,
+                    &module,
+                    action,
+                    password.as_deref(),
+                )?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    for outcome in &report.outcomes {
+                        println!("{}: {}", outcome.id, outcome.message);
+                    }
+                }
+                if report.outcomes.iter().any(|o| !o.success) {
+                    anyhow::bail!("One or more server actions failed");
+                }
+            } else {
+                let report = xampp_toolbox::modules::snapshot(&root, &work_root)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    for row in report.rows {
+                        println!(
+                            "{} {}: {} — {}",
+                            row.name,
+                            row.version.as_deref().unwrap_or("(version unknown)"),
+                            row.status,
+                            row.how
+                        );
+                        if !row.pids.is_empty() {
+                            println!(
+                                "  PID: {}",
+                                row.pids
+                                    .iter()
+                                    .map(u32::to_string)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            );
+                        }
+                        for port in row.ports {
+                            println!(
+                                "  Port {}: {}",
+                                port.port,
+                                port.holder.as_deref().unwrap_or("free")
+                            );
+                        }
+                        if let Some(reason) = row.reason {
+                            println!("  {reason}");
+                        }
+                    }
+                }
+            }
+        }
         Commands::Mailpit { command } => {
             use xampp_toolbox::mailpit_update as mp;
             match command {

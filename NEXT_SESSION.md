@@ -1,8 +1,12 @@
 # Pick-up notes
 
+## 3.1 Servers source ready; canonical release gate pending
+
+The owner chose to proceed with 3.1 while 3.0 VM qualification remains pending. The Servers screen, backend and CLI are implemented and reviewed. The focused server tests, workspace Clippy, formatting and UI build passed; the canonical full gate and release build remain pending. An isolated vendor-only Tomcat start, restart and stop passed under the workspace. A manually started Tomcat whose identity cannot be proven must be stopped in its own controls. No 3.1 release has been built. VM qualification remains required, including the 3.0 gaps below and Servers controls on a disposable Windows VM. No Modern XAMPP Control Panel compatibility or update notices are in scope.
+
 ## 3.0.0 local gate and release build complete
 
-Branch `feature/v3-components`, built on `feature/extra-components` 2.0.42. The source version is **3.0.0**. Tomcat supports lines 9.0, 10.1 and 11.0; FileZilla migration is guided. Mercury remains available for checks and power controls, and Mailpit provides local test mail. Mercury trust on first use (AR-5) was withdrawn. See `docs/EXTRA_COMPONENTS_UPDATE_PLAN.md` and `docs/SERVERS_AND_MAILPIT_PLAN.md`.
+Branch `feature/v3-components`, built on `feature/extra-components` 2.0.42. At that release the source version was **3.0.0**. Tomcat supports lines 9.0, 10.1 and 11.0; FileZilla migration is guided. Mercury remains available for checks and power controls, and Mailpit provides local test mail. Mercury trust on first use (AR-5) was withdrawn. See `docs/EXTRA_COMPONENTS_UPDATE_PLAN.md` and `docs/SERVERS_AND_MAILPIT_PLAN.md`.
 
 B6c is `9267507`; follow-up audit fixes are `da590eb`, `8033f1b`, `a40441a` and `0c37667`. The owner dropped the proposed Modern XAMPP Control Panel compatibility work on 2026-11-28; Toolbox is standalone and normal unknown-content/backup behavior applies. B8 adds bounded redacted failure logs and port-owner diagnostics, docs and versioning. Independent review and the canonical release build passed from clean source commit `ed6a00c809b911e06d1c26a4a6ed0f712de3e385`. The direct Mailpit promotion-hook test and VM qualification remain outstanding.
 

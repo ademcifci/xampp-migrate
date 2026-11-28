@@ -1658,3 +1658,7 @@ button.danger-outline:disabled {
 .fz-state { font-weight: 600; margin-block: .25rem; }
 #fz-result { margin-block-start: .75rem; }
 #fz-result ul { padding-inline-start: 1.25rem; }
+
+.servers-row { margin-top: 1rem; }
+.servers-error { white-space: pre-wrap; overflow-wrap: anywhere; }
+#servers-db-password-wrap label { display: block; }

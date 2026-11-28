@@ -38,7 +38,7 @@ pub fn launch_detached(
     wait_until_answering(env, root, json)
 }
 
-fn wait_until_answering(env: &dyn Env, root: &Path, json: &MailpitJson) -> Result<Info> {
+pub(crate) fn wait_until_answering(env: &dyn Env, root: &Path, json: &MailpitJson) -> Result<Info> {
     let ports = json.ports();
     let exe = layout::exe(root);
     let mut info = None;

@@ -586,6 +586,13 @@ pub fn turn_off(opts: PowerOptions) -> Result<PowerReport> {
     }
     let name = spec(opts.id)?.name;
     with_locks(&opts, &format!("Turning off {name}"), |_, root, ctx| {
+        if opts.id == "tomcat" {
+            crate::install_registry::claim(
+                root,
+                opts.work_root,
+                crate::install_registry::Scope::Upgrade,
+            )?;
+        }
         turn_off_with(root, opts.work_root, opts.id, ctx)
     })
 }

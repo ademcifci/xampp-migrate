@@ -4,6 +4,14 @@ Short reference for running upgrades safely. For the full automatic flow see [AU
 
 Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [PRODUCTION-LAUNCH-GATE.md](PRODUCTION-LAUNCH-GATE.md).
 
+## Servers
+
+Open **Servers** to inspect the selected XAMPP folder and control supported servers. The display refreshes while visible and after actions. It identifies service, scheduled-task and process status where available, shows configured ports and their holders, and explains unavailable actions. Start all and Stop all use the safe module order and report each result even if one fails. Actions are jobs with cancellation until the change begins.
+
+Windows service and scheduled-task actions require administrator rights. The app offers a restart as administrator. Apache runs through its service and its configuration is checked before starting. A non-service Apache started from the XAMPP Control Panel must be stopped there. MariaDB uses its service when registered; a Control Panel instance can be stopped cleanly with `mysqladmin`, using the temporary root password field if needed. Tomcat uses its service or a detached start with clean shutdown; a manually started Tomcat whose identity cannot be proven must be stopped in its own controls; Mailpit uses its registered task or a detached process. Mercury and FileZilla are shown but cannot be started here; use their existing other-components controls and FileZilla guide. The tool does not force-stop unidentified processes.
+
+The CLI offers `servers [--json]` and `servers start|stop|restart <module>`. Use `XAMPP_TOOLBOX_DB_PASSWORD` when a clean MariaDB shutdown needs a password; no password is passed on the command line. Servers started independently continue running after the app closes. The 3.1 screen does not include the planned log viewer or PHP settings.
+
 ## Supported installs
 
 **Standard Windows XAMPP only** — Apache and MariaDB must be registered as Windows services whose binaries live under your production folder (service names may differ from `Apache2.4` / `mysql`). The XAMPP installer doesn't register these services by itself. To add them, open the XAMPP Control Panel as administrator (right-click › Run as administrator), stop Apache and MySQL, tick the box in the **Service** column next to each, and start them again. The PHP-only update needs only the Apache service. **Portable XAMPP is not supported** (on a USB stick, or unpacked from the `.zip` or `.7z`); there is no manual service workaround in this tool.

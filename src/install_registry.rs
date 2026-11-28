@@ -92,12 +92,28 @@ pub fn ensure_no_other_open_work(install: &Path, work: &Path, scope: Scope) -> R
     check_in(&base_dir()?, install, work, scope)
 }
 
+/// Refuse launching a server turned off from another registered work folder.
+/// Call under the install lock. Stopping remains safe and does not use this.
+pub fn ensure_no_other_off_server(install: &Path, work: &Path, id: &str) -> Result<()> {
+    check_in_with_server(&base_dir()?, install, work, Scope::Upgrade, Some(id))
+}
+
 fn claim_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()> {
     check_in(base, install, work, scope)?;
     record_in(base, install, work)
 }
 
 fn check_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()> {
+    check_in_with_server(base, install, work, scope, None)
+}
+
+fn check_in_with_server(
+    base: &Path,
+    install: &Path,
+    work: &Path,
+    scope: Scope,
+    server: Option<&str>,
+) -> Result<()> {
     let install_id = crate::safety_io::normalized(install)?;
     let work_id = crate::safety_io::normalized(work)?;
     let dir = base.join(key(&install_id));
@@ -154,7 +170,18 @@ fn check_in(base: &Path, install: &Path, work: &Path, scope: Scope) -> Result<()
             }
             continue;
         }
-        let reasons = open_state(&other.work_root, &install_id, scope);
+        let mut reasons = open_state(&other.work_root, &install_id, scope);
+        if let Some(id) = server {
+            match crate::modules::power_state(&install_id, &other.work_root, id) {
+                Ok(Some(
+                    crate::component_power::PowerState::Off
+                    | crate::component_power::PowerState::TurningOff
+                    | crate::component_power::PowerState::TurningOn,
+                )) => reasons.push(format!("{id} turned off or being changed")),
+                Err(e) => reasons.push(format!("an unreadable {id} power record ({e})")),
+                _ => {}
+            }
+        }
         if !reasons.is_empty() {
             conflicts.push(format!(
                 "{} has {}",
@@ -317,6 +344,43 @@ mod tests {
             serde_json::to_vec(&body).unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn another_work_folder_cannot_start_a_server_turned_off_here() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        let path = crate::component_power::journal_path(&f.path("work-a"), "tomcat");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let record = crate::component_power::PowerJournal {
+            id: "tomcat".into(),
+            xampp_root: f.path("xampp"),
+            services: vec![],
+            autostart_previous: None,
+            state: crate::component_power::PowerState::Off,
+            time: String::new(),
+        };
+        std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let check = |server| {
+            check_in_with_server(
+                &f.path("registry"),
+                &f.path("xampp"),
+                &f.path("work-b"),
+                Scope::Upgrade,
+                server,
+            )
+        };
+        let error = check(Some("tomcat")).unwrap_err().to_string();
+        assert!(
+            error.contains("work-a") && error.contains("tomcat"),
+            "{error}"
+        );
+        assert!(check(None).is_ok());
+        assert!(check(Some("mailpit")).is_ok());
+        let mut other = record;
+        other.xampp_root = f.path("another-install");
+        std::fs::write(path, serde_json::to_vec(&other).unwrap()).unwrap();
+        assert!(check(Some("tomcat")).is_ok());
     }
 
     #[test]

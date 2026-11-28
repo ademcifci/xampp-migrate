@@ -11,6 +11,7 @@ mod php_update_commands;
 mod phpmyadmin_update_commands;
 mod power;
 mod recovery_copy_commands;
+mod servers_commands;
 mod settings_store;
 mod sites_commands;
 mod state;
@@ -197,6 +198,8 @@ pub fn run() {
             filezilla_commands::filezilla_save_copy,
             filezilla_commands::filezilla_verify,
             mailpit_commands::mailpit_status,
+            servers_commands::servers_snapshot,
+            servers_commands::servers_action,
             mailpit_commands::mailpit_pin_newest,
             mailpit_commands::mailpit_setup,
             mailpit_commands::mailpit_start,

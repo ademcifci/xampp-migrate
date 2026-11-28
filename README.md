@@ -6,6 +6,7 @@ Windows desktop app and CLI for upgrading and maintaining a XAMPP install. Its m
 - **PHP only**: replace the `php` folder with a newer official build from windows.php.net.
 - **MariaDB only**: replace the `mysql` folder with a newer long-term release, upgrading a copy of the data so the original stays available for rollback.
 - **phpMyAdmin only**: install a newer official release, keeping your configuration and checking its configuration storage.
+- **Servers**: inspect the servers in the selected XAMPP folder and start or stop supported ones.
 - **Update other components**: update Tomcat, follow the FileZilla migration guide, and use Mailpit for local test mail in place of Mercury.
 - **Local HTTPS and local domains**: a locally trusted certificate for `https://localhost`, and folders served at names such as `mysite.test`.
 
@@ -213,6 +214,7 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `mailpit finalize [--delete-old] --approve --confirm-root <install>` | Keep, or with `--delete-old` delete, the earlier Mailpit an update kept |
 | `mailpit switch-back --approve --confirm-root <install>` / `mailpit remove --approve --confirm-root <install>` | Stop Mailpit, remove its task and turn Mercury back on (Mailpit and its messages are kept); or delete Mailpit's files and the two `.bat` files it wrote |
 | `mailpit recover --approve --confirm-root <install>` | Finish an interrupted set up or update (rolled back), switch back or remove (carried through) |
+| `servers [--json]` / `servers start <module>` / `servers stop <module>` / `servers restart <module>` | Inspect and control supported servers in the selected XAMPP folder; service and task actions need administrator rights (see [operator notes](docs/OPERATOR.md#servers)) |
 | `mariadb check` / `release` / `download` / `prepare` / `switch` / `rollback [--dump-first]` / `finalize` / `status` | MariaDB-only update: rehearse on a `mariabackup` copy, then swap with a cold data copy; rollback loses writes made since the switch ([OPERATOR.md](docs/OPERATOR.md)) |
 | `mariadb repair-tablespaces` | Repair InnoDB files that share a tablespace ID (they stop preparing); copies every file to the work folder first |
 | `https status` / `apply` / `trust` / `remove` | Local HTTPS: certificate, HTTPS virtual hosts and Windows trust ([plan](docs/LOCAL_HTTPS_PLAN.md)) |
