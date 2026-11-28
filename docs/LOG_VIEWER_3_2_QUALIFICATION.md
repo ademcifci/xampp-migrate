@@ -61,7 +61,12 @@ deletion; live service registrations and HKLM settings are not modified.
   static readers; this pass uses synthetic service/registry/config fixtures and
   does not require production log or database contents.
 
-After these checks, the remaining pre-delivery sequence is the versioned canonical
-release gate/build from a clean commit, then installer/manual-dialog/service
-qualification on a disposable Windows VM. The VM item remains separate from this
-completed pre-build contract qualification. No installer was built by this work.
+The subsequent canonical 3.2.0 release gate/build passed on 2026-11-28 from clean
+commit `c8f26c6055c249d0e58a6e9057c95cb3fe108dda`, repeating the full workspace
+tests (1,788 passed, 25 ignored), 1,261 UI checks, Clippy, formatting, UI build,
+notices/license checks, dependency audits and packaging regression. Log:
+`.local-work/logs32-release.log`. All five artifact hashes and sizes match
+[release-hashes.json](../release-hashes.json); GUI and CLI match `target/release`,
+`msi_payload_matches_exe` is true and the Inno embedded MSI hash matches the
+standalone MSI. Installer/manual-dialog/service qualification on a disposable
+Windows VM remains open and separate from these local checks.

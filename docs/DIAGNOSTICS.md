@@ -52,15 +52,15 @@ When reporting a problem, include:
 Keep the original update journal intact: recovery uses it. Logs can be copied
 for diagnosis but cannot authorize or replace a recovery journal.
 
-## Central log viewer (3.2 development)
+## Central log viewer (3.2)
 
 Configured-file discovery is implemented for Apache, PHP, MariaDB, Catalina and
 localhost JULI streams, Mailpit, Mercury, FileZilla 0.9 and Toolbox sessions.
 Discovery is bounded and read-only, reports partial or unresolved sources, and
 requires exact-file session approval for external log files. These are library
-capabilities under development. The development desktop exposes Logs from
+capabilities included in the locally gated 3.2.0 build. The desktop exposes Logs from
 Servers, each server row and its failure excerpt; the CLI supports `logs list`
-and `logs show` (the 3.1 installers do not).
+and `logs show` (the 3.1 installers do not). Windows VM qualification remains open.
 Bounded snapshots, header parsing, shared filtering/counts and paging are implemented.
 The library's multi-file follow dataset handles appends, rotation and truncation
 under shared input, handle, pending-state and retention limits. The desktop host
@@ -113,11 +113,11 @@ is outside the configured-destination claim; unproven Apache global defaults and
 custom MariaDB service groups are qualified unresolved cases. Pre-build runtime
 and trust qualification is complete; see [evidence](LOG_VIEWER_3_2_QUALIFICATION.md).
 Refresh sources performs a new bounded capture and requires fresh file approvals.
-See [GUI usage](GUI.md#logs-32-development).
-Continue using the existing session files and bounded failure excerpts
-with the 3.1 release. See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
+See [GUI usage](GUI.md#logs-32).
+Older 3.1 builds provide session files and bounded failure excerpts instead.
+See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
 
-### Development CLI
+### CLI
 
 ```powershell
 xampp-toolbox --xampp-root C:\xampp --work-root C:\toolbox-work logs list --json

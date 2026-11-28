@@ -21,21 +21,23 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] Desktop exact-file session approval implemented
 - [x] Full filtered clipboard copy with coverage implemented
 - [x] UTF-8 text/JSON file export implemented
-- [ ] Local gate and release build completed
+- [x] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
 Pre-build service/runtime and trust qualification is complete; see the
 [qualification matrix and evidence](LOG_VIEWER_3_2_QUALIFICATION.md). The remaining
-release steps are the canonical versioned local gate/build and Windows VM
-qualification. The configured-only runtime limits below are tested support
+release step is Windows VM qualification. The canonical 3.2.0 gate/build passed
+from clean commit `c8f26c6`; all five artifact hashes, GUI binary identity, MSI
+payload and embedded MSI hash were verified against [the build record](../release-hashes.json).
+The configured-only runtime limits below are tested support
 boundaries, rather than additional pre-build implementation tasks.
 
 Implementation was completed in separate commits: `17f33cc` adds the opened-handle
 file boundary, `94a11fc` the registry and PHP/Mailpit/Toolbox discovery, and
 `e481ad6` Apache configuration traversal. Configured-file discovery now covers
 all ten source IDs, including MariaDB, both JULI streams, Mercury and FileZilla
-0.9. The development desktop now exposes the Logs page. No 3.2 installer is
-available yet; source is versioned 3.2.0 for the canonical release build.
+0.9. The 3.2.0 desktop and installers now include the Logs page. The canonical
+local gate/build completed on 2026-11-28; Windows VM qualification remains open.
 
 The completed qualification run passed 1,788 workspace tests (zero failures,
 25 ignored), including 117 log-viewer tests, and 1,261 full UI checks. Clippy,
@@ -53,7 +55,7 @@ Legacy text remains unknown; Toolbox JSON exposes recognized fields only.
 File coverage records scanned bytes, offsets, encoding assumptions and gaps.
 The development CLI exposes `logs list` and `logs show`, using the shared snapshot
 and query implementation. JSON streams every matching retained entry with one
-copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). Full filtered
+copy of metadata. See [CLI usage](DIAGNOSTICS.md#cli). Full filtered
 clipboard copy and UTF-8 text/JSON file export are implemented. Registered override
 selection covers supported MariaDB, Apache and Tomcat configurations. Supported
 and unsupported runtime cases have completed pre-build trust qualification.
@@ -412,4 +414,4 @@ Plan for **6–10 hours of implementation and local verification**, with more ti
 - Verify the same filters, counts and coverage across library, IPC, CLI and exports. Test secret redaction across chunk and multiline boundaries, access-log secrets, path and error sanitization, and truncated values. Check text rendering against HTML and terminal escape fixtures. Exercise large logs and fast append to demonstrate bounded memory and responsive UI. Verify no duplicates or misleading complete-history claims after rotation and caps.
 - Playwright covers entry points, keyboard focus and table/timeline parity, live follow on visibility changes, missing-source guidance, partial coverage, confirmation for an external source, and safe copy/export. CLI integration covers empty and unreadable sources, exit status, valid JSON stdout and explicit external path handling.
 - On a disposable Windows VM, verify configured log sources with real service/task permissions and real rotations. Check destination confirmation, file sharing and a non-English or DST-changing environment. Record remaining 3.0/3.1 VM evidence separately.
-- This planning change retains version 3.1.0. Once implementation, review and focused tests pass, align the eight version fields for 3.2.0 and regenerate third-party notices if lockfiles changed. Build from a clean commit at repo `target` using `scripts/build-gui-release.ps1` without `-SkipTests`. Record the build commit, tests, all artifact hashes, GUI binary match and MSI payload match before calling the release built. Verify canonical local build and disposable Windows VM qualification separately. [Release procedure](../README.md#release-build-procedure-required) · [Repository instructions](../AGENTS.md)
+- Completed: version fields are aligned to 3.2.0 and third-party notices were regenerated after lockfile version changes. The canonical gate/build and artifact verification passed from clean commit `c8f26c6` (see the build record above). For future releases: Build from a clean commit at repo `target` using `scripts/build-gui-release.ps1` without `-SkipTests`. Record the build commit, tests, all artifact hashes, GUI binary match and MSI payload match before calling the release built. Verify canonical local build and disposable Windows VM qualification separately. [Release procedure](../README.md#release-build-procedure-required) · [Repository instructions](../AGENTS.md)

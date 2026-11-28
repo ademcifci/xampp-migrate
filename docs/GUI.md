@@ -8,15 +8,15 @@ On the test pause, **Skip testing** explicitly records that testing was skipped.
 
 Choose **Servers** from the mode chooser or a component page. It shows the selected XAMPP folder, each server's version, status, run method, PIDs and configured ports with an owner when available. It refreshes on entry, on focus and every three seconds while visible. Start, Stop and Restart are enabled only when supported and allowed by the current elevation; Start all and Stop all continue through individual failures. Errors and bounded log tails appear as text. Actions use the shared job progress and cancellation controls. Closing the app does not stop servers started independently by it.
 
-Service and scheduled-task actions require administrator rights; the screen offers **Restart as administrator** when needed. A Control Panel MariaDB can be stopped cleanly with its root password when required; the password is held only for the action and is not saved. Control Panel Apache must be stopped there if it is not a service. A manually started Tomcat that cannot be verified must also be stopped in its own controls. Mercury and FileZilla have no Start action here; use the other-components page for their existing controls and FileZilla guide. Update links open the relevant component page. The later log viewer and PHP settings are not part of 3.1. See [operator notes](OPERATOR.md#servers).
+Service and scheduled-task actions require administrator rights; the screen offers **Restart as administrator** when needed. A Control Panel MariaDB can be stopped cleanly with its root password when required; the password is held only for the action and is not saved. Control Panel Apache must be stopped there if it is not a service. A manually started Tomcat that cannot be verified must also be stopped in its own controls. Mercury and FileZilla have no Start action here; use the other-components page for their existing controls and FileZilla guide. Update links open the relevant component page. Logs is included from 3.2; PHP settings remain planned. See [operator notes](OPERATOR.md#servers).
 
-## Logs (3.2 development)
+## Logs (3.2)
 
 Choose **Logs** on Servers, a server row, or beside a server's failure excerpt.
 The server link selects that server's streams: Apache includes PHP; Tomcat includes
 Catalina and localhost. **All sources** excludes Apache access, which is available
-as an explicit source. This screen is available in development source, with no
-3.2 installer built yet; the existing 3.1 installers do not include it.
+as an explicit source. This screen is included in the locally gated 3.2.0 build.
+Windows VM qualification remains pending; older 3.1 installers do not include it.
 
 Select a source, severity (including **Problems**), time window and literal text,
 then **Apply filters**. A specified starting time requires an RFC3339 date with

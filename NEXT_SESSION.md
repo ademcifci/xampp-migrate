@@ -1,8 +1,8 @@
 # Pick-up notes
 
-## 3.2 Logs viewer: versioned for the canonical release build
+## 3.2.0 local gate and release build complete
 
-The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) is being implemented in checked, separately committed increments:
+The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) was implemented in checked, separately committed increments:
 
 - `17f33cc`: `log_viewer::files` local file and ancestor checks, opened-handle path/identity validation, session-scoped exact-file approval and replacement detection. Six scratch-fixture tests cover authorization, replacement, hard links, writer sharing, invalid paths and junctions.
 - `94a11fc`: the stable source catalog, bounded configuration/directory reads and PHP, Mailpit and Toolbox discovery. PHP relative/environment-dependent and per-site settings remain explicitly unresolved; disabled logging, missing files and external approvals have distinct statuses. Directory scans hold ancestor guards, and serialized catalog labels redact secrets.
@@ -15,7 +15,7 @@ The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) is being imp
 
 Discovery checkpoint validation: 37 focused log-viewer tests passed; the opt-in vendor-config test also passed with `XAMPP_TOOLBOX_LOG_VENDOR_ROOT` set to the workspace vendor-only copy. It copies text configuration into scratch, retargets paths and creates synthetic logs; it never copies database or vendor log contents or starts a server. The FileZilla option/filename strings were also checked in that vendor binary without executing it. That full library run passed 1,569 tests, failed seven and ignored 18. Those seven Windows process/service/listener and private certificate-store failures reproduce on the untouched starting commit `6a230f8` (baseline: 1,532 passed, seven failed, 17 ignored). Logs: `.local-work/log-viewer-discovery-tests.log`; earlier comparison: `.local-work/log-viewer-increment-tests.log` and `.local-work/log-viewer-baseline-tests.log`. No real XAMPP services or files were changed.
 
-`63ba1dd` exposes development CLI `logs list` and `logs show` with shared filters, exact-file external approval, JSON containing all matching retained entries and coverage, and useful empty/unreadable exit statuses. Four offline CLI integration tests and the argument/time parser test pass. See [development CLI usage](docs/DIAGNOSTICS.md#development-cli).
+`63ba1dd` exposes development CLI `logs list` and `logs show` with shared filters, exact-file external approval, JSON containing all matching retained entries and coverage, and useful empty/unreadable exit statuses. Four offline CLI integration tests and the argument/time parser test pass. See [CLI usage](docs/DIAGNOSTICS.md#cli).
 
 `cf1505d` retains decoder/record state across appends and emits Append/Replace deltas, preserving entry IDs for late continuations. Rotation drains the old handle; truncation/overlap changes start a new generation. Poll budgets, split BOMs, missing/reappearing paths, external approval expiry and incomplete closed generations are explicit. Entries retain alias IDs, and known shared-file formats are parsed without raw Toolbox-field passthrough. This is a library cursor, not a desktop follow session.
 
@@ -51,7 +51,9 @@ The latest increment completes the pre-build service/runtime and remaining trust
 
 Latest verification: `cargo test --workspace --offline` passed with normal Windows access: 1,788 aggregate tests passed, zero failed, 25 ignored. Core library: 1,656 passed/18 ignored, including all 117 log-viewer tests. Desktop library: 51 passed; all CLI/integration/doc-test suites passed. Log: `.local-work/log-viewer-final-qualification-tests.log`. The sandbox first denied the private HKCU fixture with Windows error 5; the approved normal-access run passed it and all seven earlier baseline-confirmed environment failures, so none are waived. UI typecheck/build and the full UI smoke suite passed 1,261 checks, including the configured-destination label; log: `.local-work/log-viewer-final-ui-qualification.log`. Workspace/all-targets Clippy, formatting, third-party notices/license checks and packaging/provenance/MSI/Inno regression passed. Previous stock-vendor text-config qualification remains applicable to static readers; no real XAMPP configuration/log contents or databases were needed for this pass. Temporary native registry/certificate/process/listener fixtures were used, without modifying live service registrations.
 
-Next: run the canonical release gate/build from this clean versioned source commit, verify every artifact/hash and record the result, then qualify the installed MSI (primary), Inno setup, native dialogs and real service cases on a disposable Windows VM. Source and all version/lock metadata are 3.2.0. Pre-build runtime/trust qualification is complete; no installer has been built from the versioned source yet. Chromium debug.log is ignored as generated test output so UI smoke cannot dirty build provenance. The historical 3.1 build status is below.
+The canonical 3.2.0 release gate/build completed on 2026-11-28 from clean source commit `c8f26c6055c249d0e58a6e9057c95cb3fe108dda`. Full workspace tests passed (1,788 passed, zero failed, 25 ignored), along with 1,261 UI smoke checks, Clippy, formatting, UI build, notices/license checks, dependency audits and packaging regression. Log: `.local-work/logs32-release.log`. All five artifacts and hashes are recorded in `release-hashes.json`; hashes and sizes were recomputed successfully. Release GUI and CLI match `target/release`, `msi_payload_matches_exe` is true, and the Inno embedded MSI hash matches the standalone MSI. Source and all version/lock metadata are 3.2.0. Older 3.1.0 artifacts were archived by the canonical script.
+
+Next: qualify the installed MSI (primary), Inno setup, native dialogs and real service cases on a disposable Windows VM. Local build completion is checked in the plan; Windows VM qualification remains unchecked. The build has not been published or installed. Historical build statuses follow.
 
 ## 3.1 Servers canonical release built; Windows VM qualification pending
 

@@ -12,7 +12,7 @@ Windows service and scheduled-task actions require administrator rights. The app
 
 The CLI offers `servers [--json]` and `servers start|stop|restart <module>`. Use `XAMPP_TOOLBOX_DB_PASSWORD` when a clean MariaDB shutdown needs a password; no password is passed on the command line. Servers started independently continue running after the app closes. The 3.1 screen does not include the planned log viewer or PHP settings.
 
-The 3.2 development branch adds **Logs** from Servers, each server row and its
+The 3.2.0 build adds **Logs** from Servers, each server row and its
 failure excerpt. Filter by source, level/Problems, time and text; inspect counts,
 the UTC timeline and source coverage. Follow pauses when hidden and holds new
 rows until **Show latest**, preserving the view you are reading. Paging pauses
@@ -46,10 +46,10 @@ errors, conflicting views and ambiguous services remain unresolved. No service
 or registry changes are made. Active-process/start-time overrides and inherited
 environment remain unverified; configured-only fallback is explicit.
 Pre-build service/runtime and trust checks are complete; see the
-[qualification report](LOG_VIEWER_3_2_QUALIFICATION.md). The next release stage is
-the canonical 3.2 gate/build, followed by installed VM checks.
-See [GUI usage](GUI.md#logs-32-development),
-[progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
+[qualification report](LOG_VIEWER_3_2_QUALIFICATION.md). The canonical 3.2.0
+gate/build passed; installed VM checks remain pending.
+See [GUI usage](GUI.md#logs-32),
+[progress and limits](LOG_VIEWER_3_2_PLAN.md) and [CLI usage](DIAGNOSTICS.md#cli).
 
 ## Supported installs
 
