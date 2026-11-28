@@ -38,6 +38,32 @@ fn export_refuses_source_paths_and_hard_links_including_unselected_and_missing_l
 }
 
 #[test]
+fn export_source_comparison_keeps_rejected_paths_behind_the_local_file_boundary() {
+    let fixture = Fixture::new();
+    let mut catalog = fixture.apache("fixture\n", "fixture\n", false);
+    let roots = fixture.roots();
+    let snapshot = Snapshot::capture(&roots, &catalog, Selection::All, &[]);
+    for path in [
+        r"\\unreachable.invalid\share\secret.log",
+        r"\\?\C:\device.log",
+        r"C:\unsafe.log:stream",
+    ] {
+        // Simulate a discovered but unsupported file without contacting its path.
+        catalog[0].files[0].discovered_path = PathBuf::from(path);
+        catalog[0].files[0].candidate = None;
+        catalog[0].files[0].status = Status::Unsupported;
+        assert!(snapshot
+            .export_target(&fixture.0.join("safe-export.json"), &catalog)
+            .is_ok());
+    }
+    let source = fixture.0.join("install/apache/logs/error.log");
+    assert_eq!(
+        snapshot.export_target(&source, &[]).unwrap_err(),
+        ExportError::SourceFile
+    );
+}
+
+#[test]
 fn export_writes_privately_and_rejects_changed_files_and_parents() {
     let fixture = Fixture::new();
     let path = fixture.0.join("export.txt");

@@ -27,8 +27,9 @@ External files support exact-file approval for the current viewer session.
 Copy filtered and UTF-8 text/JSON export include all matching retained entries
 with filters and coverage. Exports use the native Save dialog and protect source
 logs from replacement. Supported registered configurations select MariaDB option
-files, Apache service arguments and Tomcat procrun/JVM JULI paths. Active-process
-and remaining trust qualification are pending. The 3.1 installers
+files, Apache service arguments and Tomcat procrun/JVM JULI paths. Pre-build runtime
+and trust checks are qualified; active-process settings remain explicitly outside
+the configured-destination claim. The canonical 3.2 build and VM checks are next. The 3.1 installers
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 
 ## Requirements

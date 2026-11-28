@@ -63,9 +63,9 @@ pub(super) fn mariadb(
         source.note(Status::Unresolved, "The MariaDB service option file is outside the selected installation; external configuration is not read");
         return;
     }
-    super::mariadb::discover_at(roots, budget, source, &config);
+    super::mariadb::discover_at(roots, budget, source, &config, Some(&service.name));
     source.partial = true;
-    source.notes.push("MariaDB option file selected from its registered service command; running-process arguments, service-specific groups and configuration loaded before edits remain unverified".into());
+    source.notes.push("MariaDB option file selected from its registered service command; running-process arguments and configuration loaded before edits remain unverified; unsupported service-specific groups are reported explicitly".into());
 }
 
 fn option_file(service: &ServiceInfo, executables: &[String]) -> Result<PathBuf, &'static str> {

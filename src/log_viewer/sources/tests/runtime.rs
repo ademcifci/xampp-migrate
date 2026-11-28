@@ -193,6 +193,50 @@ fn changed_service_selection_is_reflected_in_subsequent_discovery() {
 }
 
 #[test]
+fn custom_mariadb_service_groups_are_not_silently_ignored() {
+    let fixture = Fixture::new();
+    let log = fixture.write(
+        "install/mysql/data/base.log",
+        "not the custom service log\n",
+    );
+    let config = fixture.write(
+        "install/service.ini",
+        &format!(
+            "[mysqld]\nlog_error={}\n[CustomDB]\nlog_error=override-secret-fixture.log\n",
+            log.display().to_string().replace('\\', "/")
+        ),
+    );
+    let args = format!("--defaults-file=\"{}\" CustomDB", config.display());
+    let result = source(&fixture, Ok(&[service(&fixture, "CustomDB", &args)]));
+    assert_eq!(result.status, Status::Unresolved);
+    assert!(result.files.is_empty());
+    assert!(result
+        .notes
+        .iter()
+        .any(|note| note.contains("service-specific option group")));
+    assert!(!serde_json::to_string(&result)
+        .unwrap()
+        .contains("override-secret-fixture"));
+    fixture.write(
+        "install/service.ini",
+        &format!(
+            "[mysqld]\nlog_error={}\n[mysql]\nlog_error=client-only.log\n",
+            log.display().to_string().replace('\\', "/")
+        ),
+    );
+    let result = source(
+        &fixture,
+        Ok(&[service(
+            &fixture,
+            "mysql",
+            &format!("--defaults-file=\"{}\" mysql", config.display()),
+        )]),
+    );
+    assert_eq!(result.status, Status::Available);
+    assert!(result.files[0].path_label.ends_with("base.log"));
+}
+
+#[test]
 fn unquoted_executables_with_spaces_are_unresolved_and_external_logs_still_need_approval() {
     let fixture = Fixture::new();
     let install = fixture.0.join("install with spaces");

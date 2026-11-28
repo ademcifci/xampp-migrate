@@ -38,12 +38,13 @@ impl Snapshot {
         catalog: &[Source],
     ) -> Result<ExportTarget, ExportError> {
         let target = ExportTarget::inspect(path).map_err(|_| ExportError::Destination)?;
-        let normalized =
-            crate::safety_io::normalized(target.path()).map_err(|_| ExportError::Destination)?;
         let same_path = |source: &Path| {
-            crate::safety_io::normalized(source)
-                .ok()
-                .is_some_and(|source| source == normalized)
+            // Resolve aliases only through the local/reparse-safe file boundary.
+            // Generic canonicalization could probe rejected UNC/network paths.
+            crate::log_viewer::files::same_path(source, target.path())
+                || ExportTarget::inspect(source).is_ok_and(|source| {
+                    crate::log_viewer::files::same_path(source.path(), target.path())
+                })
         };
         let same_identity = |identity| target.identity().is_some() && target.identity() == identity;
         if self.coverage.files.iter().any(|file| {

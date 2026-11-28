@@ -7,6 +7,7 @@ pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget, source: &mut So
         budget,
         source,
         &roots.install().join("mysql/bin/my.ini"),
+        None,
     );
 }
 
@@ -15,6 +16,7 @@ pub(super) fn discover_at(
     budget: &mut ConfigBudget,
     source: &mut Source,
     config: &Path,
+    service: Option<&str>,
 ) {
     let text = match budget.read(roots, config) {
         Ok(text) => text,
@@ -48,6 +50,14 @@ pub(super) fn discover_at(
                 return;
             };
             let lower = group.to_ascii_lowercase();
+            if service.is_some_and(|name| {
+                !name.eq_ignore_ascii_case("mysql")
+                    && group.eq_ignore_ascii_case(name)
+                    && !ini::is_server_group(group)
+            }) {
+                source.note(Status::Unresolved, "A MariaDB service-specific option group may override logging; this group is unsupported rather than ignored");
+                return;
+            }
             if ["mysqld-", "mariadb-", "mariadbd-", "server-"]
                 .iter()
                 .any(|prefix| lower.starts_with(prefix))

@@ -9,7 +9,7 @@ type Page = {
   revision: number; query_time: string; filters: Query; matching_entries: number; next_offset: number | null; entries: Entry[];
   counts: { errors_24h: number; warnings_24h: number; errors_7d: number; warnings_7d: number; unknown_times: number };
   timeline: { utc: string; errors: number; warnings: number; other: number; coverage: string }[]; timeline_clipped: boolean;
-  coverage: { sources: { source: string; selected: boolean; status: string; partial: boolean; notes: string[] }[]; files: FileReport[]; retained_entries: number; evicted_entries: number; limits: string[] };
+  coverage: { sources: { source: string; selected: boolean; status: string; partial: boolean; notes: string[] }[]; files: FileReport[]; retained_entries: number; evicted_entries: number; limits: string[]; configured_paths_only: boolean };
 };
 type Task = "open" | "query" | "poll" | "approve" | "copy" | "export";
 const $ = (id: string) => document.getElementById(id)!;
@@ -236,7 +236,7 @@ export function initLogViewer(host: { back(): void }) {
       cell(row, hour.coverage === "observed_only" ? "Observed entries only" : "No verified coverage"); $("logs-hours").append(row);
     }
     $("logs-timeline-note").textContent = page.timeline.length ? page.timeline_clipped ? "Timeline clipped to 168 hours. Older retained entries can still appear in the table." : "Hourly totals reflect the active entry filters." : "No verified UTC times match these filters.";
-    $("logs-coverage-summary").textContent = `${page.coverage.retained_entries} entries retained; ${page.coverage.evicted_entries} evicted. Limits reached: ${page.coverage.limits.map(label).join(", ") || "none"}. History is incomplete.`;
+    $("logs-coverage-summary").textContent = `${page.coverage.retained_entries} entries retained; ${page.coverage.evicted_entries} evicted. Limits reached: ${page.coverage.limits.map(label).join(", ") || "none"}. History is incomplete.${page.coverage.configured_paths_only ? " Configured destinations; active process settings are not verified." : ""}`;
     $("logs-sources").replaceChildren();
     for (const source of page.coverage.sources.filter(source => source.selected)) {
       const section = document.createElement("section"), heading = document.createElement("h3"); heading.textContent = `${names[source.source] || source.source}: ${label(source.status)}${source.partial ? " (partial)" : ""}`; section.append(heading);

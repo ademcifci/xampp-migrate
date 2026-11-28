@@ -10,9 +10,10 @@ const BYTES: usize = 64 * 1024;
 pub(super) fn read(path: &str, name: &str, kind: Kind) -> Result<Option<Vec<String>>, ()> {
     #[cfg(windows)]
     {
+        use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
         use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY};
-        let first = read_view(path, name, kind, KEY_WOW64_64KEY)?;
-        let second = read_view(path, name, kind, KEY_WOW64_32KEY)?;
+        let first = read_view(HKEY_LOCAL_MACHINE, path, name, kind, KEY_WOW64_64KEY)?;
+        let second = read_view(HKEY_LOCAL_MACHINE, path, name, kind, KEY_WOW64_32KEY)?;
         agree(first, second)
     }
     #[cfg(not(windows))]
@@ -34,7 +35,13 @@ fn agree(
 }
 
 #[cfg(windows)]
-fn read_view(path: &str, name: &str, kind: Kind, view: u32) -> Result<Option<Vec<String>>, ()> {
+fn read_view(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    path: &str,
+    name: &str,
+    kind: Kind,
+    view: u32,
+) -> Result<Option<Vec<String>>, ()> {
     use windows_sys::Win32::System::Registry::*;
     struct Key(HKEY);
     impl Drop for Key {
@@ -45,15 +52,7 @@ fn read_view(path: &str, name: &str, kind: Kind, view: u32) -> Result<Option<Vec
     let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
     let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     let mut key = std::ptr::null_mut();
-    let status = unsafe {
-        RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            path.as_ptr(),
-            0,
-            KEY_QUERY_VALUE | view,
-            &mut key,
-        )
-    };
+    let status = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, KEY_QUERY_VALUE | view, &mut key) };
     if status == 2 || status == 3 {
         return Ok(None);
     }
@@ -178,5 +177,146 @@ mod tests {
         assert!(agree(first, Some(vec!["-f".into(), "C:/two.conf".into()])).is_err());
         assert!(agree(Some(vec![]), Some(vec!["hidden".into()])).is_err());
         assert_eq!(agree(None, None).unwrap(), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_registry_reads_private_fixture_values_without_type_or_size_fallback() {
+        use windows_sys::Win32::System::Registry::*;
+        struct Fixture {
+            key: HKEY,
+            path: Vec<u16>,
+        }
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                unsafe {
+                    RegCloseKey(self.key);
+                    RegDeleteTreeW(HKEY_CURRENT_USER, self.path.as_ptr());
+                }
+            }
+        }
+        let path = format!(
+            r"Software\XAMPPToolboxQualification-{}-{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        );
+        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        let mut key = std::ptr::null_mut();
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                wide.as_ptr(),
+                0,
+                std::ptr::null(),
+                0,
+                KEY_READ | KEY_WRITE | KEY_WOW64_64KEY,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(
+            status, 0,
+            "create private registry qualification fixture: {status}"
+        );
+        let fixture = Fixture { key, path: wide };
+        let name: Vec<u16> = "Value".encode_utf16().chain(Some(0)).collect();
+        let set = |kind, data: &[u8]| {
+            assert_eq!(
+                unsafe {
+                    RegSetValueExW(
+                        fixture.key,
+                        name.as_ptr(),
+                        0,
+                        kind,
+                        data.as_ptr(),
+                        data.len() as u32,
+                    )
+                },
+                0
+            );
+        };
+        assert_eq!(
+            read_view(
+                HKEY_CURRENT_USER,
+                &path,
+                "Value",
+                Kind::List,
+                KEY_WOW64_64KEY
+            ),
+            Ok(None)
+        );
+        set(REG_MULTI_SZ, &bytes("-f\0C:/fixture config.conf\0\0"));
+        assert_eq!(
+            read_view(
+                HKEY_CURRENT_USER,
+                &path,
+                "Value",
+                Kind::List,
+                KEY_WOW64_64KEY
+            )
+            .unwrap()
+            .unwrap(),
+            ["-f", "C:/fixture config.conf"]
+        );
+        assert!(read_view(
+            HKEY_CURRENT_USER,
+            &path,
+            "Value",
+            Kind::String,
+            KEY_WOW64_64KEY
+        )
+        .is_err());
+        set(REG_SZ, &bytes("literal\0"));
+        assert_eq!(
+            read_view(
+                HKEY_CURRENT_USER,
+                &path,
+                "Value",
+                Kind::String,
+                KEY_WOW64_64KEY
+            )
+            .unwrap()
+            .unwrap(),
+            ["literal"]
+        );
+        set(REG_EXPAND_SZ, &bytes("%USERPROFILE%\0"));
+        assert!(read_view(
+            HKEY_CURRENT_USER,
+            &path,
+            "Value",
+            Kind::String,
+            KEY_WOW64_64KEY
+        )
+        .is_err());
+        set(REG_MULTI_SZ, &vec![0; BYTES + 2]);
+        assert!(read_view(
+            HKEY_CURRENT_USER,
+            &path,
+            "Value",
+            Kind::List,
+            KEY_WOW64_64KEY
+        )
+        .is_err());
+        set(REG_MULTI_SZ, &[0, 0xd8, 0, 0, 0, 0]);
+        assert!(read_view(
+            HKEY_CURRENT_USER,
+            &path,
+            "Value",
+            Kind::List,
+            KEY_WOW64_64KEY
+        )
+        .is_err());
+        drop(fixture);
+        assert_eq!(
+            read_view(
+                HKEY_CURRENT_USER,
+                &path,
+                "Value",
+                Kind::List,
+                KEY_WOW64_64KEY
+            ),
+            Ok(None)
+        );
     }
 }

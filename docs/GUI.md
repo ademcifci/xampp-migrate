@@ -80,6 +80,8 @@ file is assumed in those cases. An external option file is not read. If service
 inspection fails or finds no matching registration, configured-only fallback is
 explicit. The same check runs on rediscovery. Service-specific groups and a
 running process's actual arguments/settings remain unverified; coverage is partial.
+A matching custom MariaDB service option group is explicitly unresolved, rather
+than silently ignored; the default MySQL client group remains excluded.
 
 Apache source notes now identify supported service ConfigArgs/ImagePath
 `-f`/`-d`/`-D` selection. Inline directives, unsupported options, ambiguous services
@@ -91,6 +93,12 @@ malformed values never silently become absent overrides. No service or registry
 settings are changed. These are registered settings, with active-process/startup
 environment still unverified. No exact registration or unavailable inventory
 retains explicit configured-only fallback.
+
+The page also labels sources as configured destinations outside the expandable
+coverage section, and the displayed backend coverage repeats that active-process
+settings are not verified. This is a qualified 3.2 support boundary, not a claim
+that current processes loaded the on-disk files. Pre-build runtime/trust checks
+are complete; see the [qualification evidence](LOG_VIEWER_3_2_QUALIFICATION.md).
 
 For a discovered external file, expand **Sources, files and coverage** and choose
 **Review external file**. The native dialog shows its source and path label.
@@ -106,7 +114,8 @@ A file changed during review must be reviewed again. An old confirmation cannot
 approve a replacement session. Sessions allow up to 320 approved paths; Refresh
 sources starts a new session when that limit is reached. Approval labels and log
 contents do not pass through diagnostic command logging. CLI queries continue
-to support exact-file approval. Runtime checks remain pending.
+to support exact-file approval. The pre-build runtime/trust checks are qualified;
+the remaining release steps are the canonical build/gate and installed VM checks.
 
 ### Development IPC
 

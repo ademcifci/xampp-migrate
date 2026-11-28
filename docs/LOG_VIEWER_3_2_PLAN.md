@@ -9,7 +9,7 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] MariaDB registered-service option-file selection implemented
 - [x] Apache service ConfigArgs/ImagePath override selection implemented
 - [x] Tomcat procrun/JVM JULI configuration selection implemented
-- [ ] Service/runtime override checks and remaining trust qualification completed
+- [x] Service/runtime override checks and remaining trust qualification completed
 - [x] Bounded single-file snapshot reader and record parsing implemented
 - [x] Shared snapshot dataset, queries, counts and timeline implemented
 - [x] Per-file follow cursor, append, rotation and rewrite handling implemented
@@ -24,12 +24,24 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
-Implementation has started in separate commits: `17f33cc` adds the opened-handle
+Pre-build service/runtime and trust qualification is complete; see the
+[qualification matrix and evidence](LOG_VIEWER_3_2_QUALIFICATION.md). The remaining
+release steps are the canonical versioned local gate/build and Windows VM
+qualification. The configured-only runtime limits below are tested support
+boundaries, rather than additional pre-build implementation tasks.
+
+Implementation was completed in separate commits: `17f33cc` adds the opened-handle
 file boundary, `94a11fc` the registry and PHP/Mailpit/Toolbox discovery, and
 `e481ad6` Apache configuration traversal. Configured-file discovery now covers
 all ten source IDs, including MariaDB, both JULI streams, Mercury and FileZilla
 0.9. The development desktop now exposes the Logs page. No 3.2 installer is
 available yet; these increments retain source version 3.1.0.
+
+The completed qualification run passed 1,788 workspace tests (zero failures,
+25 ignored), including 117 log-viewer tests, and 1,261 full UI checks. Clippy,
+formatting, notices/license checks and packaging/provenance regression passed.
+Normal Windows access also passed the seven earlier sandbox-only failures and
+the temporary native HKCU registry fixture; no failures are waived here.
 
 The single-file reader now reads fixed-size chunks from authorized handles with
 a 2 MiB tail, bounded lines/records, UTF-8/UTF-16 BOM detection and recorded
@@ -43,8 +55,8 @@ The development CLI exposes `logs list` and `logs show`, using the shared snapsh
 and query implementation. JSON streams every matching retained entry with one
 copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). Full filtered
 clipboard copy and UTF-8 text/JSON file export are implemented. Registered override
-selection covers supported MariaDB, Apache and Tomcat configurations. Remaining
-active-process and trust qualification is listed below.
+selection covers supported MariaDB, Apache and Tomcat configurations. Supported
+and unsupported runtime cases have completed pre-build trust qualification.
 Shared snapshots now deduplicate file identities and retain at most 8,000 entries
 or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
 budget and expose per-source/file status, aliases and gaps. Once retention fills,
@@ -234,7 +246,8 @@ rediscovery and export source checks through the shared registry. A later
 registration change is reflected on rediscovery; existing retained generations
 keep their coverage and follow retirement rules. This is registered configuration,
 not proof of an active process's arguments or settings loaded before an edit.
-Service-specific option groups remain unverified; coverage stays partial and
+Custom service-specific option groups are explicitly unresolved instead of
+silently ignored. The default MySQL client group is not a server group. Coverage stays partial and
 `configured_paths_only` stays true. See MariaDB's [option-file reference](https://mariadb.com/docs/server/server-management/install-and-upgrade-mariadb/configuring-mariadb/configuring-mariadb-with-option-files).
 
 Apache now reads the matching service's `Parameters\\ConfigArgs` and ImagePath
@@ -270,9 +283,11 @@ and [procrun parameter model](https://commons.apache.org/proper/commons-daemon/p
 Unavailable inventory/no exact registration retains explicit configured-only
 fallback. Selected registered configs remain partial: active-process arguments,
 service-start overrides, inherited environment and settings loaded before edits
-are unverified. Apache global registry defaults, remaining MariaDB group/runtime
-qualification and VM/trust qualification remain pending. CLI follow remains
-outside 3.2.
+are unverified by this configured-destination viewer. Apache global registry
+defaults without a proven config base and custom MariaDB service groups are
+qualified unresolved cases. The pre-build runtime/trust checklist is complete;
+manual installer/service/dialog checks remain in post-build VM qualification.
+CLI follow remains outside 3.2.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine
@@ -285,8 +300,8 @@ The library reports configured destinations. It does not yet establish the
 effective configuration of a running service. Supported registered configurations
 are selected for MariaDB, Apache and Tomcat, but active-process arguments,
 inherited environment, service-start overrides and settings loaded before edits
-remain unverified. MariaDB service-specific groups and Apache global registry
-defaults also need qualification. Do not present these results as a verified
+remain unverified. Custom MariaDB service groups and unproven Apache global
+registry defaults are explicitly unresolved. Do not present these results as a verified
 active-server inventory.
 Each source returns individual file statuses and a `partial` flag with reasons;
 a readable file does not hide unresolved branches, unsafe generations or caps.
@@ -295,7 +310,7 @@ a readable file does not hide unresolved branches, unsafe generations or caps.
 | --- | --- |
 | Apache error/access | Supported service ConfigArgs/ImagePath -f/-d/-D selection, explicit ServerRoot, literal Define values, known IfModule/IfDefine branches, virtual hosts, local Include/IncludeOptional and a single `*` in the filename. Last ErrorLog per server context wins; shared paths and identities are deduplicated. Unsupported service options, absent proven config location, unknown conditions, dynamic paths, directory globs, continued directives and external includes are unresolved. Piped/provider logs are unsupported. Access remains opt-in. |
 | PHP | Explicit absolute error_log, disabled log_errors, per-site and environment-dependent settings. Relative runtime paths remain unresolved. |
-| MariaDB | A unique exact-path service registration can select a supported absolute local first --defaults-file argument; ambiguous/extra arguments do not fall back to stock. Missing/inaccessible registrations retain explicit configured-only fallback. Existing server_option semantics, absolute error paths or paths relative to an explicitly absolute datadir, and numbered uncompressed rotations apply to the selected file. A stock mysql_error.log fallback is labelled partial. Includes, version-specific groups, console/log-basename overrides, hostname-derived names, relative datadir and paths needing option-file escape resolution remain unresolved. Running-process and service-specific groups remain unverified. |
+| MariaDB | A unique exact-path service registration can select a supported absolute local first --defaults-file argument; ambiguous/extra arguments do not fall back to stock. Missing/inaccessible registrations retain explicit configured-only fallback. Existing server_option semantics, absolute error paths or paths relative to an explicitly absolute datadir, and numbered uncompressed rotations apply to the selected file. A stock mysql_error.log fallback is labelled partial. Custom matching service groups, includes, version-specific groups, console/log-basename overrides, hostname-derived names, relative datadir and paths needing option-file escape resolution are explicitly unresolved. Active-process configuration is not attested. |
 | Tomcat | Separate Catalina/localhost streams from the stock named JULI FileHandler/AsyncFileHandler settings, using supported procrun JVM config/base selection or explicit configured-only fallback. Literal custom directories, prefixes/suffixes and nonrotating files are supported. Date names must be valid yyyy-mm-dd dates. Relative directories, custom handler names, other variable expansion, complex properties syntax and unsupported/ambiguous JVM overrides are unresolved. Active-process/inherited environment remain unverified. |
 | Mercury | Explicit .log destinations in MercuryS, MercuryH, Maiser and MercuryB sections. Missing settings, disabled logging and unresolved paths are distinct. Session transcripts are outside the supported family. Module activity is not yet verified. |
 | FileZilla 0.9 | Read-only logging flags through the existing XML parser. Disabled stock logging is explicit. Enabled logging scans the fixed Logs directory for FileZilla Server.log and valid fzs-yyyy-mm-dd.log names, including retained history. Both stock XML filename spellings are recognized; 1.x and unknown flag/type values remain unresolved. |
@@ -325,8 +340,9 @@ primary references for [Apache configuration](https://httpd.apache.org/docs/2.4/
 [MariaDB error logs](https://mariadb.com/docs/server/server-management/server-monitoring-logs/error-log)
 and [JULI file handlers](https://tomcat.apache.org/tomcat-9.0-doc/api/org/apache/juli/FileHandler.html).
 FileZilla 0.9 option and filename strings were checked in the vendor binary;
-that binary was not executed. Reader-format parsing and live service/task
-qualification remain separate work.
+that binary was not executed. Pre-build reader/trust/runtime qualification is
+recorded in the [qualification report](LOG_VIEWER_3_2_QUALIFICATION.md); manual
+installed service/task/dialog checks remain part of post-build VM qualification.
 
 3.2 delivers a read-only **Logs** page from Servers, a per-server **Logs** link, and an **Open logs** action beside applicable failure excerpts. The page displays discovered sources, recent entries, severity and time filters, counts for the last 24 hours and seven days, an hourly timeline, follow, copy and export. The CLI shares discovery, parsing, filtering, coverage and redaction. Apache access logs are available by explicit selection and excluded from the aggregate view by default. A standalone source without a recognized text format can still show raw-style, redacted lines with unknown severity and time.
 

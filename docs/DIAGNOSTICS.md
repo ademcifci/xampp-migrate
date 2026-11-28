@@ -102,14 +102,16 @@ local option file from a unique exact-path registration. Additional/ambiguous
 arguments do not silently fall back to stock; unavailable inventory or no matching
 service explicitly retains configured-only fallback. External option files are
 not read. CLI, desktop discovery/follow and export protection share this selection.
-Source notes remain partial: running-process arguments and service-specific groups
-are unverified. Apache also selects supported ConfigArgs/ImagePath -f/-d/-D
+Source notes remain partial: running-process arguments are not attested, and
+matching custom service groups are explicitly unresolved instead of ignored.
+Apache also selects supported ConfigArgs/ImagePath -f/-d/-D
 overrides; Tomcat selects supported procrun Bootstrap/JVM JULI config/base paths.
 Unsupported or ambiguous overrides are unresolved. Registry values are bounded,
 typed, strict UTF-16; 32/64-bit views must agree. No settings are changed and raw
-service values stay out of IPC/diagnostics. Active-process/start-time environment,
-Apache global registry defaults and remaining MariaDB group/trust qualification
-remain pending;
+service values stay out of IPC/diagnostics. Active-process/start-time environment
+is outside the configured-destination claim; unproven Apache global defaults and
+custom MariaDB service groups are qualified unresolved cases. Pre-build runtime
+and trust qualification is complete; see [evidence](LOG_VIEWER_3_2_QUALIFICATION.md).
 Refresh sources performs a new bounded capture and requires fresh file approvals.
 See [GUI usage](GUI.md#logs-32-development).
 Continue using the existing session files and bounded failure excerpts

@@ -425,8 +425,7 @@ pub(super) fn validate_path(path: &Path) -> Result<(), FileError> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(super) fn same_path(a: &Path, b: &Path) -> bool {
     a.components().count() == b.components().count()
         && a.components().zip(b.components()).all(|(a, b)| {
             a.as_os_str()

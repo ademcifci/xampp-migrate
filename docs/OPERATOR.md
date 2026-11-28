@@ -37,13 +37,17 @@ failed exports require another explicit request. Check the chosen destination
 after an error before retrying. MariaDB source notes identify supported registered
 service option-file selection or an explicit configured-only fallback. Ambiguous
 registrations/additional arguments remain unresolved; external option files are
-not read. Running-process settings/service-specific groups and remaining runtime
-checks are unverified. Apache source notes also show supported service
+not read. Matching custom service groups are unresolved rather than silently
+ignored. Running-process settings are outside the configured-destination claim.
+Apache source notes also show supported service
 ConfigArgs/ImagePath config/root/definition selection; Tomcat notes show supported
 procrun Bootstrap/JVM JULI config/base selection. Unsupported options, registry
 errors, conflicting views and ambiguous services remain unresolved. No service
 or registry changes are made. Active-process/start-time overrides and inherited
 environment remain unverified; configured-only fallback is explicit.
+Pre-build service/runtime and trust checks are complete; see the
+[qualification report](LOG_VIEWER_3_2_QUALIFICATION.md). The next release stage is
+the canonical 3.2 gate/build, followed by installed VM checks.
 See [GUI usage](GUI.md#logs-32-development),
 [progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
 
