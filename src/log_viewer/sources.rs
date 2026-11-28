@@ -95,7 +95,7 @@ impl From<FileError> for Status {
             FileError::Missing => Self::Missing,
             FileError::Unreadable => Self::Unreadable,
             FileError::UnsafePath | FileError::Unsupported => Self::Unsupported,
-            FileError::Changed => Self::Unresolved,
+            FileError::Changed | FileError::HandleLimit => Self::Unresolved,
             FileError::ApprovalRequired => Self::ApprovalRequired,
         }
     }

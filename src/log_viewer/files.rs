@@ -2,6 +2,107 @@
 //! a canonical path and file identity; every subsequent open checks both again.
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+thread_local! {
+    static HANDLE_BUDGET: std::cell::RefCell<Option<HandleBudget>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Share one budget across a viewer's serialized blocking requests. Retained
+/// handles keep their permits even after a request returns or changes threads.
+#[derive(Debug, Clone, Default)]
+pub struct HandleBudget(Arc<AtomicUsize>);
+
+impl HandleBudget {
+    pub const LIMIT: usize = 32;
+
+    pub fn run<T>(&self, request: impl FnOnce() -> T) -> T {
+        struct Restore(Option<HandleBudget>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                HANDLE_BUDGET.with(|current| *current.borrow_mut() = self.0.take());
+            }
+        }
+        // Nested helpers inherit the active request's budget.
+        let previous = HANDLE_BUDGET.with(|current| {
+            let mut current = current.borrow_mut();
+            let previous = current.clone();
+            if current.is_none() {
+                *current = Some(self.clone());
+            }
+            previous
+        });
+        let _restore = Restore(previous);
+        request()
+    }
+
+    pub fn live_handles(&self) -> usize {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Debug)]
+struct HandlePermit(Option<HandleBudget>);
+
+impl HandlePermit {
+    fn acquire() -> Result<Self, FileError> {
+        let budget = HANDLE_BUDGET.with(|current| current.borrow().clone());
+        if let Some(budget) = &budget {
+            let mut count = budget.live_handles();
+            loop {
+                if count >= HandleBudget::LIMIT {
+                    return Err(FileError::HandleLimit);
+                }
+                match budget.0.compare_exchange_weak(
+                    count,
+                    count + 1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => break,
+                    Err(current) => count = current,
+                }
+            }
+        }
+        Ok(Self(budget))
+    }
+}
+
+impl Drop for HandlePermit {
+    fn drop(&mut self) {
+        if let Some(budget) = &self.0 {
+            budget.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+/// The native file closes before its budget permit is released.
+#[derive(Debug)]
+pub struct ReadFile {
+    file: File,
+    _permit: HandlePermit,
+}
+
+impl ReadFile {
+    pub fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
+        self.file.metadata()
+    }
+}
+
+impl std::io::Read for ReadFile {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut self.file, buffer)
+    }
+}
+
+impl std::io::Seek for ReadFile {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        std::io::Seek::seek(&mut self.file, position)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,6 +119,8 @@ pub enum FileError {
     ApprovalRequired,
     #[error("Log file identity checks require Windows")]
     Unsupported,
+    #[error("The log viewer's open-file limit was reached")]
+    HandleLimit,
 }
 
 fn io_error(error: std::io::Error) -> FileError {
@@ -116,7 +219,7 @@ impl AuthorizedFile {
         self.0.identity()
     }
 
-    pub fn open(&self) -> Result<File, FileError> {
+    pub fn open(&self) -> Result<ReadFile, FileError> {
         let opened = open_checked(&self.0.path, true)?;
         if opened.identity != self.0.identity || opened.path != self.0.path {
             return Err(FileError::Changed);
@@ -126,11 +229,11 @@ impl AuthorizedFile {
 }
 
 struct Opened {
-    file: File,
+    file: ReadFile,
     path: PathBuf,
     identity: FileIdentity,
     // Keep every ancestor fixed until path-based directory enumeration ends.
-    ancestors: Vec<File>,
+    ancestors: Vec<ReadFile>,
 }
 
 /// Enumerate names only while the directory and its ancestors cannot be moved.
@@ -139,6 +242,7 @@ pub fn directory_entries(path: &Path, limit: usize) -> Result<(Vec<PathBuf>, boo
     #[cfg(windows)]
     {
         let opened = checked(path, true, false)?;
+        let _enumeration_permit = HandlePermit::acquire()?;
         let mut entries = std::fs::read_dir(&opened.path).map_err(io_error)?;
         let mut result = Vec::new();
         for _ in 0..limit {
@@ -237,6 +341,7 @@ fn open_path(path: &Path, directory: bool, read: bool) -> Result<Opened, FileErr
     if !matches!(unsafe { GetDriveTypeW(wide.as_ptr()) }, 2 | 3) {
         return Err(FileError::UnsafePath);
     }
+    let permit = HandlePermit::acquire()?;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .access_mode(if read {
@@ -267,7 +372,10 @@ fn open_path(path: &Path, directory: bool, read: bool) -> Result<Opened, FileErr
         return Err(FileError::Changed);
     }
     Ok(Opened {
-        file,
+        file: ReadFile {
+            file,
+            _permit: permit,
+        },
         path: final_path,
         identity: FileIdentity {
             volume: info.dwVolumeSerialNumber,

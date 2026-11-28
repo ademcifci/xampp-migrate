@@ -97,7 +97,7 @@ pub fn scan_sources(
 }
 
 struct Opened {
-    file: std::fs::File,
+    file: super::files::ReadFile,
     stream: Stream,
     coverage: FileCoverage,
 }

@@ -59,9 +59,16 @@ while retaining one primary identity; Toolbox fields stay whitelisted even when
 the same file is also an Apache/PHP source. Entries retain their aliases across
 generation changes.
 
+The file layer now provides a shared 32-handle request budget, counting retained
+files, transient ancestor checks and directory enumeration. Permits survive
+worker-thread changes and release on errors, panic unwinding and file closure.
+Nested requests inherit the active budget. The desktop session must wrap every
+discovery, open and poll request in the same budget; standalone CLI snapshots
+continue to read one file at a time without a desktop session.
+
 This is a library cursor, not a desktop follow session. The session layer still
-needs one active viewer, discovery of new dated files, 16-cursor/32-total-handle
-limits (including transient path checks), shared 2 MiB pending-state accounting,
+needs one active viewer, discovery of new dated files, a 16-cursor limit and
+wiring of the shared handle budget, shared 2 MiB pending-state accounting,
 idle expiry, serialized polls and root/page/visibility lifecycle. Cursor dropping
 closes its handle; no automatic polling or CLI follow has been introduced.
 

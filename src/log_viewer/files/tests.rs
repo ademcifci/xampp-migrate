@@ -29,6 +29,80 @@ impl Drop for Scratch {
 }
 
 #[test]
+fn handle_budget_counts_retained_files_across_worker_requests() {
+    let s = Scratch::new();
+    let path = s.file("install/error.log");
+    let budget = HandleBudget::default();
+    let worker_budget = budget.clone();
+    let file = std::thread::spawn(move || {
+        worker_budget.run(|| {
+            let candidate = Candidate::inspect(&path).unwrap();
+            AuthorizedFile::approve_external(&candidate).open().unwrap()
+        })
+    })
+    .join()
+    .unwrap();
+    assert_eq!(budget.live_handles(), 1);
+    budget.run(|| {
+        let file = s
+            .roots()
+            .authorize(&Candidate::inspect(&s.0.join("install/error.log")).unwrap())
+            .unwrap()
+            .open()
+            .unwrap();
+        assert_eq!(budget.live_handles(), 2);
+        drop(file);
+    });
+    assert_eq!(budget.live_handles(), 1);
+    drop(file);
+    assert_eq!(budget.live_handles(), 0);
+}
+
+#[test]
+fn directory_enumeration_and_failed_path_checks_release_permits() {
+    let s = Scratch::new();
+    let budget = HandleBudget::default();
+    budget.run(|| {
+        let count = s.0.ancestors().count();
+        let held: Vec<_> = (0..HandleBudget::LIMIT - count)
+            .map(|_| HandlePermit::acquire().unwrap())
+            .collect();
+        // The directory's checked handles fit, but ReadDir's extra handle does not.
+        assert_eq!(
+            directory_entries(&s.0, 10).unwrap_err(),
+            FileError::HandleLimit
+        );
+        assert_eq!(budget.live_handles(), held.len());
+        drop(held);
+        assert_eq!(
+            Candidate::inspect(&s.0.join("missing.log")).unwrap_err(),
+            FileError::Missing
+        );
+        assert_eq!(budget.live_handles(), 0);
+        assert!(directory_entries(&s.0, 10).is_ok());
+        assert_eq!(budget.live_handles(), 0);
+    });
+}
+
+#[test]
+fn handle_budget_cannot_be_bypassed_by_nesting_and_restores_after_panic() {
+    let budget = HandleBudget::default();
+    let other = HandleBudget::default();
+    assert!(std::panic::catch_unwind(|| budget.run(|| {
+        let _held: Vec<_> = (0..HandleBudget::LIMIT)
+            .map(|_| HandlePermit::acquire().unwrap())
+            .collect();
+        other.run(|| assert_eq!(HandlePermit::acquire().unwrap_err(), FileError::HandleLimit));
+        assert_eq!(other.live_handles(), 0);
+        panic!("exercise request cleanup");
+    }))
+    .is_err());
+    assert_eq!(budget.live_handles(), 0);
+    let outside = HandlePermit::acquire().unwrap();
+    assert!(outside.0.is_none());
+}
+
+#[test]
 fn reads_authorized_local_files_and_shares_with_writers() {
     let s = Scratch::new();
     for relative in ["install/error.log", "work/session.log"] {
