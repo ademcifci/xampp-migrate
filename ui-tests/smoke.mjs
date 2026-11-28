@@ -4050,7 +4050,7 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
     }
   }, {});
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
-  check("first chooser keeps seven cards when no extra component is installed", (await page.$$("#mode-main .mode-choice:not([hidden])")).length === 7);
+  check("first chooser includes Servers among eight cards when no extra component is installed", (await page.$$("#mode-main .mode-choice:not([hidden])")).length === 8 && await page.isVisible("#mode-servers"));
   await page.click("#mode-parts");
   await page.waitForTimeout(200);
   check("component chooser has three cards", (await page.$$("#parts-main .mode-choice")).length === 3);
@@ -5767,6 +5767,8 @@ async function main() {
     try {
       if (process.env.XM_TEST_SCENARIO === "servers") {
         await testServers(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "component-chooser") {
+        await testComponentChooserAndPhpMyAdmin(browser);
       } else if (process.env.XM_TEST_SCENARIO === "components") {
         await testComponentPageLayout(browser);
         await testPhpCheck(browser);
