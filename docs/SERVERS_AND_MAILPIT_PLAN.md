@@ -368,6 +368,8 @@ These were requested by the owner on 2026-11-27, inspired by Modern XAMPP Contro
 
 ### C1. Logs in one place (3.2)
 
+The [3.2 implementation plan](LOG_VIEWER_3_2_PLAN.md) supersedes the scope, design details and historical estimate in this sketch. The current estimate is 6–10 hours for implementation and local verification. No runtime work has started.
+
 Every server log in one window, each with a count of its recent errors. Lines are split into time, level and message, and a timeline shows when things went wrong. It opens from the Servers screen (a **Logs** button per row, and one for all) and from failure reports.
 
 - **Read-only.** It uses the `logs` sources from the module table (§3.2) and the bounded reader from B8 item 1.

@@ -1,5 +1,9 @@
 # Pick-up notes
 
+## 3.2 Logs viewer plan
+
+The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) is ready. The 3.2 work is planning only. The 3.1 build and qualification status is below.
+
 ## 3.1 Servers canonical release built; Windows VM qualification pending
 
 The owner chose to proceed with 3.1 while 3.0 VM qualification remains pending. The Servers screen, backend and CLI are implemented and reviewed. The canonical release script completed with exit 0 from clean source commit `83f4b643315f4476b92cae8d3cadfc2a1e63f74c`: 1,539 library tests passed and 17 were ignored; workspace tests, Clippy, UI build, dependency checks, packaging regression and full Playwright smoke passed. The first gate attempt stopped at a stale chooser-count assertion; the reviewed fix was committed before the full retry. Logs: `.local-work/servers31-release.log` and `.local-work/servers31-release-retry.log`.
