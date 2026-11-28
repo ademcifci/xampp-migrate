@@ -4,6 +4,12 @@
 - **Status (2026-11-28):** Part A is included in the 3.0.0 build; Part B is included in the locally gated 3.1.0 build (see `NEXT_SESSION.md`). Windows VM qualification remains pending. C1 is included in the locally gated 3.2.0 build, with CLI queries and desktop Logs filters/counts/timeline/paging/copy/follow, automatic discovery and exact-file session approval and full filtered clipboard copy/text/JSON export implemented; supported registered MariaDB/Apache/Tomcat configuration selection is implemented; pre-build runtime/trust qualification is complete ([evidence](LOG_VIEWER_3_2_QUALIFICATION.md)); the canonical 3.2.0 gate/build passed; Windows VM qualification remains pending. C2/C3 remain plans. Part A replaces the B6 step of the 3.0 build in [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) section 15. Parts B and C are after 3.0.
 - **Builds on:** B1 (Turn off / Turn back on, `component_service`, `component_power`), B4 (detached start and stop for Tomcat, root-file edits, journals), and the existing PHP update. Read those plans first; this one only describes what's new.
 
+The post-3.2.0 source UX now groups component maintenance in one Components hub,
+with individual Tomcat, Mailpit, FileZilla and Mercury panels. Shared task
+navigation links Servers, Logs and Components; disable/restore actions are
+separate from temporary server stops. See [GUI navigation](GUI.md#navigation-and-component-maintenance).
+These changes require a new versioned installer build.
+
 ## Contents
 
 1. [Decisions](#1-decisions)

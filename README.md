@@ -32,6 +32,11 @@ and trust checks are qualified; active-process settings remain explicitly outsid
 the configured-destination claim. The canonical 3.2.0 build passed; VM checks remain open. The 3.1 installers
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 
+The source UI after this build groups v3 maintenance in **Components**, with
+separate Tomcat, Mailpit, FTP and Mercury panels and shared **Home / Servers /
+Logs / Components** navigation. These UX changes need a new versioned installer
+build; the existing 3.2.0 artifacts retain the earlier interface.
+
 ## Requirements
 
 - **Windows only** — the CLI and desktop app do not build on Linux/macOS.

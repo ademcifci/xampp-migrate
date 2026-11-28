@@ -1,5 +1,39 @@
 # Pick-up notes
 
+## v3.x UI/UX follow-up after the 3.2.0 build
+
+The owner requested a coherent UX across all v3.x additions, including Tomcat,
+FileZilla migration, Mercury disable/restore, Mailpit, Servers and Logs.
+
+- [x] Consolidate component maintenance into one Components hub, with separate entries for each component.
+- [x] Add shared Home / Servers / Logs / Components navigation and a direct Logs entry on Home.
+- [x] Show one extra-component panel at a time; preserve explicit server links and startup recovery selection.
+- [x] Separate disable/restore (startup changes) from temporary Start/Stop and from update/setup work.
+- [x] Fix Mailpit checkbox sizing and narrow-window layout; shorten setup copy.
+- [x] Put compatible Tomcat versions first, with unmet requirements in a separate disclosure.
+- [x] Give Servers readable status/version/run-method/PID/port fields and consistent page spacing.
+- [x] Group Logs counts, source attention, entries, clipboard actions and saved results; move detailed explanations into help.
+- [x] Update guides, feature status and plans to distinguish source UX from built installers.
+- [x] Complete final full UI regression and record results.
+- [ ] Build these UX changes under a new version and qualify installers on a Windows VM.
+
+UI implementation is committed as `990d790`. Focused v3 browser checks passed
+all 311 checks, including slow-read navigation, component updates/recovery, Mailpit
+setup/update/removal, server actions, Logs lifecycle and exports. Frontend
+typecheck/build and HTML ID uniqueness checks passed. The new source has no
+backend or dependency changes. The final full UI suite passed all 1,274 checks
+with zero failures: `.local-work/v3-ux-complete-ui.log`. Focused v3 log:
+`.local-work/v3-ux-final-navigation.log` (311 passed). Initial runs exposed the
+FileZilla focus/recovery-selection issues fixed in this commit and an obsolete
+three-card assertion, updated for the seven-component hub; none are waived.
+Rust tests were not rerun for these frontend-only changes. Installed Windows
+WebView/native-dialog and VM qualification remain separate from browser mocks.
+Screenshots are in `.local-work/v3-*.png` and `.local-work/log-viewer-ui.png`.
+The existing 3.2.0 artifacts remain at their recorded hashes; they predate these
+UX changes, so release status is expected to be STALE after this source commit.
+Before rebuilding, bump the release version (for example 3.2.1), regenerate
+notices if lock metadata changes, commit cleanly, and use the canonical script.
+
 ## 3.2.0 local gate and release build complete
 
 The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) was implemented in checked, separately committed increments:

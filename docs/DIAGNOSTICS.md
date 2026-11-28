@@ -54,6 +54,12 @@ for diagnosis but cannot authorize or replace a recovery journal.
 
 ## Central log viewer (3.2)
 
+The source UI after the 3.2.0 build also offers **View logs** on Home and shared
+task navigation. Source-attention guidance beside the entries opens the source
+details. **How this view works** explains count filters and bounded history;
+copy and saved-result actions are grouped below the entries. These UX changes
+require a new versioned installer build.
+
 Configured-file discovery is implemented for Apache, PHP, MariaDB, Catalina and
 localhost JULI streams, Mailpit, Mercury, FileZilla 0.9 and Toolbox sessions.
 Discovery is bounded and read-only, reports partial or unresolved sources, and

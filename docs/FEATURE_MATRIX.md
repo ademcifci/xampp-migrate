@@ -1,6 +1,11 @@
 # Feature matrix
 
-## Current 3.2.0 capabilities
+## Current capabilities
+
+The source UI now has shared Home/Servers/Logs/Components navigation, a component
+hub and separate Tomcat, Mailpit, FTP and Mercury panels. These UX changes are
+newer than the recorded 3.2.0 installers; rebuild under a new version before
+installer qualification.
 
 | Capability | Status |
 |---|---|

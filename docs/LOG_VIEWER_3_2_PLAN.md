@@ -4,6 +4,10 @@
 
 This is an implementation plan. The baseline is `2f876bc` on `feature/v3-components`. Toolbox 3.1.0 was built from `83f4b64`. Its canonical local gate passed with 1,539 library tests and 17 ignored. Windows VM qualification remains pending. The viewer belongs to the standalone Toolbox and uses its selected XAMPP installation and Work Root. [Current handoff](../NEXT_SESSION.md) · [3.1 audit](PRODUCTION-READINESS-AUDIT-2026-11-28-pass42.md)
 
+Post-build source UX: Logs now shares task navigation with Servers and Components,
+shows count cards and visible source-attention guidance, and groups copy/export
+actions below the entries. These changes are not in the recorded 3.2.0 installers.
+
 - [x] 3.2 plan written
 - [x] Configured-file registry and bounded discovery implemented
 - [x] MariaDB registered-service option-file selection implemented

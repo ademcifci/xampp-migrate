@@ -4,6 +4,27 @@ From 2.0.13, Automatic mode reloads the saved run whenever you return to it. A r
 
 On the test pause, **Skip testing** explicitly records that testing was skipped. If a reboot stopped the test database, **Rebuild the test copy and try again** rebuilds the missing results before pausing again. **Finished** offers **Put my old XAMPP back** with the same typed-folder confirmation until Finalize ends the rollback window. A rollback completed in Advanced mode is reflected when returning to Automatic mode.
 
+## Navigation and component maintenance
+
+The source UI after the 3.2.0 build groups maintenance under **Components**.
+Its hub offers PHP, MariaDB, phpMyAdmin, Tomcat, Mailpit test mail, FileZilla FTP
+and legacy Mercury mail. Home also exposes **Servers** and **View logs** directly.
+The v3 screens share **Home / Servers / Logs / Components** navigation; changing
+tasks is refused while a mutation operation runs.
+
+Tomcat, Mailpit, FileZilla and Mercury have separate component panels with a
+component picker. Server update links and launch recovery prompts select the
+relevant panel. **Disable or restore this server** is separate from update/setup
+actions: disabling changes startup settings, whereas **Stop** on Servers is a
+temporary stop. Existing confirmation and administrator requirements still apply.
+Compatible Tomcat lines appear first; a disclosure explains other lines whose
+requirements are not met. A slow Tomcat version lookup does not block navigation
+to another component. Mailpit checkbox rows retain usable label widths in narrow
+windows.
+
+These UX changes are newer than the recorded 3.2.0 installers and need a new
+versioned canonical build before installer qualification.
+
 ## Servers
 
 Choose **Servers** from the mode chooser or a component page. It shows the selected XAMPP folder, each server's version, status, run method, PIDs and configured ports with an owner when available. It refreshes on entry, on focus and every three seconds while visible. Start, Stop and Restart are enabled only when supported and allowed by the current elevation; Start all and Stop all continue through individual failures. Errors and bounded log tails appear as text. Actions use the shared job progress and cancellation controls. Closing the app does not stop servers started independently by it.
@@ -22,6 +43,12 @@ Select a source, severity (including **Problems**), time window and literal text
 then **Apply filters**. A specified starting time requires an RFC3339 date with
 `Z` or an explicit offset. Counts use source/text filters and their own 24-hour
 and seven-day windows; entries and the UTC hourly timeline use all entry filters.
+
+The source UI shows recent counts as cards, keeps **Watch for new entries** with
+the filters, and groups clipboard actions separately from saved filtered results
+below the entries. A source-attention button opens source details with keyboard
+focus when logging is missing or unresolved. **How this view works** explains
+the configured-path scope, bounded history and count/filter differences.
 Unresolved local times remain labeled, and empty hours never imply full coverage.
 The tables support keyboard scrolling. **Sources, files and coverage** shows
 missing/disabled/unresolved sources, approvals, gaps, encoding assumptions and caps.
@@ -264,7 +291,7 @@ IPC commands (Rust → UI):
 | Elevation | `get_elevation_status`, `relaunch_elevated` (UAC prompt; the current window closes once the elevated one launches), `relaunch_with_env_settings` (relaunches with `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS`/`HTDOCS_RECONCILE_*` overrides applied, optionally elevated), `relaunch_with_db_password` (relaunches with the database password set in the child process's environment only, never on its command line; never elevated) |
 | Automatic upgrade | `autopilot_suggest_inputs`, `autopilot_validate_inputs`, `autopilot_run_folder_mismatch`, `autopilot_return_to_run_folder`, `autopilot_list_databases`, `autopilot_list_wordpress_sites`, `autopilot_preflight`, `autopilot_list_tasks`, `autopilot_get_run`, `autopilot_start_prepare`, `autopilot_resume`, `autopilot_failed_exports`, `autopilot_check_repair_target`, `autopilot_resolve_failed_exports`, `autopilot_start_test_site`, `autopilot_continue_after_tests`, `autopilot_config_differences`, `autopilot_carry_plan`, `autopilot_carry_apply`, `autopilot_list_cutover_tasks`, `autopilot_rehearse_cutover`, `autopilot_upgrade`, `autopilot_recover`, `autopilot_accept_site_regressions`, `autopilot_support_notes` (Finished page: out-of-support PHP or MariaDB now installed, naming the mode that fixes it), `autopilot_finalize_notice` (what deleting the old install would also delete, and the backup folder to restore from), `autopilot_finalize` (`src-tauri/src/autopilot_commands.rs`). Starting a run saves its folders and version as the app settings, so Advanced mode and the next launch work on the same install. |
 
-**Current stack** lists detected component versions and support notes. **Update other components** offers Tomcat check, preparation, switch and rollback; a FileZilla migration guide; Mercury power controls; and Mailpit setup and Start/Stop. Administrator rights are required when a service or scheduled task must change. Automatic and Advanced full-upgrade review offer an initially unchecked Mailpit messages choice; stop Mailpit before applying it. An out-of-date review can be rebuilt without messages.
+**Current stack** lists detected component versions and support notes. **Components** offers Tomcat check, preparation, switch and rollback; a FileZilla migration guide; Mercury power controls; and Mailpit setup and Start/Stop. Administrator rights are required when a service or scheduled task must change. Automatic and Advanced full-upgrade review offer an initially unchecked Mailpit messages choice; stop Mailpit before applying it. An out-of-date review can be rebuilt without messages.
 
 Backup, stage, DB import, Apache smoke, release pin, and cutover wizard steps run on background threads so the window stays responsive. Backup, stage, pin, and wizard steps also report progress (`job-progress` events) under the status line, with elapsed time and a **Cancel** button (`cancel_job`). Cancel stops at the next safe point: between database dumps, mid-copy (robocopy and mysqldump are killed), or mid-download/extract. A cancelled backup removes its own partial folder, a cancelled stage removes its partial extraction, and downloads go to a `.part` file that's renamed only once complete. Work past Promote's point of no return, and the whole Rollback step, ignore cancel. WordPress configure/prepare default to **preview** unless you check **Apply changes**. Automated production cutover execute remains CLI-blocked.
 
