@@ -2,21 +2,20 @@
 
 ## Current capabilities
 
-The source UI now has shared Home/Servers/Logs/Components navigation, a component
-hub and separate Tomcat, Mailpit, FTP and Mercury panels. These UX changes are
-newer than the recorded 3.2.0 installers; rebuild under a new version before
-installer qualification.
+The 3.2.1 UI has shared Home/Servers/Logs/Components navigation, a component
+hub and separate Tomcat, Mailpit, FTP and Mercury panels. The canonical 3.2.1
+gate/build passed; Windows VM qualification remains pending.
 
 | Capability | Status |
 |---|---|
 | Full upgrade, PHP, MariaDB and phpMyAdmin updates; local HTTPS and domains | Implemented in GUI and CLI; Windows VM qualification remains open |
 | Tomcat update, FileZilla migration guide, Mercury power controls and Mailpit test mail | Implemented; service, task and migration paths still need Windows VM qualification |
 | Servers inventory and supported Start, Stop and Restart; ordered Start all / Stop all | Implemented in GUI and CLI; isolated detached Tomcat lifecycle passed locally, full Windows VM qualification pending |
-| Unified log viewer | Included in the locally gated 3.2.0 build: CLI queries and desktop filters/counts/timeline/paging/copy/follow, bounded automatic discovery and exact-file session approval implemented. Full filtered clipboard copy and UTF-8 text/JSON export include filters and coverage; export uses a native Save dialog and protects source logs. Supported registered MariaDB/Apache/Tomcat configuration selection is implemented; pre-build runtime/trust qualification is complete ([evidence](LOG_VIEWER_3_2_QUALIFICATION.md)); the canonical 3.2.0 gate/build passed; Windows VM qualification remains pending. Not included in the 3.1 installers. See [progress and limits](LOG_VIEWER_3_2_PLAN.md). |
+| Unified log viewer | Included in the locally gated 3.2.1 build: CLI queries and desktop filters/counts/timeline/paging/copy/follow, bounded automatic discovery and exact-file session approval implemented. Full filtered clipboard copy and UTF-8 text/JSON export include filters and coverage; export uses a native Save dialog and protects source logs. Supported registered MariaDB/Apache/Tomcat configuration selection is implemented; pre-build runtime/trust qualification is complete ([evidence](LOG_VIEWER_3_2_QUALIFICATION.md)); the canonical 3.2.1 gate/build passed; Windows VM qualification remains pending. Not included in the 3.1 installers. See [progress and limits](LOG_VIEWER_3_2_PLAN.md). |
 | PHP settings/Xdebug and side-by-side PHP versions | Proposed for later versions; not included in 3.2 |
 | Windows CI | Runs on pushes to main/master, pull requests and manual dispatch ([workflow](../.github/workflows/ci.yml)) |
 
-The 3.2.0 canonical release build passed its local gate; see [the current handoff](../NEXT_SESSION.md). The tables below preserve earlier feature and qualification history.
+The 3.2.1 canonical release build passed its local gate; see [the current handoff](../NEXT_SESSION.md). The tables below preserve earlier feature and qualification history.
 
 ## Historical component-update feature branch (2026-10-31)
 

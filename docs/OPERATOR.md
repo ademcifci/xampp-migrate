@@ -100,7 +100,7 @@ Recovery state (component update journals, an unfinished full upgrade, local dom
 
 ## Other components and test mail
 
-In the source UI after the 3.2.0 build, open **Components**, then choose Tomcat, Mailpit, FileZilla or Mercury. The component picker shows one component at a time. **Disable or restore this server** changes startup settings; use **Stop** on Servers for a temporary stop. Tomcat updates require administrator rights, keep a previous copy for rollback, and repoint an existing service in place. Test your own web apps explicitly: they can connect to real databases. FileZilla's guide saves its settings and explains the manual move to 1.x. Mercury can be turned off and restored; Mailpit provides local test mail in its place.
+In 3.2.1, open **Components**, then choose Tomcat, Mailpit, FileZilla or Mercury. The component picker shows one component at a time. **Disable or restore this server** changes startup settings; use **Stop** on Servers for a temporary stop. Tomcat updates require administrator rights, keep a previous copy for rollback, and repoint an existing service in place. Test your own web apps explicitly: they can connect to real databases. FileZilla's guide saves its settings and explains the manual move to 1.x. Mercury can be turned off and restored; Mailpit provides local test mail in its place.
 
 For a full upgrade, **Carry Mailpit's messages** is off at the start of each session. Stop Mailpit before applying it. The program and scripts carry automatically, while logs stay with the old install. If Start with Windows is configured, the upgrade reapplies Local Service access; a failure is reported as a warning. Backup's separate message option is also off by default and requires Mailpit stopped.
 

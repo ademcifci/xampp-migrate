@@ -18,7 +18,7 @@ The desktop app also has a **Settings** screen: every field of the shared settin
 
 Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). Every finding from the audits so far is fixed or recorded in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md); the latest audit is listed in [docs/README.md](docs/README.md).
 
-The locally gated **3.2.0** build includes configured log-source discovery, bounded
+The locally gated **3.2.1** build includes configured log-source discovery, bounded
 snapshots, shared queries, `logs list`/`logs show` and bounded multi-file follow are
 implemented in the library. The Logs page adds filters, counts,
 timeline, paging, copy and visibility-aware follow from Servers. Follow discovers
@@ -29,13 +29,13 @@ with filters and coverage. Exports use the native Save dialog and protect source
 logs from replacement. Supported registered configurations select MariaDB option
 files, Apache service arguments and Tomcat procrun/JVM JULI paths. Pre-build runtime
 and trust checks are qualified; active-process settings remain explicitly outside
-the configured-destination claim. The canonical 3.2.0 build passed; VM checks remain open. The 3.1 installers
+the configured-destination claim. The canonical 3.2.1 build passed; VM checks remain open. The 3.1 installers
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 
-The source UI after this build groups v3 maintenance in **Components**, with
+The 3.2.1 UI groups v3 maintenance in **Components**, with
 separate Tomcat, Mailpit, FTP and Mercury panels and shared **Home / Servers /
-Logs / Components** navigation. These UX changes need a new versioned installer
-build; the existing 3.2.0 artifacts retain the earlier interface.
+Logs / Components** navigation. The canonical 3.2.1 build includes these UX
+changes; Windows VM qualification remains pending.
 
 ## Requirements
 
@@ -336,7 +336,7 @@ The desktop app footer (**Work folder locked?**) and CLI `cutover wizard lock-st
 
 ## Roadmap
 
-The upgrade, component, Servers and local configuration modes are implemented in the CLI and desktop app. The 3.2.0 canonical release build passed its local gate. A separate isolated Tomcat start, restart and stop also passed. The PHP-only patch update has also run on a Windows VM; broader VM qualification remains open.
+The upgrade, component, Servers and local configuration modes are implemented in the CLI and desktop app. The 3.2.1 canonical release build passed its local gate. A separate isolated Tomcat start, restart and stop also passed. The PHP-only patch update has also run on a Windows VM; broader VM qualification remains open.
 
 Before production qualification:
 

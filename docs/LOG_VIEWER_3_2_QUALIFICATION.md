@@ -70,3 +70,15 @@ notices/license checks, dependency audits and packaging regression. Log:
 `msi_payload_matches_exe` is true and the Inno embedded MSI hash matches the
 standalone MSI. Installer/manual-dialog/service qualification on a disposable
 Windows VM remains open and separate from these local checks.
+
+## 3.2.1 build with the revised v3 UI
+
+The canonical 3.2.1 gate/build passed on 2026-11-28 from clean commit
+`bad5a252aea6ea2e2b9e4449be9a6652db43ab91`, with 1,788 Rust tests passed
+(25 ignored) and 1,274 UI checks passed. The complete retry followed a browser
+dev-server connection failure in the initial attempt; no checks were skipped.
+Log: `.local-work/release-3.2.1-retry1.log`. All five artifact hashes/sizes, GUI
+and CLI identity, the MSI payload flag and Inno MSI hash were verified against
+[release-hashes.json](../release-hashes.json). The revised navigation, component
+panels and Logs layout are now built; installed Windows VM qualification remains
+pending.

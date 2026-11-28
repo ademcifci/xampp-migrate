@@ -1,6 +1,6 @@
 # Pick-up notes
 
-## v3.x UI/UX follow-up after the 3.2.0 build
+## 3.2.1 UX release built; Windows VM qualification pending
 
 The owner requested a coherent UX across all v3.x additions, including Tomcat,
 FileZilla migration, Mercury disable/restore, Mailpit, Servers and Logs.
@@ -15,26 +15,34 @@ FileZilla migration, Mercury disable/restore, Mailpit, Servers and Logs.
 - [x] Group Logs counts, source attention, entries, clipboard actions and saved results; move detailed explanations into help.
 - [x] Update guides, feature status and plans to distinguish source UX from built installers.
 - [x] Complete final full UI regression and record results.
-- [ ] Build and verify the canonical 3.2.1 release.
+- [x] Build and verify the canonical 3.2.1 release.
 - [ ] Qualify installers on a Windows VM.
 
-UI implementation is committed as `990d790`. Focused v3 browser checks passed
-all 311 checks, including slow-read navigation, component updates/recovery, Mailpit
-setup/update/removal, server actions, Logs lifecycle and exports. Frontend
-typecheck/build and HTML ID uniqueness checks passed. The new source has no
-backend or dependency changes. The final full UI suite passed all 1,274 checks
-with zero failures: `.local-work/v3-ux-complete-ui.log`. Focused v3 log:
-`.local-work/v3-ux-final-navigation.log` (311 passed). Initial runs exposed the
-FileZilla focus/recovery-selection issues fixed in this commit and an obsolete
-three-card assertion, updated for the seven-component hub; none are waived.
-Rust tests were not rerun for these frontend-only changes. Installed Windows
-WebView/native-dialog and VM qualification remain separate from browser mocks.
-Screenshots are in `.local-work/v3-*.png` and `.local-work/log-viewer-ui.png`.
-The existing 3.2.0 artifacts remain at their recorded hashes; they predate these
-UX changes, so release status is expected to be STALE after this source commit.
-Release preparation has aligned version metadata to 3.2.1 and regenerated notices.
-Next: run the canonical release script from the clean preparation commit, verify
-all artifacts and provenance, then record the result. VM qualification remains separate.
+UI implementation is `990d790`; documentation is `7bed1a4`. The canonical
+3.2.1 gate/build completed on 2026-11-28 from clean source commit
+`bad5a252aea6ea2e2b9e4449be9a6652db43ab91` with no skips. The gate passed
+1,788 Rust tests (25 ignored), 1,274 browser checks, formatting, Clippy, UI build,
+notices/license checks, dependency audits and packaging regression. Focused v3
+checks previously passed all 311 checks, including slow-read navigation, component
+updates/recovery, Mailpit setup/update/removal, server actions and Logs lifecycle.
+
+The initial canonical attempt stopped when the browser dev server became
+unreachable (`ERR_CONNECTION_REFUSED`); no artifacts were built by that attempt.
+The unchanged clean source passed the complete retry, without waiving any checks.
+Successful log: `.local-work/release-3.2.1-retry1.log`.
+Initial log: `.local-work/release-3.2.1.log`.
+
+All five artifact SHA-256 values and sizes were independently recomputed and match
+`release-hashes.json`, which records `dirty: false` and
+`msi_payload_matches_exe: true`. Release GUI and CLI match `target/release`; the
+Inno embedded MSI hash matches the standalone MSI. Release status is CURRENT.
+The canonical script archived the older 3.2.0 artifacts under `release archive`.
+The revised v3 UX is now in both 3.2.1 installers. Screenshots remain in
+`.local-work/v3-*.png` and `.local-work/log-viewer-ui.png`.
+
+Next: qualify the installed MSI (primary), Inno setup, native dialogs and real
+service cases on a disposable Windows VM. The build has not been installed or
+published. Historical build and implementation evidence follows.
 
 ## 3.2.0 local gate and release build complete
 

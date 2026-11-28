@@ -6,7 +6,7 @@ On the test pause, **Skip testing** explicitly records that testing was skipped.
 
 ## Navigation and component maintenance
 
-The source UI after the 3.2.0 build groups maintenance under **Components**.
+The 3.2.1 UI groups maintenance under **Components**.
 Its hub offers PHP, MariaDB, phpMyAdmin, Tomcat, Mailpit test mail, FileZilla FTP
 and legacy Mercury mail. Home also exposes **Servers** and **View logs** directly.
 The v3 screens share **Home / Servers / Logs / Components** navigation; changing
@@ -22,8 +22,8 @@ requirements are not met. A slow Tomcat version lookup does not block navigation
 to another component. Mailpit checkbox rows retain usable label widths in narrow
 windows.
 
-These UX changes are newer than the recorded 3.2.0 installers and need a new
-versioned canonical build before installer qualification.
+These UX changes are included in the locally gated 3.2.1 installers. Windows VM
+qualification remains pending.
 
 ## Servers
 
@@ -36,7 +36,7 @@ Service and scheduled-task actions require administrator rights; the screen offe
 Choose **Logs** on Servers, a server row, or beside a server's failure excerpt.
 The server link selects that server's streams: Apache includes PHP; Tomcat includes
 Catalina and localhost. **All sources** excludes Apache access, which is available
-as an explicit source. This screen is included in the locally gated 3.2.0 build.
+as an explicit source. This screen is included in the locally gated 3.2.1 build.
 Windows VM qualification remains pending; older 3.1 installers do not include it.
 
 Select a source, severity (including **Problems**), time window and literal text,
@@ -44,7 +44,7 @@ then **Apply filters**. A specified starting time requires an RFC3339 date with
 `Z` or an explicit offset. Counts use source/text filters and their own 24-hour
 and seven-day windows; entries and the UTC hourly timeline use all entry filters.
 
-The source UI shows recent counts as cards, keeps **Watch for new entries** with
+The 3.2.1 UI shows recent counts as cards, keeps **Watch for new entries** with
 the filters, and groups clipboard actions separately from saved filtered results
 below the entries. A source-attention button opens source details with keyboard
 focus when logging is missing or unresolved. **How this view works** explains
