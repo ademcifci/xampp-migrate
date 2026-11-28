@@ -19,6 +19,10 @@ pub struct HandleBudget(Arc<AtomicUsize>);
 impl HandleBudget {
     pub const LIMIT: usize = 32;
 
+    pub(super) fn current_or_new() -> Self {
+        HANDLE_BUDGET.with(|current| current.borrow().clone().unwrap_or_default())
+    }
+
     pub fn run<T>(&self, request: impl FnOnce() -> T) -> T {
         struct Restore(Option<HandleBudget>);
         impl Drop for Restore {

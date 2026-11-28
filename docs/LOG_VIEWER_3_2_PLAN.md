@@ -66,11 +66,22 @@ Nested requests inherit the active budget. The desktop session must wrap every
 discovery, open and poll request in the same budget; standalone CLI snapshots
 continue to read one file at a time without a desktop session.
 
-This is a library cursor, not a desktop follow session. The session layer still
-needs one active viewer, discovery of new dated files, a 16-cursor limit and
-wiring of the shared handle budget, shared 2 MiB pending-state accounting,
-idle expiry, serialized polls and root/page/visibility lifecycle. Cursor dropping
-closes its handle; no automatic polling or CLI follow has been introduced.
+`LiveSnapshot` now connects up to 16 cursors to the shared dataset without a
+second initial read. Open and poll requests use the same handle budget. Polls
+share 16 MiB of input and rotate their starting cursor when catching up. Shared
+pending-state accounting reserves room before advancing a cursor and retains at
+most 2 MiB; capacity limits are explicit. File reports identify actively followed
+files; other generations can remain in the initial snapshot. Append and Replace
+updates preserve aliases, enforce retention and ignore replacements of evicted
+entries. Every completed poll publishes a fresh revision and query time, so
+pages, counts and timeline still agree. Rotation gaps survive in bounded file
+reports. A poll with different roots releases the retained handles and rejects
+the request.
+
+This is a library dataset, not a desktop follow session. The desktop host still
+needs one active viewer, discovery of new dated files, idle expiry, serialized
+blocking requests and root/page/visibility lifecycle. Dropping the dataset closes
+its handles; no automatic polling or CLI follow has been introduced.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine

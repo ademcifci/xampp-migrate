@@ -47,6 +47,200 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn live_updates_replace_continuations_and_invalidate_previous_queries() {
+    use std::io::Write;
+    let f = Fixture::new();
+    let warning = format!(
+        "[{}] PHP Warning: fixture\n",
+        (Utc::now() - Duration::minutes(2)).format("%d-%b-%Y %H:%M:%S UTC")
+    );
+    let path = f.write("install/php/error.log", &warning);
+    f.write(
+        "install/php/php.ini",
+        &format!("log_errors=On\nerror_log=\"{}\"\n", path.display()),
+    );
+    let roots = f.roots();
+    let mut live = LiveSnapshot::capture(&roots, &sources::discover(&roots), Selection::All, &[]);
+    let old_query = Query::new(live.snapshot().revision());
+    let original = live.snapshot().query(&roots, &old_query).unwrap();
+    assert_eq!(original.matching_entries, 1);
+    assert_eq!(live.live_handles(), 1);
+    let id = original.entries[0].id.clone();
+    let mut writer = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    writeln!(writer, "  Stack trace:").unwrap();
+    writeln!(writer, "  #0 fixture.php(5): fixture()").unwrap();
+    let polled = live.poll(&roots, &[]).unwrap();
+    assert!(polled.bytes_read > 0);
+    assert_eq!(
+        live.snapshot().query(&roots, &old_query).unwrap_err(),
+        QueryError::StaleRevision
+    );
+    let page = live
+        .snapshot()
+        .query(&roots, &Query::new(polled.revision))
+        .unwrap();
+    assert_eq!(page.matching_entries, 1);
+    assert_eq!(page.entries[0].id, id);
+    assert!(page.entries[0].message.contains("fixture.php"));
+    writeln!(
+        writer,
+        "[{}] PHP Fatal error: another",
+        (Utc::now() - Duration::minutes(1)).format("%d-%b-%Y %H:%M:%S UTC")
+    )
+    .unwrap();
+    live.poll(&roots, &[]).unwrap();
+    let page = live
+        .snapshot()
+        .query(&roots, &Query::new(live.snapshot().revision()))
+        .unwrap();
+    assert_eq!(page.matching_entries, 2);
+    assert_eq!(page.coverage.retained_entries, 2);
+    assert_eq!(page.counts.warnings_7d, 1);
+    assert_eq!(page.counts.errors_7d, 1);
+}
+
+#[test]
+fn live_rotation_keeps_alias_filters_and_records_generation_gaps() {
+    let f = Fixture::new();
+    let catalog = f.apache(
+        "[28-Nov-2026 12:00:00 UTC] PHP Warning: original\n",
+        "",
+        true,
+    );
+    let roots = f.roots();
+    let mut live = LiveSnapshot::capture(&roots, &catalog, Selection::All, &[]);
+    let path = f.0.join("install/apache/logs/error.log");
+    std::fs::rename(&path, path.with_extension("old")).unwrap();
+    std::fs::write(
+        &path,
+        "[Sat Nov 28 12:01:00 2026] [core:error] replacement\n",
+    )
+    .unwrap();
+    live.poll(&roots, &[]).unwrap();
+    let mut query = Query::new(live.snapshot().revision());
+    query.source = Some(SourceId::PhpError);
+    let page = live.snapshot().query(&roots, &query).unwrap();
+    assert_eq!(page.matching_entries, 2);
+    assert!(page
+        .entries
+        .iter()
+        .all(|entry| entry.aliases == [SourceId::ApacheError, SourceId::PhpError]));
+    assert!(page.coverage.files.iter().any(|report| report
+        .scan
+        .as_ref()
+        .is_some_and(|scan| scan.gaps.contains(&reader::Gap::GenerationBoundary))));
+    assert_eq!(live.live_handles(), 1);
+}
+
+#[test]
+fn changing_roots_releases_all_live_handles_and_refuses_the_poll() {
+    let f = Fixture::new();
+    let catalog = f.apache(
+        "[Sat Nov 28 12:00:00 2026] [core:error] original\n",
+        "",
+        false,
+    );
+    let roots = f.roots();
+    let request_budget = super::super::files::HandleBudget::default();
+    let mut live =
+        request_budget.run(|| LiveSnapshot::capture(&roots, &catalog, Selection::All, &[]));
+    assert_eq!(live.live_handles(), 1);
+    assert_eq!(request_budget.live_handles(), 1);
+    let other = Fixture::new();
+    assert_eq!(
+        live.poll(&other.roots(), &[]).unwrap_err(),
+        QueryError::StaleRoots
+    );
+    assert_eq!(live.live_handles(), 0);
+    assert_eq!(request_budget.live_handles(), 0);
+    assert_eq!(live.pending_bytes(), 0);
+}
+
+#[test]
+fn live_cursor_cap_keeps_other_files_in_the_initial_snapshot() {
+    let f = Fixture::new();
+    for i in 0..20 {
+        f.write(&format!("work/logs/session-20261128T010203.000Z-{i}.jsonl"),
+            &format!("{{\"time\":\"2026-11-28T12:00:00Z\",\"event\":\"job_failed\",\"message\":\"file {i}\"}}\n"));
+    }
+    let roots = f.roots();
+    let mut live = LiveSnapshot::capture(&roots, &sources::discover(&roots), Selection::All, &[]);
+    assert_eq!(live.live_handles(), 16);
+    assert_eq!(live.snapshot().coverage.retained_entries, 20);
+    assert_eq!(
+        live.snapshot()
+            .coverage
+            .files
+            .iter()
+            .filter(|report| report.following)
+            .count(),
+        16
+    );
+    assert!(live
+        .snapshot()
+        .coverage
+        .limits
+        .contains(&Limit::FollowCursors));
+    assert_eq!(live.poll(&roots, &[]).unwrap().polled_files, 16);
+    assert!(live.pending_bytes() < 2 * 1024 * 1024);
+}
+
+#[test]
+fn live_poll_shares_input_budget_and_resumes_with_the_next_file() {
+    let f = Fixture::new();
+    let mut paths = Vec::new();
+    for i in 0..16 {
+        paths.push(f.write(
+            &format!("work/logs/session-20261128T010203.000Z-{i}.jsonl"),
+            "",
+        ));
+    }
+    let roots = f.roots();
+    let mut live = LiveSnapshot::capture(&roots, &sources::discover(&roots), Selection::All, &[]);
+    for path in paths {
+        std::fs::write(path, vec![b'x'; reader::TAIL_BYTES as usize + 100]).unwrap();
+    }
+    let first = live.poll(&roots, &[]).unwrap();
+    assert_eq!(first.bytes_read, INPUT_BYTES);
+    assert_eq!(first.polled_files, 8);
+    assert!(first.catching_up);
+    let second = live.poll(&roots, &[]).unwrap();
+    assert_eq!(second.bytes_read, INPUT_BYTES);
+    assert_eq!(second.polled_files, 8);
+    assert!(live
+        .snapshot()
+        .coverage
+        .files
+        .iter()
+        .filter(|report| report.source == SourceId::Toolbox)
+        .all(|report| report.scan.as_ref().unwrap().bytes_scanned > 0));
+    assert!(live.pending_bytes() <= 2 * 1024 * 1024);
+    assert_eq!(live.live_handles(), 16);
+}
+
+#[test]
+fn late_replacements_do_not_restore_entries_evicted_by_live_retention() {
+    let f = Fixture::new();
+    let roots = f.roots();
+    let mut snapshot = Snapshot::empty(&roots);
+    for i in 0..=ENTRIES {
+        snapshot.retain(entry(i, Some(Utc::now()), Severity::Warning, "fixture"));
+    }
+    let retained = snapshot.entries.front().unwrap().id.clone();
+    let bytes = snapshot.coverage.retained_bytes;
+    snapshot.apply(
+        reader::Delta::Replace(entry(0, Some(Utc::now()), Severity::Error, "evicted")),
+        &[SourceId::PhpError],
+    );
+    assert_eq!(snapshot.entries.len(), ENTRIES);
+    assert_eq!(snapshot.entries.front().unwrap().id, retained);
+    assert_eq!(snapshot.coverage.retained_bytes, bytes);
+}
+
+#[test]
 fn shared_files_count_once_keep_aliases_and_access_is_opt_in() {
     let f = Fixture::new();
     let catalog = f.apache(

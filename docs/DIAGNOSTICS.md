@@ -61,9 +61,10 @@ requires exact-file session approval for external log files. These are library
 capabilities under development; no Logs page is exposed yet. The development CLI
 now supports `logs list` and `logs show` (the 3.1 installers do not).
 Bounded snapshots, header parsing, shared filtering/counts and paging are implemented.
-The per-file follow cursor handles appends, rotation and truncation; multi-source
-desktop follow sessions, service/runtime overrides, the desktop surface and file
-export remain pending.
+The library's multi-file follow dataset handles appends, rotation and truncation
+under shared input, handle, pending-state and retention limits. Desktop session
+lifecycle, new dated-file discovery, service/runtime overrides, the desktop surface
+and file export remain pending.
 Continue using the existing session files and bounded failure excerpts
 with the 3.1 release. See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
 

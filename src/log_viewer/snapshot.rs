@@ -1,6 +1,6 @@
 //! One immutable, bounded dataset. Every page and aggregate uses its revision.
 use super::{
-    files::{AuthorizedFile, Candidate, Roots},
+    files::{AuthorizedFile, Candidate, FileError, Roots},
     reader::{self, FileCoverage},
     records::{Entry, Severity},
     sources::{Source, SourceId, Status},
@@ -21,6 +21,9 @@ const PAGE_ENTRIES: usize = 200;
 const PAGE_BYTES: usize = 1024 * 1024;
 const TIMELINE_HOURS: i64 = 168;
 static REVISION: AtomicU64 = AtomicU64::new(1);
+
+mod live;
+pub use live::{LiveSnapshot, PollSummary};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Selection {
@@ -90,6 +93,8 @@ pub enum Limit {
     FileCount,
     RetainedEntries,
     RetainedBytes,
+    FollowCursors,
+    PendingBytes,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -107,6 +112,7 @@ pub struct FileReport {
     pub aliases: Vec<SourceId>,
     pub path_label: String,
     pub status: Status,
+    pub following: bool,
     pub scan: Option<FileCoverage>,
 }
 
@@ -187,6 +193,30 @@ impl Snapshot {
         selection: Selection,
         approvals: &[AuthorizedFile],
     ) -> Self {
+        Self::capture_with(
+            roots,
+            catalog,
+            selection,
+            approvals,
+            |allowed, source, formats, budget, emit| {
+                reader::scan_sources(allowed, source, formats, budget, emit)
+            },
+        )
+    }
+
+    fn capture_with(
+        roots: &Roots,
+        catalog: &[Source],
+        selection: Selection,
+        approvals: &[AuthorizedFile],
+        mut scan: impl FnMut(
+            &AuthorizedFile,
+            SourceId,
+            &[SourceId],
+            u64,
+            &mut dyn FnMut(Entry),
+        ) -> Result<FileCoverage, FileError>,
+    ) -> Self {
         let mut snapshot = Self::empty(roots);
         let selected = |id: SourceId| match selection {
             Selection::All => id.included_by_default(),
@@ -214,6 +244,7 @@ impl Snapshot {
                         aliases: vec![source.id],
                         path_label: file.path_label.clone(),
                         status: file.status,
+                        following: false,
                         scan: None,
                     });
                     continue;
@@ -251,6 +282,7 @@ impl Snapshot {
                 aliases: item.aliases,
                 path_label: item.label,
                 status: Status::Available,
+                following: false,
                 scan: None,
             };
             match authorization {
@@ -285,12 +317,12 @@ impl Snapshot {
                             })
                             .map(|source| source.id)
                             .collect();
-                        match reader::scan_sources(
+                        match scan(
                             &allowed,
                             item.source,
                             &formats,
                             INPUT_BYTES - snapshot.coverage.input_bytes,
-                            |mut entry| {
+                            &mut |mut entry| {
                                 entry.aliases = report.aliases.clone();
                                 snapshot.retain(entry);
                             },
@@ -312,11 +344,16 @@ impl Snapshot {
         }
         snapshot.coverage.retained_entries = snapshot.entries.len();
         snapshot.coverage.retained_bytes = snapshot.retained_memory();
-        for state in &mut snapshot.coverage.sources {
+        snapshot.refresh_sources();
+        snapshot
+    }
+
+    fn refresh_sources(&mut self) {
+        for state in &mut self.coverage.sources {
             if !state.selected {
                 continue;
             }
-            let reports: Vec<_> = snapshot
+            let reports: Vec<_> = self
                 .coverage
                 .files
                 .iter()
@@ -332,7 +369,6 @@ impl Snapshot {
                     || file.scan.as_ref().is_some_and(|scan| !scan.gaps.is_empty())
             });
         }
-        snapshot
     }
 
     fn empty(roots: &Roots) -> Self {
