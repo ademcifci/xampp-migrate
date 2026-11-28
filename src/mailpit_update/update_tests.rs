@@ -304,6 +304,44 @@ fn a_task_is_left_alone_and_needs_administrator_rights() {
 // ---- rollback at each step --------------------------------------------------------------
 
 #[test]
+fn incomplete_snapshot_never_replaces_the_original_database() {
+    let f = Fixture::new(false, false);
+    *f.env.fail_at.borrow_mut() = Some("update_backup_copy".into());
+    let report = f.update().unwrap();
+    assert!(matches!(report.outcome, UpdateOutcome::RolledBack { .. }));
+    assert!(!report.journal.data_backed_up);
+    assert_eq!(std::fs::read(layout::db_path(&f.root)).unwrap(), OLD_DB);
+}
+
+#[test]
+fn rollback_retries_after_old_folder_rename_and_partial_database_copy() {
+    for checkpoint in ["rollback_old_renamed", "rollback_database_copy"] {
+        let f = Fixture::new(false, false);
+        let data = layout::dir(&f.root).join("data");
+        std::fs::write(data.join("mailpit.db-shm"), b"old shm").unwrap();
+        done(&f.update().unwrap());
+        std::fs::write(data.join("mailpit.db"), b"new db").unwrap();
+        std::fs::write(data.join("mailpit.db-wal"), b"new wal").unwrap();
+        let mut j = journal::load_journal(&f.work).unwrap().unwrap();
+        j.set(&f.work, Step::Moved).unwrap();
+        *f.env.fail_at.borrow_mut() = Some(checkpoint.into());
+        assert!(update::rollback_with(&f.env, &mut j, &f.work).is_err());
+        assert!(data.parent().unwrap().join(update::DB_BACKUP_DIR).is_dir());
+        *f.env.fail_at.borrow_mut() = None;
+        let mut j = journal::load_journal(&f.work).unwrap().unwrap();
+        assert_eq!(j.step, Step::Moved);
+        update::rollback_with(&f.env, &mut j, &f.work).unwrap();
+        assert_eq!(std::fs::read(data.join("mailpit.db")).unwrap(), OLD_DB);
+        assert_eq!(
+            std::fs::read(data.join("mailpit.db-shm")).unwrap(),
+            b"old shm"
+        );
+        assert!(!data.join("mailpit.db-wal").exists());
+        assert_eq!(j.step, Step::RolledBack);
+    }
+}
+
+#[test]
 fn a_failure_at_every_step_puts_the_old_mailpit_back() {
     for was_running in [true, false] {
         for step in [

@@ -395,7 +395,7 @@ fn steps(
     // 5. Messages and logs move across.
     crate::jobs::check_cancelled()?;
     crate::jobs::report_progress("Moving the messages and logs across");
-    backup_database(&previous, j, work)?;
+    backup_database(env, &previous, j, work)?;
     for sub in ["data", "logs"] {
         move_or_make(&previous.join(sub), &dir.join(sub))?;
     }
@@ -482,14 +482,18 @@ fn prepare_incoming(root: &Path, g: &Gathered, incoming: &Path) -> Result<()> {
 /// Keeps a copy of the database files in the previous folder, so a rollback
 /// can put the old version's database back exactly as it was (a newer Mailpit
 /// may change the database's layout).
-fn backup_database(previous: &Path, j: &mut Journal, work: &Path) -> Result<()> {
+fn backup_database(env: &dyn Env, previous: &Path, j: &mut Journal, work: &Path) -> Result<()> {
     let data = previous.join("data");
     if !data.is_dir() {
         return Ok(());
     }
     let backup = previous.join(DB_BACKUP_DIR);
-    j.data_backed_up = true;
-    j.save(work)?;
+    if backup.exists() {
+        return Err(MigrateError::GateBlocked(format!(
+            "{} already exists; move it aside before updating Mailpit.",
+            backup.display()
+        )));
+    }
     crate::component_swap::create_dir_all_with_retry(&backup, FILE_TIMEOUT)?;
     for entry in std::fs::read_dir(&data)? {
         let entry = entry?;
@@ -499,8 +503,11 @@ fn backup_database(previous: &Path, j: &mut Journal, work: &Path) -> Result<()> 
                 &backup.join(entry.file_name()),
                 FILE_TIMEOUT,
             )?;
+            env.checkpoint("update_backup_copy")?;
         }
     }
+    j.data_backed_up = true;
+    j.save(work)?;
     Ok(())
 }
 
@@ -542,7 +549,16 @@ fn rollback_steps(env: &dyn Env, j: &mut Journal, work: &Path) -> Result<Rollbac
 
     if report.problems.is_empty() {
         if let Some(previous) = previous.as_ref().filter(|p| p.is_dir()) {
-            put_old_back(&root, &dir, previous, j, &mut report);
+            put_old_back(&root, &dir, previous, &mut report);
+            if report.problems.is_empty() {
+                env.checkpoint("rollback_old_renamed")?;
+            }
+        }
+        if report.problems.is_empty()
+            && j.data_backed_up
+            && !previous.as_ref().is_some_and(|p| p.is_dir())
+        {
+            restore_database(env, &root, &dir, &mut report)?;
         }
         if incoming.exists() {
             let to = super::unused_name(&root, layout::FAILED_PREFIX, "-incoming");
@@ -609,6 +625,12 @@ fn rollback_steps(env: &dyn Env, j: &mut Journal, work: &Path) -> Result<Rollbac
 
     if report.problems.is_empty() {
         j.set(work, Step::RolledBack)?;
+        // Once the journal is closed, this snapshot is no longer needed for
+        // recovery. Failure to remove it is harmless and leaves it available.
+        let backup = dir.join(DB_BACKUP_DIR);
+        if j.data_backed_up && backup.is_dir() {
+            let _ = crate::component_swap::remove_dir_all_with_retry(&backup, FILE_TIMEOUT);
+        }
         Ok(report)
     } else {
         j.error = Some(report.problems.join("; "));
@@ -623,13 +645,7 @@ fn rollback_steps(env: &dyn Env, j: &mut Journal, work: &Path) -> Result<Rollbac
 /// The folder swap undone: messages and logs go back into the previous
 /// folder, the new folder is set aside, and the previous folder becomes
 /// `mailpit` again.
-fn put_old_back(
-    root: &Path,
-    dir: &Path,
-    previous: &Path,
-    j: &Journal,
-    report: &mut RollbackReport,
-) {
+fn put_old_back(root: &Path, dir: &Path, previous: &Path, report: &mut RollbackReport) {
     let mut problem = |m: String| report.problems.push(m);
     if dir.is_dir() {
         for sub in ["data", "logs"] {
@@ -669,33 +685,51 @@ fn put_old_back(
     report
         .restored
         .push("The old Mailpit is back in the mailpit folder.".into());
-    // The old version's database, exactly as it was.
+}
+
+// Keep the snapshot until the journal is closed: a crash during either the
+// set-aside or a copy can then repeat the entire restore safely.
+fn restore_database(
+    env: &dyn Env,
+    root: &Path,
+    dir: &Path,
+    report: &mut RollbackReport,
+) -> Result<()> {
     let backup = dir.join(DB_BACKUP_DIR);
-    if j.data_backed_up && backup.is_dir() {
-        let result = (|| -> Result<()> {
-            std::fs::create_dir_all(dir.join("data"))?;
-            // The new version's database files must not sit beside the old
-            // database (SQLite would replay a newer `-wal` onto it).
-            set_aside_database_files(root, &dir.join("data"), report)?;
-            for entry in std::fs::read_dir(&backup)? {
-                let entry = entry?;
-                crate::component_swap::copy_with_retry(
-                    &entry.path(),
-                    &dir.join("data").join(entry.file_name()),
-                    FILE_TIMEOUT,
-                )?;
-            }
-            // The copy was this update's own.
-            crate::component_swap::remove_dir_all_with_retry(&backup, FILE_TIMEOUT)
-        })();
-        match result {
-            Ok(()) => report
-                .restored
-                .push("The database was put back as it was before the update.".into()),
-            Err(e) => report
-                .problems
-                .push(format!("The database copy couldn't be put back: {e}")),
+    if !backup.is_dir() {
+        return Err(MigrateError::GateBlocked(format!(
+            "The database snapshot {} is missing; rollback cannot finish.",
+            backup.display()
+        )));
+    }
+    let result = (|| -> Result<()> {
+        std::fs::create_dir_all(dir.join("data"))?;
+        // The new version's database files must not sit beside the old
+        // database (SQLite would replay a newer `-wal` onto it).
+        set_aside_database_files(root, &dir.join("data"), report)?;
+        for entry in std::fs::read_dir(&backup)? {
+            let entry = entry?;
+            crate::component_swap::copy_with_retry(
+                &entry.path(),
+                &dir.join("data").join(entry.file_name()),
+                FILE_TIMEOUT,
+            )?;
+            env.checkpoint("rollback_database_copy")?;
         }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => report
+            .restored
+            .push("The database was put back as it was before the update.".into()),
+        Err(e) => report
+            .problems
+            .push(format!("The database copy couldn't be put back: {e}")),
+    }
+    if report.problems.is_empty() {
+        Ok(())
+    } else {
+        Err(MigrateError::GateBlocked(report.problems.join(" ")))
     }
 }
 
