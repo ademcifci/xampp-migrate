@@ -16,6 +16,7 @@ struct Config<'a> {
     sources: [Source; 2],
     server_root: Option<PathBuf>,
     defines: HashMap<String, String>,
+    command_defines: HashSet<String>,
     modules: HashSet<String>,
     stack: Vec<Block>,
     chain: Vec<super::super::files::FileIdentity>,
@@ -27,6 +28,22 @@ struct Config<'a> {
 }
 
 pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget) -> [Source; 2] {
+    discover_at(
+        roots,
+        budget,
+        &roots.install().join("apache/conf/httpd.conf"),
+        None,
+        &[],
+    )
+}
+
+pub(super) fn discover_at(
+    roots: &Roots,
+    budget: &mut ConfigBudget,
+    path: &Path,
+    server_root: Option<PathBuf>,
+    defines: &[String],
+) -> [Source; 2] {
     let mut config = Config {
         roots,
         budget,
@@ -34,8 +51,9 @@ pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget) -> [Source; 2] 
             Source::new(SourceId::ApacheError),
             Source::new(SourceId::ApacheAccess),
         ],
-        server_root: None,
+        server_root,
         defines: HashMap::new(),
+        command_defines: defines.iter().cloned().collect(),
         modules: HashSet::new(),
         stack: Vec::new(),
         chain: Vec::new(),
@@ -45,7 +63,7 @@ pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget) -> [Source; 2] 
         include_expansions: 0,
         directory_entries: 0,
     };
-    config.read(&roots.install().join("apache/conf/httpd.conf"), 0, false);
+    config.read(path, 0, false);
     if !config.stack.is_empty() {
         config.uncertain("Apache configuration has unclosed sections");
     }
@@ -62,7 +80,7 @@ pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget) -> [Source; 2] 
                 "No explicit file destination was found in Apache configuration",
             );
         }
-        source.notes.push("Configured Apache destinations; service arguments and registry configuration overrides are not verified".into());
+        source.notes.push("Configured Apache destinations; running-process arguments and configuration loaded before edits remain unverified".into());
     }
     config.sources
 }
@@ -165,7 +183,7 @@ impl Config<'_> {
                     let yes = if name.eq_ignore_ascii_case("ifmodule") {
                         self.modules.contains(value)
                     } else {
-                        self.defines.contains_key(value)
+                        self.defines.contains_key(value) || self.command_defines.contains(value)
                     };
                     // Missing names may come from runtime -D/LoadModule overrides.
                     yes.then_some(!negated)
@@ -236,6 +254,7 @@ impl Config<'_> {
             }
             "undefine" => {
                 self.defines.remove(value);
+                self.command_defines.remove(value);
             }
             "loadmodule" => {
                 self.modules.insert(value.clone());

@@ -81,6 +81,17 @@ inspection fails or finds no matching registration, configured-only fallback is
 explicit. The same check runs on rediscovery. Service-specific groups and a
 running process's actual arguments/settings remain unverified; coverage is partial.
 
+Apache source notes now identify supported service ConfigArgs/ImagePath
+`-f`/`-d`/`-D` selection. Inline directives, unsupported options, ambiguous services
+or missing proven config locations remain unresolved. Tomcat can select both
+JULI streams using registered procrun Bootstrap/JVM logging config and
+`catalina.base`; custom managers/agents, environment overrides or ambiguous
+Java-9-only options remain unresolved. Registry views must agree; unreadable or
+malformed values never silently become absent overrides. No service or registry
+settings are changed. These are registered settings, with active-process/startup
+environment still unverified. No exact registration or unavailable inventory
+retains explicit configured-only fallback.
+
 For a discovered external file, expand **Sources, files and coverage** and choose
 **Review external file**. The native dialog shows its source and path label.
 **Read file** approves that exact canonical file and identity for the current

@@ -1,5 +1,7 @@
 use super::*;
+mod apache_runtime;
 mod runtime;
+mod tomcat_runtime;
 
 #[test]
 #[ignore = "needs XAMPP_TOOLBOX_LOG_VENDOR_ROOT; copies vendor text configuration only"]

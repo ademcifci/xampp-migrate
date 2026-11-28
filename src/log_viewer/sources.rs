@@ -322,7 +322,7 @@ fn discover_with_services(
                     runtime::mariadb(roots, &mut budget, &mut source, services)
                 }
                 SourceId::TomcatCatalina | SourceId::TomcatLocalhost => {
-                    tomcat::discover(roots, &mut budget, &mut source)
+                    runtime::tomcat(roots, &mut budget, &mut source, services)
                 }
                 SourceId::Mailpit => source.add(
                     roots,
@@ -336,7 +336,7 @@ fn discover_with_services(
             source
         })
         .collect();
-    let [error, access] = apache::discover(roots, &mut budget);
+    let [error, access] = runtime::apache(roots, &mut budget, services);
     sources[0] = error;
     sources[1] = access;
     sources

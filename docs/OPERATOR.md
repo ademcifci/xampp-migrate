@@ -38,7 +38,12 @@ after an error before retrying. MariaDB source notes identify supported register
 service option-file selection or an explicit configured-only fallback. Ambiguous
 registrations/additional arguments remain unresolved; external option files are
 not read. Running-process settings/service-specific groups and remaining runtime
-checks are unverified.
+checks are unverified. Apache source notes also show supported service
+ConfigArgs/ImagePath config/root/definition selection; Tomcat notes show supported
+procrun Bootstrap/JVM JULI config/base selection. Unsupported options, registry
+errors, conflicting views and ambiguous services remain unresolved. No service
+or registry changes are made. Active-process/start-time overrides and inherited
+environment remain unverified; configured-only fallback is explicit.
 See [GUI usage](GUI.md#logs-32-development),
 [progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
 

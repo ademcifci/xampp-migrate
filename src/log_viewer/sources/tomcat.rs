@@ -2,10 +2,23 @@ use super::*;
 use std::collections::HashMap;
 
 pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget, source: &mut Source) {
-    let text = match budget.read(
+    discover_at(
         roots,
+        budget,
+        source,
         &roots.install().join("tomcat/conf/logging.properties"),
-    ) {
+        &roots.install().join("tomcat"),
+    );
+}
+
+pub(super) fn discover_at(
+    roots: &Roots,
+    budget: &mut ConfigBudget,
+    source: &mut Source,
+    config: &Path,
+    base: &Path,
+) {
+    let text = match budget.read(roots, config) {
         Ok(text) => text,
         Err(error) => {
             source.note(error.status(), &error.to_string());
@@ -83,7 +96,6 @@ pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget, source: &mut So
         );
         return;
     };
-    let base = roots.install().join("tomcat");
     let directory = directory.replace("${catalina.base}", &base.to_string_lossy());
     let directory = match literal_path(&directory, None) {
         Ok(directory) => directory,
@@ -118,7 +130,7 @@ pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget, source: &mut So
             return;
         }
     }
-    source.notes.push("Configured JULI stream; catalina.base uses the selected Tomcat layout and service/procrun or JVM overrides are not verified".into());
+    source.notes.push("Configured JULI stream; active-process arguments, runtime environment and settings loaded before edits remain unverified".into());
 }
 
 fn scan(roots: &Roots, source: &mut Source, directory: &Path, prefix: &str, suffix: &str) {

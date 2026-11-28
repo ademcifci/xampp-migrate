@@ -1,5 +1,14 @@
 use super::*;
 use crate::discover::ServiceInfo;
+mod apache;
+mod registry;
+mod tomcat;
+pub(super) use apache::discover as apache;
+#[cfg(test)]
+pub(super) use apache::discover_with as apache_with_registry;
+pub(super) use tomcat::discover as tomcat;
+#[cfg(test)]
+pub(super) use tomcat::discover_with as tomcat_with_registry;
 
 pub(super) fn mariadb(
     roots: &Roots,
@@ -86,7 +95,7 @@ fn option_file(service: &ServiceInfo, executables: &[String]) -> Result<PathBuf,
     literal_path(option, None)
 }
 
-fn path_key(path: &Path) -> Option<String> {
+pub(super) fn path_key(path: &Path) -> Option<String> {
     // Compare registry paths without probing unrelated drives or UNC servers.
     files::validate_path(path).ok()?;
     Some(path.to_string_lossy().replace('\\', "/").to_lowercase())

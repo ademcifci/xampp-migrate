@@ -7,6 +7,8 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] 3.2 plan written
 - [x] Configured-file registry and bounded discovery implemented
 - [x] MariaDB registered-service option-file selection implemented
+- [x] Apache service ConfigArgs/ImagePath override selection implemented
+- [x] Tomcat procrun/JVM JULI configuration selection implemented
 - [ ] Service/runtime override checks and remaining trust qualification completed
 - [x] Bounded single-file snapshot reader and record parsing implemented
 - [x] Shared snapshot dataset, queries, counts and timeline implemented
@@ -40,9 +42,9 @@ File coverage records scanned bytes, offsets, encoding assumptions and gaps.
 The development CLI exposes `logs list` and `logs show`, using the shared snapshot
 and query implementation. JSON streams every matching retained entry with one
 copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). Full filtered
-clipboard copy and UTF-8 text/JSON file export are implemented. Runtime override
-selection includes supported MariaDB registered-service option files. Remaining
-runtime checks are listed below.
+clipboard copy and UTF-8 text/JSON file export are implemented. Registered override
+selection covers supported MariaDB, Apache and Tomcat configurations. Remaining
+active-process and trust qualification is listed below.
 Shared snapshots now deduplicate file identities and retain at most 8,000 entries
 or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
 budget and expose per-source/file status, aliases and gaps. Once retention fills,
@@ -235,9 +237,42 @@ not proof of an active process's arguments or settings loaded before an edit.
 Service-specific option groups remain unverified; coverage stays partial and
 `configured_paths_only` stays true. See MariaDB's [option-file reference](https://mariadb.com/docs/server/server-management/install-and-upgrade-mariadb/configuring-mariadb/configuring-mariadb-with-option-files).
 
-Apache registry/service arguments, Tomcat procrun/JVM overrides, MariaDB remaining
-runtime/group qualification and other trust qualification remain pending. CLI
-follow remains outside 3.2.
+Apache now reads the matching service's `Parameters\\ConfigArgs` and ImagePath
+arguments. Supported `-f`, `-d` and `-D` defaults are applied before configuration
+traversal; ImagePath options override saved defaults. The file's ServerRoot can
+override the initial `-d` base. Command `-D` flags establish conditions without
+inventing values for `${NAME}` path expansion. Relative config names require a proven `-d` base;
+without `-f` or `-d`, global/version-specific Apache registry defaults are not
+guessed. Unknown control names, additional options, inline `-C`/`-c` directives,
+external configs, conflicting registrations and unreadable registry values stay
+unresolved. Error and opt-in access streams use the same selected config and
+bounded include traversal. File destinations outside the roots still require
+their own exact-file approval.
+
+Tomcat now inspects matching tomcat9/10/11 service wrappers in procrun `//RS//name`
+mode, reads registered Start Mode/Class/Params and JVM Options/Options9, and uses
+explicit local `catalina.base` and `java.util.logging.config.file` values for both
+JULI streams. Only Bootstrap in jvm mode with the known JULI logging manager is
+mapped. External/relative/dynamic config/base/home paths, custom logging classes,
+agents, argument files, explicit procrun environment injection, extra command
+arguments and Java-9-only/conflicting logging properties are unresolved instead
+of silently using the stock files. Other procrun stdout/stderr/daemon files are
+not reclassified as the Catalina/localhost JULI streams.
+
+The read-only registry reader checks both 32/64-bit views, bounds each value to
+64 KiB/256 list entries, requires its expected string/multi-string type and strict
+terminated UTF-16, and rejects conflicting views. Missing values are distinct
+from access/type/size/decode errors. Service metadata is never serialized or
+written to diagnostics. No registry values or services are changed. The supported
+shapes follow Apache's [service argument merge](https://github.com/apache/httpd/blob/2.4.x/server/mpm/winnt/service.c)
+and [procrun parameter model](https://commons.apache.org/proper/commons-daemon/procrun).
+
+Unavailable inventory/no exact registration retains explicit configured-only
+fallback. Selected registered configs remain partial: active-process arguments,
+service-start overrides, inherited environment and settings loaded before edits
+are unverified. Apache global registry defaults, remaining MariaDB group/runtime
+qualification and VM/trust qualification remain pending. CLI follow remains
+outside 3.2.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine
@@ -247,20 +282,21 @@ as a general severity heuristic. Unknown Toolbox JSON fields are not displayed.
 ### Implemented discovery and its current limits
 
 The library reports configured destinations. It does not yet establish the
-effective configuration of a running service. MariaDB can select a supported
-registered service's local option file, but running-process/service-specific
-groups remain unverified. Apache service/registry arguments and Tomcat procrun/JVM
-overrides still need integration. Do not present these results as a verified
+effective configuration of a running service. Supported registered configurations
+are selected for MariaDB, Apache and Tomcat, but active-process arguments,
+inherited environment, service-start overrides and settings loaded before edits
+remain unverified. MariaDB service-specific groups and Apache global registry
+defaults also need qualification. Do not present these results as a verified
 active-server inventory.
 Each source returns individual file statuses and a `partial` flag with reasons;
 a readable file does not hide unresolved branches, unsafe generations or caps.
 
 | Source | Implemented configuration discovery |
 | --- | --- |
-| Apache error/access | Explicit ServerRoot, literal Define values, known IfModule/IfDefine branches, virtual hosts, local Include/IncludeOptional and a single `*` in the filename. Last ErrorLog per server context wins; shared paths and identities are deduplicated. Unknown conditions, dynamic paths, directory globs, continued directives and external includes are reported as unresolved. Piped/provider logs are unsupported. Access remains opt-in. |
+| Apache error/access | Supported service ConfigArgs/ImagePath -f/-d/-D selection, explicit ServerRoot, literal Define values, known IfModule/IfDefine branches, virtual hosts, local Include/IncludeOptional and a single `*` in the filename. Last ErrorLog per server context wins; shared paths and identities are deduplicated. Unsupported service options, absent proven config location, unknown conditions, dynamic paths, directory globs, continued directives and external includes are unresolved. Piped/provider logs are unsupported. Access remains opt-in. |
 | PHP | Explicit absolute error_log, disabled log_errors, per-site and environment-dependent settings. Relative runtime paths remain unresolved. |
 | MariaDB | A unique exact-path service registration can select a supported absolute local first --defaults-file argument; ambiguous/extra arguments do not fall back to stock. Missing/inaccessible registrations retain explicit configured-only fallback. Existing server_option semantics, absolute error paths or paths relative to an explicitly absolute datadir, and numbered uncompressed rotations apply to the selected file. A stock mysql_error.log fallback is labelled partial. Includes, version-specific groups, console/log-basename overrides, hostname-derived names, relative datadir and paths needing option-file escape resolution remain unresolved. Running-process and service-specific groups remain unverified. |
-| Tomcat | Separate Catalina/localhost streams from the stock named JULI FileHandler/AsyncFileHandler settings. Literal custom directories, prefixes/suffixes and nonrotating files are supported. Date names must be valid yyyy-mm-dd dates. Relative directories, custom handler names, other variable expansion and complex properties syntax remain unresolved. catalina.base is mapped to the selected Tomcat layout, pending runtime verification. |
+| Tomcat | Separate Catalina/localhost streams from the stock named JULI FileHandler/AsyncFileHandler settings, using supported procrun JVM config/base selection or explicit configured-only fallback. Literal custom directories, prefixes/suffixes and nonrotating files are supported. Date names must be valid yyyy-mm-dd dates. Relative directories, custom handler names, other variable expansion, complex properties syntax and unsupported/ambiguous JVM overrides are unresolved. Active-process/inherited environment remain unverified. |
 | Mercury | Explicit .log destinations in MercuryS, MercuryH, Maiser and MercuryB sections. Missing settings, disabled logging and unresolved paths are distinct. Session transcripts are outside the supported family. Module activity is not yet verified. |
 | FileZilla 0.9 | Read-only logging flags through the existing XML parser. Disabled stock logging is explicit. Enabled logging scans the fixed Logs directory for FileZilla Server.log and valid fzs-yyyy-mm-dd.log names, including retained history. Both stock XML filename spellings are recognized; 1.x and unknown flag/type values remain unresolved. |
 | Mailpit / Toolbox | Existing Mailpit layout; recognized current and prior Toolbox session JSONL names only. |
