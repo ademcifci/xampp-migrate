@@ -209,11 +209,10 @@ impl DbControl for InstanceMariaDb {
         if self.is_running() {
             return Ok(());
         }
-        if !crate::ports::is_port_free(self.port) {
-            return Err(MigrateError::GateBlocked(format!(
-                "port {} is in use, so the test MariaDB can't start",
-                self.port
-            )));
+        if let Some(holder) = crate::ports::port_holder(self.port) {
+            return Err(MigrateError::GateBlocked(
+                crate::ports::port_in_use_message(self.port, &holder),
+            ));
         }
         let child = crate::platform::command(self.mysqld())
             .arg(format!("--defaults-file={}", self.ini().display()))
@@ -237,18 +236,28 @@ impl DbControl for InstanceMariaDb {
         while crate::ports::is_port_free(self.port) {
             if !process.matches() {
                 let _ = std::fs::remove_file(self.process_file());
-                return Err(MigrateError::GateBlocked(format!(
-                    "the test MariaDB exited while starting; see {}",
-                    log.display()
-                )));
+                return Err(MigrateError::GateBlocked(
+                    crate::failure_logs::append_paths(
+                        &format!(
+                            "the test MariaDB exited while starting; see {}",
+                            log.display()
+                        ),
+                        std::slice::from_ref(&log),
+                    ),
+                ));
             }
             if Instant::now() > deadline {
                 let _ = process.stop();
-                return Err(MigrateError::GateBlocked(format!(
-                    "the test MariaDB didn't open port {} in time; see {}",
-                    self.port,
-                    log.display()
-                )));
+                return Err(MigrateError::GateBlocked(
+                    crate::failure_logs::append_paths(
+                        &format!(
+                            "the test MariaDB didn't open port {} in time; see {}",
+                            self.port,
+                            log.display()
+                        ),
+                        std::slice::from_ref(&log),
+                    ),
+                ));
             }
             std::thread::sleep(Duration::from_millis(200));
         }

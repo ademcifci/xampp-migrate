@@ -540,6 +540,14 @@ pub fn port_answers(port: u16) -> bool {
     .any(|addr| TcpStream::connect_timeout(addr, timeout).is_ok())
 }
 
+/// Describe an answering port without claiming the listener belongs to Tomcat.
+pub(crate) fn tomcat_port_description(port: u16) -> String {
+    match crate::ports::port_holder(port) {
+        Some(holder) => format!("listening on port {port} ({holder})"),
+        None => format!("listening on port {port}"),
+    }
+}
+
 /// The port that answers for a Tomcat in `root`: the shutdown port, else the
 /// first HTTP connector port. `probe` does the connecting (injectable).
 pub fn tomcat_listening_port(root: &Path, probe: &dyn Fn(u16) -> bool) -> Option<u16> {
@@ -580,7 +588,7 @@ pub fn running(root: &Path, components: &[ExtraComponent]) -> Vec<RunningExtra> 
             // Java folder, not from tomcat\; its ports give it away.
             if c.id == "tomcat" && processes.is_empty() {
                 if let Some(port) = tomcat_listening_port(root, &port_answers) {
-                    processes.push(format!("listening on port {port}"));
+                    processes.push(tomcat_port_description(port));
                 }
             }
             (!service_names.is_empty() || !processes.is_empty()).then_some(RunningExtra {

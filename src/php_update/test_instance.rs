@@ -978,10 +978,10 @@ impl ApacheControl for InstanceApache {
             return Ok(());
         }
         let port = self.instance.port;
-        if !crate::ports::is_port_free(port) {
-            return Err(MigrateError::GateBlocked(format!(
-                "port {port} is in use, so the test instance's Apache can't start"
-            )));
+        if let Some(holder) = crate::ports::port_holder(port) {
+            return Err(MigrateError::GateBlocked(
+                crate::ports::port_in_use_message(port, &holder),
+            ));
         }
         let apache = self.root.join("apache");
         // Apache outlives this process. Had it inherited our stdout/stderr,
@@ -1015,9 +1015,16 @@ impl ApacheControl for InstanceApache {
         )?;
         process.save(&self.process_file())?;
         wait_for_port(port, false, Duration::from_secs(30)).map_err(|_| {
-            MigrateError::GateBlocked(format!(
-                "the test instance's Apache didn't start; see {}",
-                apache.join("logs").join("error.log").display()
+            MigrateError::GateBlocked(crate::failure_logs::append(
+                &format!(
+                    "the test instance's Apache didn't start; see {}",
+                    apache.join("logs/error.log").display()
+                ),
+                &self.root,
+                &[
+                    crate::failure_logs::Server::Apache,
+                    crate::failure_logs::Server::Php,
+                ],
             ))
         })?;
         if !process.owns_port(port) {

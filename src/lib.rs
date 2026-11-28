@@ -20,6 +20,7 @@ pub mod disk;
 pub mod elevation;
 pub mod error;
 pub mod extra_components;
+pub mod failure_logs;
 pub mod file_inventory;
 pub mod filezilla_update;
 pub mod hash;

@@ -1,7 +1,7 @@
 # Tomcat, Mercury and FileZilla update modes: plan
 
 - **Date:** 2026-11-27
-- **Status:** plan only. Nothing here is built. The read-only "detected, not managed, out of date" warning (branch `feature/extra-components`) is the first step and is separate from this plan.
+- **Status:** Tomcat, FileZilla guidance, Mercury power controls and Mailpit are built through B6c. Earlier proposals below are historical; Mercury updating was replaced by Mailpit. See [SERVERS_AND_MAILPIT_PLAN.md](SERVERS_AND_MAILPIT_PLAN.md) and [NEXT_SESSION.md](../NEXT_SESSION.md).
 - **Modelled on:** [PHP_ONLY_MODE_PLAN.md](PHP_ONLY_MODE_PLAN.md) and [MARIADB_ONLY_MODE_PLAN.md](MARIADB_ONLY_MODE_PLAN.md). Read those first: this plan reuses their lifecycle and only describes what differs.
 
 ## 1. Short answer
@@ -321,7 +321,9 @@ Nothing is deleted except on Finalize, which asks again. The installers (Mercury
 - **FileZilla Server:** stamped `0.9.41.0`, read as is.
 - **Tomcat:** the version comes from `tomcat\RELEASE-NOTES` ("Apache Tomcat Version 8.5.96"), with `lib\catalina.jar`'s `ServerInfo.properties` as the fallback.
 
-## 13. Decisions taken for 3.0 (owner, 2026-11-27)
+## 13. Historical decisions for 3.0 (owner, 2026-11-27)
+
+Mercury update and its trust-on-first-use decision were superseded by Mailpit; AR-5 was withdrawn.
 
 These replace the recommendations in §10 where they differ.
 
@@ -359,7 +361,7 @@ These answer T0, M0 and F0 as far as can be done without running installers. The
 - **Release trust in 3.0:** 3.0 verifies the published SHA-512 only; PGP verification is deferred.
 - **Control Panel Java lookup (B2):** `catalina_start.bat` only fills `JAVA_HOME` (or `JRE_HOME`) when it is not already set, so an environment value wins over the registry. The Control Panel (`xampp-control.exe`) is a 32-bit program; on 64-bit Windows a 32-bit `reg.exe` may read the 32-bit registry view, where a 64-bit Java isn't registered. The check reports both views and warns when they differ. Not confirmed without running the Control Panel (VM).
 
-**Mercury (M0):**
+**Mercury (M0), historical research only:**
 
 - **Folder layout:** program files (`mercury.exe`, the protocol module DLLs, `loader.exe`, help and `.mer` templates) sit next to data and settings:
   - `MAIL\`, `QUEUE\`, `LOGS\`, `SCRATCH\`, `MERCURY\`, `DAEMONS\`, `MLSS\`
@@ -392,3 +394,5 @@ Each step is implemented, reviewed and gated (fmt, clippy, tests, UI smoke, pack
 | **B6** | Replaced (owner, 2026-11-27): Mailpit in place of Mercury, see [SERVERS_AND_MAILPIT_PLAN.md](SERVERS_AND_MAILPIT_PLAN.md) Part A. Mercury keeps Check and Turn off only. |
 | **B7** | FileZilla: check, the guided migration page, and the check afterwards. |
 | **B8** | Docs, version **3.0.0**, a full audit pass, and the release build. |
+
+The owner dropped the proposed optional Modern XAMPP Control Panel compatibility work on 2026-11-28; XAMPP Toolbox remains standalone. Unknown user content and normal backup behavior remain in effect.

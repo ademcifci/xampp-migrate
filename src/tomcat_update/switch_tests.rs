@@ -989,7 +989,10 @@ fn control_panel_mode_rolls_back_when_the_new_tomcat_logs_severe_or_doesnt_start
         (
             "severe",
             OwnedBehavior {
-                severe_line: Some("27-Nov-2026 10:00:00.000 SEVERE [main] org.apache.catalina.core.StandardContext.startInternal Error".into()),
+                severe_line: Some(
+                    "27-Nov-2026 10:00:00.000 SEVERE [main] candidate-log-marker password=hidden"
+                        .into(),
+                ),
                 ..OwnedBehavior::default()
             },
         ),
@@ -1018,8 +1021,19 @@ fn control_panel_mode_rolls_back_when_the_new_tomcat_logs_severe_or_doesnt_start
             "{tag}: {:?}",
             report.outcome
         );
+        if tag == "severe" {
+            let SwitchOutcome::RolledBack { reason } = &report.outcome else {
+                unreachable!()
+            };
+            assert!(reason.contains("candidate-log-marker"), "{reason}");
+            assert!(reason.contains("Recent"), "{reason}");
+            assert!(!reason.contains("hidden"), "{reason}");
+        }
         assert_old_world(&fx, &env, &originals);
-        assert!(env.ports.borrow().is_empty(), "{tag}: the test copy is stopped");
+        assert!(
+            env.ports.borrow().is_empty(),
+            "{tag}: the test copy is stopped"
+        );
     }
 }
 

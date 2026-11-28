@@ -1075,7 +1075,15 @@ impl CutoverExecutor for RealCutoverExecutor {
                 "{mysql} and {apache} were started again; production wasn't changed"
             ))
         } else {
-            Err(MigrateError::Other(problems.join("; ")))
+            Err(MigrateError::Other(crate::failure_logs::append(
+                &problems.join("; "),
+                &run.inputs.production_root,
+                &[
+                    crate::failure_logs::Server::Apache,
+                    crate::failure_logs::Server::Php,
+                    crate::failure_logs::Server::MariaDb,
+                ],
+            )))
         }
     }
 
@@ -1103,9 +1111,17 @@ impl CutoverExecutor for RealCutoverExecutor {
                 ));
             }
             if attempt == HEALTH_ATTEMPTS {
-                return Ok(format!(
-                    "Still not right after the rollback: {}",
-                    regressions.join("; ")
+                return Ok(crate::failure_logs::append(
+                    &format!(
+                        "Still not right after the rollback: {}",
+                        regressions.join("; ")
+                    ),
+                    &run.inputs.production_root,
+                    &[
+                        crate::failure_logs::Server::Apache,
+                        crate::failure_logs::Server::Php,
+                        crate::failure_logs::Server::MariaDb,
+                    ],
                 ));
             }
             std::thread::sleep(HEALTH_RETRY_DELAY);

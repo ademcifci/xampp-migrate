@@ -885,9 +885,11 @@ pub fn assert_production_mariadb_stopped_for_cutover(
     assert_production_mariadb_service_stopped(production_root)?;
     if !crate::ports::is_production_mariadb_port_free(production_root) {
         let ep = crate::production_endpoints::parse_mariadb_endpoint(production_root);
+        let reason = crate::ports::port_holder(ep.port)
+            .map(|holder| crate::ports::port_in_use_message(ep.port, &holder))
+            .unwrap_or_else(|| format!("port {} is still in use", ep.port));
         return Err(MigrateError::GateBlocked(format!(
-            "production MariaDB port {} is still in use",
-            ep.port
+            "production MariaDB {reason}"
         )));
     }
     if let Some(reason) = cutover_mysqld_block_reason(work_root, production_root) {
@@ -931,7 +933,10 @@ pub fn wait_for_production_mariadb_quiescence(
             "MariaDB did not stay fully stopped and port {} free long enough after stopping the \
              service: {}. Services may be stopped; use wizard recovery to restart the original install, or close the named process and retry",
             crate::production_endpoints::parse_mariadb_endpoint(production_root).port,
-            cutover_mysqld_block_reason(work_root, production_root).unwrap_or_else(|| "the production database port is still occupied or did not remain free".into())
+            cutover_mysqld_block_reason(work_root, production_root).unwrap_or_else(|| {
+                let port = crate::production_endpoints::parse_mariadb_endpoint(production_root).port;
+                crate::ports::port_holder(port).map(|h| crate::ports::port_in_use_message(port, &h)).unwrap_or_else(|| "the production database port did not remain free".into())
+            })
         ),
     ))
 }

@@ -289,7 +289,9 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     crate::jobs::report_progress("Checking Apache can load the new PHP");
     let httpd = root.join("apache").join("bin").join("httpd.exe");
     let conf_path = test_dir.join("httpd-test.conf");
-    let test_port = choose_test_port(&production_apache_ports(&root), &crate::ports::is_port_free);
+    let test_port = choose_test_port(&production_apache_ports(&root), &|port| {
+        crate::ports::is_port_free(port) && crate::ports::port_holder(port).is_none()
+    });
     let extension_files: Vec<String> = enabled.iter().map(|e| extension_file_name(e)).collect();
     let shared_dlls = shared_dlls(
         &root.join("apache").join("bin"),
@@ -1658,11 +1660,8 @@ fn run_test_server(
         extensions: Vec::new(),
         detail: Some(detail),
     };
-    if !crate::ports::is_port_free(port) {
-        return failed(format!(
-            "port {port} is already in use by a program that isn't this XAMPP's Apache (often the automatic \
-             upgrade's test site); stop that program and prepare again"
-        ));
+    if let Some(holder) = crate::ports::port_holder(port) {
+        return failed(crate::ports::port_in_use_message(port, &holder));
     }
     let mut child = match crate::platform::command(httpd)
         .args([
@@ -1691,8 +1690,11 @@ fn run_test_server(
         let owned = crate::owned_process::OwnedProcess::capture(child.id(), httpd, conf)
             .map_err(|e| e.to_string())?;
         if !owned.owns_port(port) {
+            let holder =
+                crate::ports::port_holder(port).unwrap_or_else(|| "an unknown listener".into());
             return Err(format!(
-                "something else is listening on {port}, not the test web server"
+                "{}; the listener is not the test web server",
+                crate::ports::port_in_use_message(port, &holder)
             ));
         }
         let client = crate::local_http::client_builder()
@@ -1733,7 +1735,13 @@ fn run_test_server(
             sapi: Some(page.sapi),
             extensions: page.extensions,
         },
-        Err(detail) => failed(detail),
+        Err(detail) => failed(crate::failure_logs::append_paths(
+            &detail,
+            &[
+                test_dir.join("logs/error.log"),
+                test_dir.join("logs/php_error_log"),
+            ],
+        )),
     }
 }
 

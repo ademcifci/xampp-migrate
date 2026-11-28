@@ -259,6 +259,9 @@ fn cookie_login_ready(
 }
 
 pub fn switch(options: SwitchOptions<'_>) -> Result<SwitchReport> {
+    if let Some(secret) = options.password {
+        crate::diagnostics::register_secrets(&[secret.to_owned()]);
+    }
     let root = crate::php_update::inventory::resolve_xampp_root(options.xampp_root)?;
     crate::safety_io::separate(&root, options.work_root)?;
     crate::safety_io::require_supported_paths(&root, options.work_root)?;
@@ -443,7 +446,20 @@ fn execute(
         Ok(()) => ("switched", None),
         Err(e) => {
             // Messages are library-generated summaries; no HTML/SQL/secret values.
-            let reason = e.to_string();
+            let reason = if !matches!(e, MigrateError::Cancelled)
+                && matches!(journal.step, Step::NewInPlace | Step::Switched)
+            {
+                crate::failure_logs::append(
+                    &e.to_string(),
+                    root,
+                    &[
+                        crate::failure_logs::Server::Apache,
+                        crate::failure_logs::Server::Php,
+                    ],
+                )
+            } else {
+                crate::diagnostics::sanitize(&e.to_string())
+            };
             journal.message = Some(reason.clone());
             // Never let a failed message write prevent filesystem recovery.
             let _ = journal.save(work);
@@ -644,7 +660,7 @@ pub fn rollback(root: &Path, work: &Path, typed: &str, allow: bool) -> Result<Jo
     .is_ok();
     journal.restored_health_verified = Some(verified);
     if !verified {
-        journal.message = Some("Previous files were restored, but HTTP health could not be verified. Check Apache and phpMyAdmin before use.".into());
+        journal.message = Some(crate::failure_logs::append("Previous files were restored, but HTTP health could not be verified. Check Apache and phpMyAdmin before use.", root, &[crate::failure_logs::Server::Apache, crate::failure_logs::Server::Php]));
     }
     journal.save(work)?;
     Ok(journal)

@@ -445,7 +445,20 @@ pub fn run_php_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             SwitchOutcome::Switched
         }
         Err(e) => {
-            let reason = e.to_string();
+            let reason = if !matches!(e, MigrateError::Cancelled)
+                && journal.step >= SwitchStep::NewInPlace
+            {
+                crate::failure_logs::append(
+                    &e.to_string(),
+                    &root,
+                    &[
+                        crate::failure_logs::Server::Apache,
+                        crate::failure_logs::Server::Php,
+                    ],
+                )
+            } else {
+                crate::diagnostics::sanitize(&e.to_string())
+            };
             journal.message = Some(reason.clone());
             let _ = journal.save(work_root);
             if opts.auto_rollback || journal.step <= SwitchStep::OldMovedAside {
@@ -946,7 +959,16 @@ fn rollback_steps(
         )));
     }
     crate::jobs::report_progress("Rolling back: starting Apache");
-    control.start()?;
+    control.start().map_err(|e| {
+        crate::failure_logs::append_error(
+            e,
+            &root,
+            &[
+                crate::failure_logs::Server::Apache,
+                crate::failure_logs::Server::Php,
+            ],
+        )
+    })?;
     journal.set(work_root, SwitchStep::RolledBack)
 }
 

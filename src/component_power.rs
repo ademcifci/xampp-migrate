@@ -375,7 +375,7 @@ pub fn tomcat_running_from_control_panel(ctx: &Context) -> Option<String> {
     if let Some(exe) = foreign_processes(ctx).first() {
         return Some(format!("it runs {}", exe_name(exe)));
     }
-    panel_tomcat_port(ctx).map(|port| format!("it answers on port {port}"))
+    panel_tomcat_port(ctx).map(crate::extra_components::tomcat_port_description)
 }
 
 // ---- the check -------------------------------------------------------------
@@ -455,7 +455,7 @@ pub fn check_with(
         control_panel_processes: foreign_processes(ctx)
             .iter()
             .map(|p| exe_name(p))
-            .chain(panel_tomcat_port(ctx).map(|p| format!("listening on port {p}")))
+            .chain(panel_tomcat_port(ctx).map(crate::extra_components::tomcat_port_description))
             .collect(),
         autostart: read_autostart(&ctx.ini_path, spec.autostart_key).unwrap_or(None),
         power_journal_state: load_journal(work, id).ok().flatten().map(|j| j.state),
@@ -710,9 +710,9 @@ pub fn turn_off_with(root: &Path, work: &Path, id: &str, ctx: &Context) -> Resul
 
     if let Some(port) = panel_tomcat_port(ctx) {
         return Err(MigrateError::GateBlocked(format!(
-            "{} is running from the XAMPP Control Panel (it answers on port {port}). Stop it there \
+            "{} may be running from the XAMPP Control Panel ({}). Check the listener and stop it there \
              first, then turn it off; XAMPP Toolbox doesn't end programs it didn't start.",
-            spec.name
+            spec.name, crate::extra_components::tomcat_port_description(port)
         )));
     }
 
@@ -1017,10 +1017,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains(
-                "Tomcat is running from the XAMPP Control Panel (it answers on port 8005). Stop it \
-                 there first, then turn it off; XAMPP Toolbox doesn't end programs it didn't start."
-            ),
+            error.contains("port 8005") && error.contains("doesn't end programs"),
             "{error}"
         );
         assert!(load_journal(&f.work, "tomcat").unwrap().is_none());
@@ -1035,7 +1032,7 @@ mod tests {
         let report = check_with(&f.root, &f.work, "tomcat", &ctx)
             .unwrap()
             .unwrap();
-        assert_eq!(report.control_panel_processes, ["listening on port 8080"]);
+        assert!(report.control_panel_processes[0].contains("listening on port 8080"));
     }
 
     #[test]

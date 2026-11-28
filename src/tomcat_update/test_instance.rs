@@ -417,23 +417,26 @@ pub fn run_live(ctx: &TestContext, is_free: &dyn Fn(u16) -> bool) -> Result<Test
         out.blockers.push(format!(
             "The test copy of Tomcat logged {} SEVERE line(s); the first: {}",
             severe.len(),
-            severe[0]
+            crate::diagnostics::sanitize(&severe[0])
         ));
     }
-    if !up && tail.is_empty() {
-        if let Ok(text) = std::fs::read_to_string(logs.join("console.txt")) {
-            let lines: Vec<&str> = text.lines().collect();
-            out.log_tail = lines
-                .iter()
-                .skip(lines.len().saturating_sub(20))
-                .map(|l| (*l).to_owned())
-                .collect();
-        }
+    out.log_tail = if out.blockers.is_empty() {
+        tail.into_iter()
+            .map(|line| crate::diagnostics::sanitize(&line))
+            .collect()
     } else {
-        out.log_tail = tail;
-    }
-    out.severe = severe;
-    out.warnings = warnings;
+        crate::failure_logs::tomcat_rehearsal(&logs)
+            .map(|text| text.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
+    };
+    out.severe = severe
+        .into_iter()
+        .map(|line| crate::diagnostics::sanitize(&line))
+        .collect();
+    out.warnings = warnings
+        .into_iter()
+        .map(|line| crate::diagnostics::sanitize(&line))
+        .collect();
     // Keep the logs, remove the base.
     if std::fs::create_dir_all(&ctx.logs_keep).is_ok() {
         let _ = std::fs::remove_dir_all(&ctx.logs_keep);

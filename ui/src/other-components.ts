@@ -129,6 +129,7 @@ type TomcatPrepareReport = {
     apps: { name: string; context: string; status: number | null; deployed: boolean }[];
     notes: string[];
     logs_saved_to: string | null;
+    log_tail?: string[];
   } | null;
   own_apps_not_run_note: string | null;
   deploy_own_apps: boolean;
@@ -214,6 +215,13 @@ export function renderPrepareReview(r: TomcatPrepareReport): HTMLElement {
       ? `Test copy: started on free port ${t.http_port ?? "?"}; the start page answered ${t.root_status ?? "nothing"}.`
       : "Test copy: it didn't start.";
   box.append(test);
+  if (!r.ready && t?.log_tail?.length) {
+    const label = document.createElement("h6");
+    label.textContent = "Recent test log";
+    const log = document.createElement("pre");
+    log.textContent = t.log_tail.join("\n");
+    box.append(label, log);
+  }
   if (t?.apps.length) {
     box.append(reviewList(t.apps.map((a) => `${a.name} (${a.context}) answered ${a.status ?? "nothing"}`), "Web app"));
   }
@@ -1311,7 +1319,7 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       }
       status.textContent = checks.length
         ? `${checks.length} component${checks.length === 1 ? "" : "s"} found in ${xamppRoot}.`
-        : "No FileZilla Server, Mercury or Tomcat folder was found in your XAMPP folder.";
+        : "No FileZilla Server, Mercury, Mailpit or Tomcat folder was found in your XAMPP folder.";
       if (moveFocus) $("other-title").focus();
     } catch (e) {
       $("other-list").replaceChildren();

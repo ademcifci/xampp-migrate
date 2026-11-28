@@ -531,17 +531,35 @@ pub fn port_checks_for_production(
         )
     };
 
-    let is_free = |p: u16| crate::ports::is_port_free(p);
+    let holders = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let holder = |p: u16| {
+        holders
+            .borrow_mut()
+            .entry(p)
+            .or_insert_with(|| crate::ports::port_holder(p))
+            .clone()
+    };
+    let is_free = |p: u16| holder(p).is_none();
     // Read once, and only if a test port turns out to be unusable.
     let ranges = std::cell::OnceCell::new();
     let reserved = |p: u16| {
+        if !holder(p).is_some_and(|h| h.starts_with("Windows itself")) {
+            return None;
+        }
         crate::ports::reserved_range_for(
             ranges.get_or_init(crate::ports::windows_reserved_ranges),
             p,
         )
     };
     let apache_ports = production_apache_ports(production_root);
-    let test_ports = test_ports_check(&is_free, &reserved, ours, &apache_ports, db_ep.port);
+    let test_ports = test_ports_check_with_holder(
+        &is_free,
+        &reserved,
+        &holder,
+        ours,
+        &apache_ports,
+        db_ep.port,
+    );
     let standard_ports = standard_ports_check(&apache_ports, db_ep.port);
 
     vec![production_db, production_web, test_ports, standard_ports]
@@ -610,9 +628,10 @@ fn standard_ports_check(apache_ports: &[u16], db_port: u16) -> PreflightCheck {
 /// test stack holds them. A port production itself uses is named as such:
 /// stopping it would stop the user's own server. A port Windows has
 /// reserved is named as such: there's no program to stop (pass 34 L1).
-fn test_ports_check(
+fn test_ports_check_with_holder(
     is_free: &dyn Fn(u16) -> bool,
     reserved: &dyn Fn(u16) -> Option<(u16, u16)>,
+    holder: &dyn Fn(u16) -> Option<String>,
     ours: OurTestStack,
     production_apache_ports: &[u16],
     production_db_port: u16,
@@ -660,7 +679,12 @@ fn test_ports_check(
     let busy: Vec<String> = TEST_WEB_PORTS
         .iter()
         .filter(|p| !is_free(**p) && !(**p == 8080 && ours.web))
-        .map(|p| p.to_string())
+        .map(|p| {
+            holder(*p).map_or_else(
+                || format!("port {p} is in use by another program"),
+                |h| crate::ports::port_in_use_message(*p, &h),
+            )
+        })
         .collect();
     let db_busy = !is_free(TEST_DB_PORT);
     if !busy.is_empty() {
@@ -669,9 +693,8 @@ fn test_ports_check(
             "Ports for the test copy",
             CheckStatus::Fail,
             format!(
-                "Port(s) {} are in use by another program (not your XAMPP). The test copy of the \
-                 new version runs on 8080, 8443 and 3307; stop that program and run the checks again.",
-                busy.join(", ")
+                "{}. The test copy of the new version runs on 8080, 8443 and 3307.",
+                busy.join("; ")
             ),
         )
     } else if db_busy && !ours.database {
@@ -679,8 +702,7 @@ fn test_ports_check(
             "test_ports",
             "Ports for the test copy",
             CheckStatus::Fail,
-            "Port 3307 is in use by another program (not your XAMPP, and not this tool's test \
-             database). Stop that program and run the checks again.",
+            holder(TEST_DB_PORT).map_or_else(|| "Port 3307 is in use by another program (not your XAMPP, and not this tool's test database). Stop that program and run the checks again.".into(), |h| crate::ports::port_in_use_message(TEST_DB_PORT, &h)),
         )
     } else if db_busy || !is_free(8080) {
         PreflightCheck::new(
@@ -698,6 +720,17 @@ fn test_ports_check(
             "8080, 8443 and 3307 are free",
         )
     }
+}
+
+#[cfg(test)]
+fn test_ports_check(
+    is_free: &dyn Fn(u16) -> bool,
+    reserved: &dyn Fn(u16) -> Option<(u16, u16)>,
+    ours: OurTestStack,
+    apache: &[u16],
+    db: u16,
+) -> PreflightCheck {
+    test_ports_check_with_holder(is_free, reserved, &|_| None, ours, apache, db)
 }
 
 #[cfg(test)]
@@ -1244,6 +1277,32 @@ mod tests {
             3306,
         );
         assert!(c.detail.contains("another program"), "{}", c.detail);
+    }
+
+    #[test]
+    fn test_port_conflict_names_listener_but_preserves_our_stack_exemption() {
+        let free = |p: u16| p != 8080;
+        let holder = |p: u16| (p == 8080).then(|| "PID 123 (node.exe)".to_string());
+        let check = test_ports_check_with_holder(
+            &free,
+            &|_| None,
+            &holder,
+            OurTestStack::default(),
+            &[80, 443],
+            3306,
+        );
+        assert_eq!(check.status, CheckStatus::Fail);
+        assert!(
+            check.detail.contains("PID 123 (node.exe)"),
+            "{}",
+            check.detail
+        );
+        let ours = OurTestStack {
+            web: true,
+            database: false,
+        };
+        let check = test_ports_check_with_holder(&free, &|_| None, &holder, ours, &[80, 443], 3306);
+        assert_eq!(check.status, CheckStatus::Pass);
     }
 
     #[test]

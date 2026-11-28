@@ -816,7 +816,16 @@ fn run_switch(
             SwitchOutcome::Switched
         }
         Err(e) => {
-            let reason = e.to_string();
+            let reason =
+                if !matches!(e, MigrateError::Cancelled) && journal.step >= SwitchStep::Swapped {
+                    crate::failure_logs::append(
+                        &e.to_string(),
+                        &root,
+                        &[crate::failure_logs::Server::Tomcat],
+                    )
+                } else {
+                    crate::diagnostics::sanitize(&e.to_string())
+                };
             journal.message = Some(reason.clone());
             let _ = journal.save(work);
             if journal.auto_rollback || journal.step <= SwitchStep::OldMovedAside {
@@ -1053,8 +1062,11 @@ fn wait_ports_closed(env: &dyn Env, ports: &watch::ServerPorts) -> Result<()> {
     all.extend(ports.shutdown.as_ref().map(|(p, _)| *p));
     for port in all {
         if !poll(env, STOP_WAIT, || !env.port_answers(port)) {
+            let holder =
+                crate::ports::port_holder(port).unwrap_or_else(|| "an unknown program".into());
             return Err(MigrateError::GateBlocked(format!(
-                "something still answers on port {port} after Tomcat was stopped; stop it, then try again"
+                "After Tomcat was stopped, {}",
+                crate::ports::port_in_use_message(port, &holder)
             )));
         }
     }
@@ -1080,11 +1092,12 @@ fn verification_start(
     let mut ports_to_use: Vec<u16> = ports.http.clone();
     ports_to_use.extend(ports.ajp.iter().copied());
     ports_to_use.extend(ports.shutdown.as_ref().map(|(p, _)| *p));
-    if ports_to_use.iter().any(|p| env.port_answers(*p)) {
-        progress.warnings.push(
-            "Tomcat's ports are in use by another program, so the new Tomcat wasn't test-started; start it from the Control Panel and check it."
-                .into(),
-        );
+    if let Some(port) = ports_to_use.iter().copied().find(|p| env.port_answers(*p)) {
+        let holder = crate::ports::port_holder(port).unwrap_or_else(|| "an unknown program".into());
+        progress.warnings.push(format!(
+            "{}; the new Tomcat wasn't test-started. Start it from the Control Panel and check it.",
+            crate::ports::port_in_use_message(port, &holder)
+        ));
         return Ok(None);
     }
     let Some((java, feature)) = g.java.clone() else {
@@ -1406,27 +1419,31 @@ fn rollback_steps(
         if !env.services().query(name)?.running {
             crate::jobs::report_progress(&format!("Rolling back: starting the {name} service"));
             env.services().start(name).map_err(|e| {
-                MigrateError::GateBlocked(format!(
+                MigrateError::GateBlocked(crate::failure_logs::append(&format!(
                     "the previous Tomcat is back, but the {name} service didn't start ({e}); start it from Services, \
                      then run the rollback again to close the update"
-                ))
+                ), &root, &[crate::failure_logs::Server::Tomcat]))
             })?;
             service_started = true;
         }
         let ports = watch::read_ports(&tomcat).unwrap_or_default();
         if let Some(http) = ports.http.first() {
             if !poll(env, START_WAIT, || env.port_answers(*http)) {
-                return Err(MigrateError::GateBlocked(format!(
+                return Err(MigrateError::GateBlocked(crate::failure_logs::append(&format!(
                     "the previous Tomcat is back and the {name} service started, but nothing answers on port {http} yet; \
                      check it, then run the rollback again to close the update"
-                )));
+                ), &root, &[crate::failure_logs::Server::Tomcat])));
             }
             let root_page = format!("http://127.0.0.1:{http}/");
             let answer = env.http_get(&root_page);
             if !answer.status.is_some_and(|s| (200..400).contains(&s)) {
-                restored.push(format!(
-                    "warning: {root_page} didn't answer 2xx/3xx after the rollback ({:?})",
-                    answer.status
+                restored.push(crate::failure_logs::append(
+                    &format!(
+                        "warning: {root_page} didn't answer 2xx/3xx after the rollback ({:?})",
+                        answer.status
+                    ),
+                    &root,
+                    &[crate::failure_logs::Server::Tomcat],
                 ));
             }
         }

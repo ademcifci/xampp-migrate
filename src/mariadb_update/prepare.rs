@@ -188,14 +188,26 @@ pub fn prepare(options: &PrepareOptions) -> Result<PreparedMarker> {
     }
     recover_rehearsal(&root, &work, &to.to_string())?;
     let production_port = check.port.unwrap_or(3306);
-    let rehearsal_port = options
-        .rehearsal_port
-        .unwrap_or_else(|| choose_rehearsal_port(production_port, &crate::ports::is_port_free));
+    let rehearsal_port = options.rehearsal_port.unwrap_or_else(|| {
+        choose_rehearsal_port(production_port, &|port| {
+            crate::ports::is_port_free(port) && crate::ports::port_holder(port).is_none()
+        })
+    });
     let resolved = PrepareOptions {
         rehearsal_port: Some(rehearsal_port),
         ..*options
     };
     let options = &resolved;
+    if let Some(reason) = rehearsal_port_problem(rehearsal_port, production_port, true) {
+        return Err(MigrateError::GateBlocked(reason));
+    }
+    if let Some(holder) = crate::ports::port_holder(rehearsal_port) {
+        return Err(MigrateError::GateBlocked(format!(
+            "{}. Choose another rehearsal port; nothing was copied.",
+            crate::ports::port_in_use_message(rehearsal_port, &holder)
+        )));
+    }
+
     if let Some(reason) = rehearsal_port_problem(
         rehearsal_port,
         production_port,
@@ -476,7 +488,7 @@ struct RehearsalServer {
 }
 
 impl RehearsalServer {
-    fn start(bin: &Path, ini: &Path, port: u16, log: &Path) -> Result<(Self, u64)> {
+    fn start(bin: &Path, ini: &Path, port: u16, _log: &Path) -> Result<(Self, u64)> {
         let started = Instant::now();
         let mysqld = bin.join("mysqld.exe");
         let child = crate::platform::command(&mysqld)
@@ -502,15 +514,13 @@ impl RehearsalServer {
         while crate::ports::is_port_free(port) {
             crate::jobs::check_cancelled()?;
             if !process.matches() {
-                return Err(MigrateError::GateBlocked(format!(
-                    "the server exited while starting: {}",
-                    log_tail(log, 0)
-                )));
+                return Err(MigrateError::GateBlocked(
+                    "the server exited while starting".into(),
+                ));
             }
             if started.elapsed() > START_TIMEOUT {
                 return Err(MigrateError::GateBlocked(format!(
-                    "the server didn't open port {port} in time: {}",
-                    log_tail(log, 0)
+                    "the server didn't open port {port} in time"
                 )));
             }
             std::thread::sleep(Duration::from_millis(200));
@@ -939,20 +949,6 @@ fn mariabackup_errors(text: &str) -> String {
     }
 }
 
-fn log_tail(log: &Path, from: u64) -> String {
-    let text = std::fs::read(log)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b[(from as usize).min(b.len())..]).into_owned())
-        .unwrap_or_default();
-    let errors: Vec<&str> = text.lines().filter(|l| l.contains("[ERROR]")).collect();
-    let lines = if errors.is_empty() {
-        text.lines().collect::<Vec<_>>()
-    } else {
-        errors
-    };
-    lines[lines.len().saturating_sub(4)..].join(" | ")
-}
-
 /// SQL identifiers from the old server, not MariaDB's encoded filenames.
 fn table_inventory(listed: &str) -> Result<BTreeMap<String, BTreeSet<String>>> {
     let mut out = BTreeMap::new();
@@ -1118,6 +1114,9 @@ fn rehearse(
     version: &str,
     findings: &mut Vec<Finding>,
 ) -> Result<Rehearsal> {
+    if let Some(secret) = options.root_password {
+        crate::diagnostics::register_secrets(&[secret.to_owned()]);
+    }
     let mut r = Rehearsal::default();
     let install_db = super::control::for_install(root)?;
     if !install_db.running_state()? {
@@ -1362,9 +1361,9 @@ fn rehearse(
         ));
         return match e {
             MigrateError::Cancelled => Err(e),
-            _ => Err(MigrateError::Other(format!(
-                "{e}; rehearsal data and logs retained in {}",
-                dir.display()
+            _ => Err(MigrateError::Other(crate::failure_logs::append_paths(
+                &format!("{e}; rehearsal data and logs retained in {}", dir.display()),
+                &[data.join("mysql_error.log")],
             ))),
         };
     }

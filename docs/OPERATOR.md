@@ -51,6 +51,12 @@ Recovery state (component update journals, an unfinished full upgrade, local dom
 | **Advanced GUI** | Restart as administrator, type the production path to authorize (in memory only; covers wizard steps, component updates, and local domains for that install). The **Allow production cutover** / **Allow reading production** checkboxes are **not saved** (they last until the app closes) — after restart you must enable them again (and set env vars for the checkbox path) so live writes cannot stay enabled by accident. |
 | **Automatic upgrade (page 9)** | Administrator + typed path per live cutover attempt (not stored in app state) |
 
+## Other components and test mail
+
+Update other components checks Tomcat, FileZilla Server, Mercury and Mailpit. Tomcat updates require administrator rights, keep a previous copy for rollback, and repoint an existing service in place. Test your own web apps explicitly: they can connect to real databases. FileZilla's guide saves its settings and explains the manual move to 1.x. Mercury can be turned off and restored; Mailpit provides local test mail in its place.
+
+For a full upgrade, **Carry Mailpit's messages** is off at the start of each session. Stop Mailpit before applying it. The program and scripts carry automatically, while logs stay with the old install. If Start with Windows is configured, the upgrade reapplies Local Service access; a failure is reported as a warning. Backup's separate message option is also off by default and requires Mailpit stopped.
+
 ## First live automatic cutover (M6)
 
 Rehearsal mode on page 9 must complete with **no production changes** before the first live run. For live cutover:

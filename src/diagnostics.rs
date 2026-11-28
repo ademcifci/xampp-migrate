@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 
 const LIMIT: u64 = 2 * 1024 * 1024;
 static LOGGER: OnceLock<Mutex<Logger>> = OnceLock::new();
+static EARLY_SECRETS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 static PANIC_HOOK: OnceLock<()> = OnceLock::new();
 static ENV_SECRETS: OnceLock<()> = OnceLock::new();
 
@@ -71,7 +72,6 @@ fn open_session_log(work: &Path, application: &str, record_startup: bool) {
         if logger_work_logs_key(&logger) == target_key {
             return;
         }
-        let secrets = std::mem::take(&mut logger.secrets);
         logger.file.take();
         logger.path = new_path;
         logger.bytes = 0;
@@ -79,7 +79,6 @@ fn open_session_log(work: &Path, application: &str, record_startup: bool) {
         if let Err(e) = logger.reopen() {
             logger.error = Some(e.to_string());
         }
-        logger.secrets = secrets;
         logger.write(
             "work_root_changed",
             application,
@@ -118,8 +117,47 @@ struct Logger {
     file: Option<File>,
     bytes: u64,
     limit: u64,
-    secrets: Vec<String>,
     error: Option<String>,
+}
+
+/// Redact registered secrets and common credential patterns before presenting or saving text.
+pub fn sanitize(text: &str) -> String {
+    let mut secrets = EARLY_SECRETS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    for key in ["XAMPP_TOOLBOX_DB_PASSWORD", "MYSQL_PWD"] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.is_empty() {
+                secrets.push(value);
+            }
+        }
+    }
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    redact_with_secrets(text, &secrets)
+}
+
+fn redact_with_secrets(text: &str, secrets: &[String]) -> String {
+    let mut text = text.to_owned();
+    // Longest first, so a short password cannot expose the tail of a longer one.
+    for secret in secrets {
+        text = text.replace(secret, "[REDACTED]");
+    }
+    static ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
+    static AUTH: OnceLock<Regex> = OnceLock::new();
+    static URL: OnceLock<Regex> = OnceLock::new();
+    text = AUTH
+        .get_or_init(|| Regex::new(r"(?i)\b(Bearer|Basic)\s+\S+").unwrap())
+        .replace_all(&text, "${1} [REDACTED]")
+        .into_owned();
+    text = ASSIGNMENT.get_or_init(|| Regex::new(r#"(?i)((?:password|passwd|pwd|secret|token|cookie|authorization)[\w-]*\s*[=:]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)"#).unwrap())
+            .replace_all(&text, "${1}[REDACTED]").into_owned();
+    text = URL
+        .get_or_init(|| Regex::new(r"(?i)(https?://)[^/\s@]+@").unwrap())
+        .replace_all(&text, "${1}[REDACTED]@")
+        .into_owned();
+    text
 }
 
 impl Logger {
@@ -129,7 +167,6 @@ impl Logger {
             file: None,
             bytes: 0,
             limit,
-            secrets: Vec::new(),
             error: None,
         };
         if let Err(e) = logger.reopen() {
@@ -165,26 +202,7 @@ impl Logger {
     }
 
     fn redact(&self, text: &str) -> String {
-        let mut text = text.to_owned();
-        // Longest first, so a short password cannot expose the tail of a longer one.
-        for secret in &self.secrets {
-            text = text.replace(secret, "[REDACTED]");
-        }
-        static ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
-        static AUTH: OnceLock<Regex> = OnceLock::new();
-        static URL: OnceLock<Regex> = OnceLock::new();
-        text = ASSIGNMENT.get_or_init(|| Regex::new(r#"(?i)((?:password|passwd|pwd|secret|token|cookie|authorization)[\w-]*\s*[=:]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)"#).unwrap())
-            .replace_all(&text, "${1}[REDACTED]").into_owned();
-        text = AUTH
-            .get_or_init(|| Regex::new(r"(?i)\b(Bearer|Basic)\s+\S+").unwrap())
-            .replace_all(&text, "${1} [REDACTED]")
-            .into_owned();
-        text = URL
-            .get_or_init(|| Regex::new(r"(?i)(https?://)[^/\s@]+@").unwrap())
-            .replace_all(&text, "${1}[REDACTED]@")
-            .into_owned();
-        // JSON encoding keeps multiline/untrusted text in a single physical record.
-        text.chars().take(16_384).collect()
+        sanitize(text).chars().take(16_384).collect()
     }
 
     fn write(&mut self, event: &str, operation: &str, message: &str) {
@@ -271,15 +289,16 @@ fn prune_logs(dir: &Path, now: std::time::SystemTime) {
 
 /// Values stay in process memory solely to scrub diagnostic text.
 pub fn register_secrets(values: &[String]) {
-    if let Some(logger) = LOGGER.get() {
-        let mut logger = logger.lock().unwrap_or_else(|e| e.into_inner());
-        for value in values.iter().filter(|s| !s.is_empty()) {
-            if !logger.secrets.contains(value) {
-                logger.secrets.push(value.clone());
-            }
+    let mut early = EARLY_SECRETS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    for value in values.iter().filter(|s| !s.is_empty()) {
+        if !early.contains(value) {
+            early.push(value.clone());
         }
-        logger.secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     }
+    drop(early);
 }
 
 pub fn record(event: &str, operation: &str, message: &str) {
@@ -352,7 +371,7 @@ mod tests {
             std::env::temp_dir().join(format!("xampp-diagnostics-{:016x}", rand::random::<u64>()));
         let path = dir.join("session-test.jsonl");
         let mut logger = Logger::open(path.clone(), 1100);
-        logger.secrets = vec!["raw special '$ credential".into()];
+        register_secrets(&["raw special '$ credential".into()]);
         logger.write(
             "failed",
             "php_switch",

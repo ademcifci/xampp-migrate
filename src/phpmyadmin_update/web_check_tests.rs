@@ -305,7 +305,12 @@ fn preparation_identity_and_drift_and_production_or_busy_ports_are_blocked() {
     std::fs::create_dir(base.join("logs")).unwrap();
     std::fs::write(base.join("logs/error.log"), "[notice] server started").unwrap();
     check_logs(&base).unwrap();
+    crate::diagnostics::register_secrets(&["secret-database-password".into()]);
     std::fs::write(base.join("logs/php_error_log"), "secret-database-password").unwrap();
-    let error = check_logs(&base).err().unwrap().to_string();
+    let error = crate::failure_logs::append_paths_error(
+        check_logs(&base).err().unwrap(),
+        &[base.join("logs/php_error_log")],
+    )
+    .to_string();
     assert!(!error.contains("secret-database-password"));
 }

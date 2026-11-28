@@ -692,6 +692,9 @@ fn space_problem(needed: u64, free: Option<u64>) -> Option<String> {
 }
 
 pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
+    if let Some(secret) = opts.root_password {
+        crate::diagnostics::register_secrets(&[secret.to_owned()]);
+    }
     let root = std::path::absolute(crate::php_update::inventory::resolve_xampp_root(
         opts.xampp_root,
     )?)?;
@@ -989,7 +992,17 @@ pub fn run_switch(opts: SwitchOptions) -> Result<SwitchReport> {
             SwitchOutcome::Switched
         }
         Err(e) => {
-            let reason = e.to_string();
+            let reason = if !matches!(e, MigrateError::Cancelled)
+                && journal.step >= SwitchStep::NewInPlace
+            {
+                crate::failure_logs::append(
+                    &e.to_string(),
+                    &root,
+                    &[crate::failure_logs::Server::MariaDb],
+                )
+            } else {
+                crate::diagnostics::sanitize(&e.to_string())
+            };
             journal.message = Some(reason.clone());
             let _ = journal.save(&work);
             // Before the swap nothing has changed but the stop; always undo that.
@@ -1127,7 +1140,9 @@ fn rollback_with(
         }
         if !control.running_state()? {
             crate::jobs::report_progress("Rolling back: starting MariaDB");
-            control.start()?;
+            control.start().map_err(|e| {
+                crate::failure_logs::append_error(e, &root, &[crate::failure_logs::Server::MariaDb])
+            })?;
         }
         return journal.set(work, SwitchStep::RolledBack);
     }
@@ -1182,7 +1197,9 @@ fn rollback_with(
         Some(_) => {}
     }
     crate::jobs::report_progress("Rolling back: starting MariaDB");
-    control.start()?;
+    control.start().map_err(|e| {
+        crate::failure_logs::append_error(e, &root, &[crate::failure_logs::Server::MariaDb])
+    })?;
     journal.set(work, SwitchStep::RolledBack)
 }
 

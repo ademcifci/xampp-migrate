@@ -54,6 +54,9 @@ fn run(
     prepared: bool,
     password: Option<&str>,
 ) -> Result<WebCheckReport> {
+    if let Some(secret) = password {
+        crate::diagnostics::register_secrets(&[secret.to_owned()]);
+    }
     artifact::archive_name(options.version)?;
     let root = crate::php_update::inventory::resolve_xampp_root(options.xampp_root)?;
     crate::safety_io::separate(&root, options.work_root)?;
@@ -168,9 +171,12 @@ fn run(
         wait_for_listener(&mut child.0, options.port, Duration::from_secs(30))?;
         let owned = crate::owned_process::OwnedProcess::capture(child.0.id(), &httpd, &conf)?;
         if !owned.owns_port(options.port) {
-            return Err(blocked(
-                "the test listener is not owned by the temporary Apache",
-            ));
+            let holder = crate::ports::port_holder(options.port)
+                .unwrap_or_else(|| "an unknown listener".into());
+            return Err(blocked(&format!(
+                "{}; the listener is not owned by the temporary Apache",
+                crate::ports::port_in_use_message(options.port, &holder)
+            )));
         }
         let base = reqwest::Url::parse(&format!("http://127.0.0.1:{}/", options.port)).unwrap();
         let report = if prepared {
@@ -215,7 +221,15 @@ fn run(
             "could not stop the temporary Apache; its work folder was retained",
         ));
     }
-    let report = result?;
+    let report = result.map_err(|error| {
+        crate::failure_logs::append_paths_error(
+            error,
+            &[
+                scratch.0.join("logs/php_error_log"),
+                scratch.0.join("logs/error.log"),
+            ],
+        )
+    })?;
     crate::jobs::check_cancelled()?;
     crate::safety_io::atomic_write(&report_path, &serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
@@ -230,10 +244,8 @@ fn validate_port(root: &Path, port: u16) -> Result<()> {
     {
         return Err(blocked("choose an unprivileged test port separate from the installation's Apache and MariaDB ports"));
     }
-    if !crate::ports::is_port_free(port) {
-        return Err(blocked(
-            "the requested phpMyAdmin test port is already in use",
-        ));
+    if let Some(holder) = crate::ports::port_holder(port) {
+        return Err(blocked(&crate::ports::port_in_use_message(port, &holder)));
     }
     Ok(())
 }
@@ -489,7 +501,9 @@ fn check_logs(test_dir: &Path) -> Result<()> {
             || (name == "php_error_log" && !text.trim().is_empty())
             || has_php_error(&text)
         {
-            return Err(blocked("PHP emitted startup or page errors during the isolated check; no log contents were recorded"));
+            return Err(blocked(
+                "PHP emitted startup or page errors during the isolated check",
+            ));
         }
     }
     Ok(())

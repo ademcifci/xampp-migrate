@@ -1,18 +1,19 @@
 # xampp-toolbox
 
-Windows desktop app and CLI for upgrading and maintaining a XAMPP install. It has five modes:
+Windows desktop app and CLI for upgrading and maintaining a XAMPP install. Its modes include:
 
 - **Full upgrade** (automatic, or step by step in Advanced mode / the cutover wizard): back up, stage a new official XAMPP build, test it on separate ports, swap it in, and roll back if anything fails.
 - **PHP only**: replace the `php` folder with a newer official build from windows.php.net.
 - **MariaDB only**: replace the `mysql` folder with a newer long-term release, upgrading a copy of the data so the original stays available for rollback.
 - **phpMyAdmin only**: install a newer official release, keeping your configuration and checking its configuration storage.
+- **Update other components**: update Tomcat, follow the FileZilla migration guide, and use Mailpit for local test mail in place of Mercury.
 - **Local HTTPS and local domains**: a locally trusted certificate for `https://localhost`, and folders served at names such as `mysite.test`.
 
-FileZilla Server, Mercury and Tomcat, which XAMPP also bundles, aren't updated by any mode: the app shows their versions and support status, and a full upgrade replaces them with the copies in the new XAMPP.
+FileZilla Server migration is guided; Mercury can be checked and turned off or back on. Tomcat supports journalled updates and rollback. Mailpit catches test mail locally, and can start with Windows.
 
 Production changes use journals and retained copies to support recovery. Releases are pinned and hash-verified before use, and nothing is hard-coded to a drive or folder.
 
-The desktop app also has a sixth, non-operational **Settings** screen: every field of the shared settings struct on one page, in addition to (not instead of) where each already appears in Advanced mode. See [docs/GUI.md](docs/GUI.md).
+The desktop app also has a **Settings** screen: every field of the shared settings struct on one page, in addition to (not instead of) where each already appears in Advanced mode. See [docs/GUI.md](docs/GUI.md).
 
 Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). Every finding from the audits so far is fixed or recorded in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md); the latest audit is listed in [docs/README.md](docs/README.md).
 
@@ -195,6 +196,10 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `php check` / `release` / `download` / `prepare` / `switch` / `rollback` / `finalize` / `status` | PHP-only update: check, pin and verify a windows.php.net build, prepare and try it under a test Apache, swap it in with automatic rollback ([PHP plan](docs/PHP_ONLY_MODE_PLAN.md)) |
 | `php test-instance create/start/stop` | Copy an install's programs into a test instance for trying switches safely (`--db-port` adds a MariaDB built from XAMPP's empty template). Creation refuses a source whose Apache config reaches outside the copy (document roots, aliases, logs, modules, PHP path settings); the copy's `php.ini` empties `auto_prepend_file`/`auto_append_file`, so an operator bootstrap is not exercised there |
 | `other check [--component filezilla\|mercury\|tomcat] [--json]` / `other turn-off <component> --approve --confirm-root <install>` / `other turn-on <component> --approve --confirm-root <install>` | FileZilla Server, Mercury and Tomcat: read-only check (version, support status, services and their start type, programs started from the Control Panel, its Autostart flag); turn-off stops the component, sets its Windows service to Disabled and clears its Control Panel Autostart flag (nothing is deleted), turn-on puts it all back from the recorded journal. Both need administrator rights and `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`; turn-off refuses while a component started from the Control Panel is running ([plan](docs/EXTRA_COMPONENTS_UPDATE_PLAN.md)) |
+| `tomcat check [--json]` / `tomcat release list [--online]` / `tomcat release pin <version> [--approve]` | Check Java, service, ports and supported Tomcat targets; list and pin releases against Apache's published SHA-512 |
+| `tomcat prepare <version> [--deploy-own-apps]` | Prepare and test an isolated copy. Own apps run only when selected and may connect to their databases; external context descriptors are not run in the test |
+| `tomcat switch <version> --approve --confirm-root <install> [--accept-javax-conversion] [--no-auto-rollback]` | Switch a prepared Tomcat with administrator rights; a service is repointed in place, while a Control Panel install is test-started and left stopped |
+| `tomcat rollback --approve --confirm-root <install>` / `tomcat recover --approve --confirm-root <install>` / `tomcat status` / `tomcat finalize [--delete-old --approve --confirm-root <install>]` | Restore, recover or accept the update and optionally remove the previous copy |
 | `filezilla check [--json]` | Read-only: FileZilla 0.9 (version, services, Control Panel state, ports, users and groups from its settings file; password hashes are never read into the report), any FileZilla Server 1.x service, and what answers on the FTP port |
 | `filezilla save-settings` | Copies 0.9's `FileZilla Server.xml` into a private folder under `<work>\filezilla-migration\`; reads the install, never overwrites a copy |
 | `filezilla guide` | Prints the numbered steps for moving to FileZilla Server 1.x, naming this install's ports, users and folders; XAMPP Toolbox never downloads, installs or configures 1.x ([plan](docs/EXTRA_COMPONENTS_UPDATE_PLAN.md)) |

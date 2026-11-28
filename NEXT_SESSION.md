@@ -1,28 +1,14 @@
 # Pick-up notes
 
-## 3.0 in progress: B1–B5 and B7 done (Tomcat and FileZilla complete), B6 and B8 to do
+## 3.0 in progress: B1 through B7 complete, B8 validation and release next
 
-Branch `feature/v3-components` (local only, not pushed), built on
-`feature/extra-components` (2.0.42). The version is still **2.0.42**; B8
-changes it to **3.0.0**. Plan, decisions and research:
-`docs/EXTRA_COMPONENTS_UPDATE_PLAN.md` §13–§15. Mercury's trust on first
-use is recorded as AR-5 in `docs/ACCEPTED-RISKS.md`.
+Branch `feature/v3-components`, built on `feature/extra-components` 2.0.42. The source version is **3.0.0**. Tomcat supports lines 9.0, 10.1 and 11.0; FileZilla migration is guided. Mercury remains available for checks and power controls, and Mailpit provides local test mail. Mercury trust on first use (AR-5) was withdrawn. See `docs/EXTRA_COMPONENTS_UPDATE_PLAN.md` and `docs/SERVERS_AND_MAILPIT_PLAN.md`.
 
-Owner decisions (2026-11-27):
-- Tomcat: all supported lines (9.0, 10.1, 11.0), with `javax` apps
-  converted through `webapps-javaee`. A Tomcat service is updated
-  automatically. B4 repoints the service in place rather than deleting
-  and recreating it (see below).
-- Mercury: accept trust on first use; run its installer silently into an
-  empty work folder only.
-- FileZilla: guided migration only.
-- One mode card, **Update other components**.
+B6c is `9267507`; follow-up audit fixes are `da590eb`, `8033f1b`, `a40441a` and `0c37667`. The owner dropped the proposed Modern XAMPP Control Panel compatibility work on 2026-11-28; Toolbox is standalone and normal unknown-content/backup behavior applies. B8 adds bounded redacted failure logs and port-owner diagnostics, docs and versioning. Review and the canonical release build remain pending. The direct Mailpit promotion-hook test and VM qualification remain outstanding.
 
-Working method: the main session (Opus) plans and reviews, and each step
-is implemented by a Sonnet agent from a written brief. Every step was
-gated before committing: fmt, clippy `-D warnings`, `cargo test`,
-`npm run build`, `npm run test:ui` (from `D:\`) and
-`tests\packaging_regression.ps1`.
+Working method: follow the model preferences and release procedure in `AGENTS.md`. The full release gate runs through the canonical release script from a clean commit.
+
+The following table and earlier session notes are historical; the current status above takes precedence.
 
 | Step | Commit | What |
 | --- | --- | --- |
@@ -40,7 +26,7 @@ Gate at B5: 1,272 library tests passed, 0 failed, 17 ignored; UI smoke
 and packaging passed. `D:\xampp` was never written; real runs used copies
 under `.local-work\v3-b*\fakeroot`.
 
-### Next: B6c, then B8 (see plan §15)
+### Historical B6b and B6c notes
 
 **B6b finished 2026-11-28** (on top of the WIP commit, not squashed):
 - `834ae5d`: review fixes (rollback sets aside the new version's
@@ -67,7 +53,7 @@ under `.local-work\v3-b*\fakeroot`.
   (backend refusals show); the empty-page text still says "No FileZilla
   Server, Mercury or Tomcat folder was found".
 
-**B6c part 2 implemented, independently reviewed and checks passed, 2026-11-28:** Part 2 adds the review checkbox, persisted preview choice and stopped-process gate, with opt-in reset for new sessions. Automatic and Advanced review can rebuild without messages; the automatic Next button waits for unapplied changes. The gate refuses unreadable Mailpit process paths. No release or commit made. B8 is next. Part 1's regrant helper is tested; a direct `promote_after_rename` hook test remains outstanding. Checks: `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm.cmd run build`, full UI smoke from the writable workspace parent, and `tests/packaging_regression.ps1` passed. Unsandboxed `cargo test --workspace` passed (1,472 library tests passed, 17 ignored) before three additional tests; the added session reset and Mailpit carry tests passed separately. The initial sandboxed full test was blocked by Windows CIM, process and certificate access. No logs saved.
+**B6c part 2 implemented, independently reviewed and checks passed, 2026-11-28:** Part 2 adds the review checkbox, persisted preview choice and stopped-process gate, with opt-in reset for new sessions. Automatic and Advanced review can rebuild without messages; the automatic Next button waits for unapplied changes. The gate refuses unreadable Mailpit process paths. Part 2 was committed as `9267507`; the 3.0 release is not yet built. Part 1's regrant helper is tested; a direct `promote_after_rename` hook test remains outstanding. Checks: `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm.cmd run build`, full UI smoke from the writable workspace parent, and `tests/packaging_regression.ps1` passed. Unsandboxed `cargo test --workspace` passed (1,472 library tests passed, 17 ignored) before three additional tests; the added session reset and Mailpit carry tests passed separately. The initial sandboxed full test was blocked by Windows CIM, process and certificate access. No logs saved.
 
 **B6c history (owner decisions 2026-11-28; part 1):**
 - **Part 1 done, `8c76bdc`:** `carry::regrant_after_upgrade` grants Local
@@ -84,7 +70,7 @@ under `.local-work\v3-b*\fakeroot`.
   `carry_into_preview` copies `data\mailpit.db*` too. Store the choice
   with the other carry-forward choices so every preview rebuild applies
   it; autopilot input too; smoke test; pre-flight note wording.
-- Independent review and checks completed; B8 is next.
+- Historical status: independent review and checks completed before B8.
 - `AGENTS.md` (repo rules plus model preferences for other agent
   clients) committed at the owner's request, `1dd287d`.
 - Plan doc `docs/SERVERS_AND_MAILPIT_PLAN.md` updated: status, §2.11
@@ -205,7 +191,9 @@ reviewed 2026-11-27. Its MariaDB slow shutdown is already in Toolbox
    pre-flight, the test servers' fallback, the Tomcat verification
    start, and the Turn off and Tomcat Control Panel detection. Audit
    every message that names a port and doesn't say who holds it.
-3. **Compatibility with Modern XAMPP Control Panel.** It keeps builds
+3. **Dropped by owner 2026-11-28:** optional compatibility with Modern XAMPP Control Panel. The following is historical and is not B8 scope.
+
+   **Historical proposal:** It keeps builds
    and dumps inside the XAMPP folder (`versions\php\<v>`,
    `versions\mariadb\<v>`, `mysql_dumps\`) and swaps `php` and `mysql`
    itself.

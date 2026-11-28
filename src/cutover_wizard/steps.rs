@@ -1131,18 +1131,27 @@ fn run_health_check(
     if !regressions.is_empty() {
         return Err(MigrateError::HealthCheckFailed {
             http_only,
-            message: format!(
+            message: crate::failure_logs::append(&format!(
                 "post-cutover health check found {} regression(s): {}. Review {} and consider Rollback production",
-                regressions.len(),
-                regressions.join("; "),
-                path.display()
-            ),
+                regressions.len(), regressions.join("; "), path.display()
+            ), &session.production_root, &[crate::failure_logs::Server::Apache, crate::failure_logs::Server::Php, crate::failure_logs::Server::MariaDb]),
         });
     }
     if let Some(message) =
         crate::health::weak_baseline_post_cutover_failures(&baseline, &current, &session.work_root)
     {
-        return Err(MigrateError::HealthCheckFailed { http_only, message });
+        return Err(MigrateError::HealthCheckFailed {
+            http_only,
+            message: crate::failure_logs::append(
+                &message,
+                &session.production_root,
+                &[
+                    crate::failure_logs::Server::Apache,
+                    crate::failure_logs::Server::Php,
+                    crate::failure_logs::Server::MariaDb,
+                ],
+            ),
+        });
     }
     // A changed HTTPS certificate isn't a regression (the page still loads),
     // but browsers may now refuse the site, so it's reported (pass 30 L3).
@@ -2196,6 +2205,17 @@ pub(crate) fn restart_original_production(session: &mut CutoverWizardSession) ->
             crate::jobs::report_progress(&format!("Restarting original production service {name}"));
             run_sc(&["start", name])?;
             wait_for_service_state(name, true, timeout)
+        })
+        .map_err(|e| {
+            crate::failure_logs::append_error(
+                e,
+                &session.production_root,
+                &[
+                    crate::failure_logs::Server::Apache,
+                    crate::failure_logs::Server::Php,
+                    crate::failure_logs::Server::MariaDb,
+                ],
+            )
         })?;
     Ok(if legacy {
         "Both original production services were started (this session didn't record which were running before the stop).".into()
@@ -2226,6 +2246,17 @@ fn run_rollback_production(
                 ));
                 run_sc(&["start", name])?;
                 wait_for_service_state(name, true, timeout)
+            })
+            .map_err(|e| {
+                crate::failure_logs::append_error(
+                    e,
+                    &session.production_root,
+                    &[
+                        crate::failure_logs::Server::Apache,
+                        crate::failure_logs::Server::Php,
+                        crate::failure_logs::Server::MariaDb,
+                    ],
+                )
             })?;
         let restored = if legacy {
             "Both original production services were started. This older session did not record which services were running before its stop."
@@ -2237,14 +2268,30 @@ fn run_rollback_production(
             report_path: None, planned_commands: planned });
     }
     let names = services_for_step(&session.production_root, !dry_run)?;
+    let log_root = session.production_root.clone();
     run_rollback_with(
         session,
         dry_run,
         writes_ok,
         &names,
         |action, name, timeout| {
-            run_sc(&[action, name])?;
-            wait_for_service_state(name, action == "start", timeout)
+            let result = run_sc(&[action, name])
+                .and_then(|()| wait_for_service_state(name, action == "start", timeout));
+            if action == "start" {
+                result.map_err(|error| {
+                    crate::failure_logs::append_error(
+                        error,
+                        &log_root,
+                        &[
+                            crate::failure_logs::Server::Apache,
+                            crate::failure_logs::Server::Php,
+                            crate::failure_logs::Server::MariaDb,
+                        ],
+                    )
+                })
+            } else {
+                result
+            }
         },
         |prod, rollback| {
             if let Some(reason) = crate::services::rollback_mysqld_block_reason(prod, rollback) {
@@ -3098,6 +3145,9 @@ fn run_start_production(
                 .into(),
         ));
     }
+    if let Some(secret) = db_password {
+        crate::diagnostics::register_secrets(&[secret.to_owned()]);
+    }
     run_start_actions(actions, |action| match *action {
         StartAction::Start(name) => {
             run_sc(&["start", name])?;
@@ -3114,6 +3164,17 @@ fn run_start_production(
         StartAction::UpgradeSystemTables => {
             upgrade_system_tables(&session.production_root, db_password)
         }
+    })
+    .map_err(|error| {
+        crate::failure_logs::append_error(
+            error,
+            &session.production_root,
+            &[
+                crate::failure_logs::Server::Apache,
+                crate::failure_logs::Server::Php,
+                crate::failure_logs::Server::MariaDb,
+            ],
+        )
     })?;
     super::maintenance::finish(session)?;
     let upgraded = actions.contains(&StartAction::UpgradeSystemTables);

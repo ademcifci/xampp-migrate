@@ -2536,7 +2536,7 @@ async function testOtherComponents(browser) {
           server_xml_mode: "carried", service_script_note: "tomcat_service_install.bat: the service name Tomcat8 is now Tomcat9; nothing else in it was changed",
           java: "Java 8 (1.8.0_511) at C:\\Program Files\\Java\\jre1.8.0_511",
           configtest: { severe: blocked ? ["27-Nov-2026 10:00:00.000 SEVERE [main] Catalina.load Bad server.xml"] : [], warnings: [], error: null, exit_code: blocked ? 1 : 0 },
-          test: blocked ? null : { started: true, http_port: 31234, root_status: 200, apps: [], notes: [], logs_saved_to: null },
+          test: blocked ? { started: false, http_port: null, root_status: null, apps: [], notes: [], logs_saved_to: null, log_tail: ["failure <script> text"] } : { started: true, http_port: 31234, root_status: 200, apps: [], notes: [], logs_saved_to: null },
           own_apps_not_run_note: args.deployOwnApps ? null : "Your own web apps weren't run in the test, because they may connect to your databases. They're checked after the switch instead.",
           deploy_own_apps: !!args.deployOwnApps,
           blockers: blocked ? ["Your server.xml has settings Tomcat " + args.version + " can't load (27-Nov-2026 10:00:00.000 SEVERE [main] Catalina.load Bad server.xml). Fix it in the prepared copy at X or by hand, then prepare again."] : [],
@@ -2634,6 +2634,7 @@ async function testOtherComponents(browser) {
   const blockedReview = await page.textContent("#tomcat-prepare-review");
   check("a blocker is shown in words", blockedReview.includes("Blocker: Your server.xml has settings Tomcat 9.0.124 can't load") && blockedReview.includes("can't be switched yet"));
   check("the configtest problem is listed", blockedReview.includes("Serious: 27-Nov-2026"));
+  check("the failed test log is displayed as text", blockedReview.includes("failure <script> text") && await page.locator("#tomcat-prepare-review pre script").count() === 0);
   await page.evaluate(() => (window.__mockState.prepareBlocked = false));
   await page.evaluate(() => (window.__mockState.downloadFails = true));
   await page.click("#tomcat-download");
