@@ -42,6 +42,10 @@ pub trait ProcessControl {
     fn start_detached(&self, exe: &Path, args: &[String], cwd: &Path) -> Result<Started>;
     /// Every running program whose image path is exactly `exe`.
     fn find(&self, exe: &Path) -> Result<Vec<Running>>;
+    /// Find processes for a consistent database copy, refusing unreadable identities.
+    fn find_mailpit_for_copy(&self, exe: &Path) -> Result<Vec<Running>> {
+        self.find(exe)
+    }
     /// Ends every program whose image path is exactly `exe`, and nothing
     /// else.
     fn stop(&self, exe: &Path) -> Result<StopOutcome>;
@@ -216,6 +220,37 @@ impl ProcessControl for LiveProcesses {
         let folder = exe.parent().unwrap_or(exe);
         let all = crate::services::processes_under(folder)?;
         Ok(matching(exe, &all))
+    }
+
+    fn find_mailpit_for_copy(&self, exe: &Path) -> Result<Vec<Running>> {
+        let out = crate::services::powershell_output(
+            "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name='mailpit.exe'\" | ForEach-Object { Write-Output (\"{0}`t{1}\" -f $_.ProcessId, $_.ExecutablePath) }",
+        ).map_err(|e| MigrateError::Other(format!("could not list Mailpit processes: {e}")))?;
+        if !out.status.success() {
+            return Err(MigrateError::Other(
+                "could not list Mailpit processes".into(),
+            ));
+        }
+        let output = std::str::from_utf8(&out.stdout).map_err(|_| {
+            MigrateError::Other("Mailpit process paths could not be decoded".into())
+        })?;
+        let mut candidates = Vec::new();
+        for line in output.lines() {
+            let (pid, path) = line
+                .split_once('\t')
+                .ok_or_else(|| MigrateError::Other("invalid Mailpit process record".into()))?;
+            let pid = pid
+                .trim()
+                .parse()
+                .map_err(|_| MigrateError::Other("invalid Mailpit process PID".into()))?;
+            if path.trim().is_empty() || crate::services::path_mangled(path) {
+                return Err(MigrateError::Other(format!(
+                    "Mailpit process PID {pid} has an unreadable executable path"
+                )));
+            }
+            candidates.push((pid, path.to_owned()));
+        }
+        Ok(matching(exe, &candidates))
     }
 
     fn stop(&self, exe: &Path) -> Result<StopOutcome> {

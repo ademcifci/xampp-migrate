@@ -199,6 +199,7 @@ fn fixture(tag: &str) -> Fixture {
         rollback_on_http_regression: true,
         extra_health_urls: vec![],
         accept_weak_baseline: false,
+        carry_mailpit_messages: false,
     };
     Fixture { root, inputs }
 }

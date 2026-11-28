@@ -557,6 +557,13 @@ fn run_stop_test_stack(session: &CutoverWizardSession) -> Result<StepRunReport> 
 }
 
 fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport> {
+    let messages = crate::carry_forward::load_decisions(&session.work_root)?.carry_mailpit_messages;
+    if messages {
+        crate::mailpit_update::carry::require_stopped(
+            &crate::module_process::LiveProcesses,
+            &session.production_root,
+        )?;
+    }
     let staged = staged_xampp_root(&session.work_root, &session.staged_version);
     if !staged.is_dir() {
         return Err(MigrateError::Other(
@@ -597,11 +604,12 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         &session.production_root,
         &preview,
     )?);
-    // Mailpit, when this app set it up (its messages stay in the rollback
-    // folder).
-    carried_over.extend(crate::mailpit_update::carry::carry_into_preview(
+    // Mailpit, when this app set it up; messages are carried only by choice.
+    carried_over.extend(crate::mailpit_update::carry::carry_with_messages(
+        &crate::module_process::LiveProcesses,
         &session.production_root,
         &preview,
+        messages,
     )?);
     // What the person chose to carry forward (settings, files, folders the
     // new install wouldn't otherwise have); the choices are made on the

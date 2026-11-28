@@ -94,6 +94,7 @@ fn suggest_inputs(state: &AppState) -> AutopilotInputs {
         rollback_on_http_regression: true,
         extra_health_urls: Vec::new(),
         accept_weak_baseline: false,
+        carry_mailpit_messages: false,
     }
 }
 
@@ -433,6 +434,7 @@ pub async fn autopilot_carry_apply(
     app: AppHandle,
     state: State<'_, AppState>,
     choices: std::collections::BTreeMap<String, xampp_toolbox::carry_forward::Choice>,
+    carry_mailpit_messages: Option<bool>,
     run_id: Option<String>,
 ) -> Result<xampp_toolbox::carry_forward::PlanView, String> {
     let work_root = state.work_root();
@@ -446,7 +448,12 @@ pub async fn autopilot_carry_apply(
         }
     }
     run_job(app, &state, move || {
-        xampp_toolbox::carry_forward::apply_choices(&work_root, choices).map_err(map_err)
+        xampp_toolbox::carry_forward::apply_choices_with_mailpit(
+            &work_root,
+            choices,
+            carry_mailpit_messages,
+        )
+        .map_err(map_err)
     })
     .await
 }
@@ -544,10 +551,16 @@ pub async fn cutover_wizard_carry_apply(
     app: AppHandle,
     state: State<'_, AppState>,
     choices: std::collections::BTreeMap<String, xampp_toolbox::carry_forward::Choice>,
+    carry_mailpit_messages: Option<bool>,
 ) -> Result<xampp_toolbox::carry_forward::PlanView, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        xampp_toolbox::carry_forward::apply_choices(&work_root, choices).map_err(map_err)
+        xampp_toolbox::carry_forward::apply_choices_with_mailpit(
+            &work_root,
+            choices,
+            carry_mailpit_messages,
+        )
+        .map_err(map_err)
     })
     .await
 }
@@ -870,6 +883,7 @@ mod tests {
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
             accept_weak_baseline: false,
+            carry_mailpit_messages: false,
         });
         std::fs::write(
             autopilot::run_path(&work),
@@ -921,6 +935,7 @@ mod tests {
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
             accept_weak_baseline: false,
+            carry_mailpit_messages: false,
         });
         let raw = serde_json::to_string(&run).unwrap();
         std::fs::write(autopilot::run_path(&a), &raw).unwrap();

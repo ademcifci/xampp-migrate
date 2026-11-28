@@ -1041,6 +1041,7 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
             );
         }
         let decisions = Decisions {
+            carry_mailpit_messages: false,
             choices: offered
                 .iter()
                 .filter(|c| c.carryable && is_setting(c.kind))

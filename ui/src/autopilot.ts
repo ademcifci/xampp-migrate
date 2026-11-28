@@ -1098,10 +1098,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       hint.textContent = "The review couldn't be loaded. Return to this page to try again before upgrading.";
       return;
     }
-    const apply = async (choices: Record<string, CarryChoice>, label: string) => {
+    const apply = async (choices: Record<string, CarryChoice>, label: string, carryMailpitMessages?: boolean) => {
       if (!setBusy(true, label, false)) return;
       try {
-        await invoke("autopilot_carry_apply", { choices, runId: run?.id ?? null });
+        await invoke("autopilot_carry_apply", { choices, carryMailpitMessages, runId: run?.id ?? null });
       } catch (e) {
         showError(String(e));
       } finally {
@@ -1154,15 +1154,22 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       row.className = "action-row";
       row.appendChild(rebuild);
       host.append(p, row);
+      if (view.carry_mailpit_messages) {
+        const without = document.createElement("button");
+        without.type = "button";
+        without.textContent = "Rebuild without Mailpit's messages";
+        without.addEventListener("click", () => { void apply({}, "Rebuilding the new install...", false); });
+        row.appendChild(without);
+      }
       next.disabled = true;
       hint.textContent = "Rebuild the new install above before you can continue to the upgrade.";
       return;
     }
     renderCarryPanel(host, view, {
       idPrefix: "ap",
-      onApply: (choices) => apply(choices, "Rebuilding the new install with your choices…"),
+      onDirty: (dirty) => { next.disabled = dirty || view.unsettled > 0; },
+      onApply: (choices, messages) => apply(choices, "Rebuilding the new install with your choices...", messages),
     });
-    next.disabled = view.unsettled > 0;
     hint.textContent =
       view.unsettled > 0
         ? `${view.unsettled} item(s) above still need a decision before you can continue to the upgrade.`
@@ -2189,7 +2196,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           showCutoverOutcome(null, false);
           return;
         }
-        showPage("confirm", false);
+        const carry = await invoke<CarryView | null>("autopilot_carry_plan").catch(() => null);
+        showPage(carry?.carry_mailpit_messages != null ? "results" : "confirm", false);
         return;
       }
       const started = new Date(existing.created_at).toLocaleString();

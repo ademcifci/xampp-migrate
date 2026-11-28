@@ -47,6 +47,9 @@ pub struct AutopilotInputs {
     /// afterwards. Applied right after the baseline is captured.
     #[serde(default)]
     pub accept_weak_baseline: bool,
+    /// Carry Mailpit SQLite files into the preview; requires Mailpit stopped.
+    #[serde(default)]
+    pub carry_mailpit_messages: bool,
 }
 
 fn default_true() -> bool {
@@ -620,6 +623,7 @@ mod tests {
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
             accept_weak_baseline: false,
+            carry_mailpit_messages: false,
         }
     }
 

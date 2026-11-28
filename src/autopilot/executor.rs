@@ -602,6 +602,11 @@ impl PrepareExecutor for RealExecutor {
                     session.confirmed_corrupt_exclusions = run.confirmed_corrupt_exclusions.clone();
                     crate::cutover_wizard::save_session(&mut session)?;
                 }
+                let mut carry = crate::carry_forward::load_decisions(work)?;
+                if carry.carry_mailpit_messages != i.carry_mailpit_messages {
+                    carry.carry_mailpit_messages = i.carry_mailpit_messages;
+                    crate::carry_forward::save_decisions(work, &carry)?;
+                }
                 let profile = write_default_profile(work)?;
                 done(
                     "Cutover session started",
@@ -616,6 +621,12 @@ impl PrepareExecutor for RealExecutor {
             PrepareTask::WizardAssemblyPreview => {
                 // Start from an empty preview so it's a clean copy, and so the
                 // copy's duration is a real throughput sample for the estimate.
+                if crate::carry_forward::load_decisions(work)?.carry_mailpit_messages {
+                    crate::mailpit_update::carry::require_stopped(
+                        &crate::module_process::LiveProcesses,
+                        &run.inputs.production_root,
+                    )?;
+                }
                 let preview = preview_dir(run);
                 if preview.exists() {
                     std::fs::remove_dir_all(&preview)?;

@@ -53,6 +53,8 @@ pub enum Choice {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Decisions {
     #[serde(default)]
+    pub carry_mailpit_messages: bool,
+    #[serde(default)]
     pub choices: BTreeMap<String, Choice>,
     #[serde(default)]
     pub saved_at: Option<DateTime<Utc>>,
@@ -1418,6 +1420,8 @@ pub struct Item {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PlanView {
+    /// None when this install has no recognised Mailpit.
+    pub carry_mailpit_messages: Option<bool>,
     pub items: Vec<Item>,
     /// Items the upgrade would still drop without the person having said so.
     pub unsettled: usize,
@@ -1535,6 +1539,8 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
         })
         .collect();
     Ok(PlanView {
+        carry_mailpit_messages: crate::mailpit_update::carry::recognised(production)
+            .map(|_| decisions.carry_mailpit_messages),
         items,
         unsettled,
         needs_rebuild,
@@ -1591,6 +1597,15 @@ pub fn stale_carried_content(work_root: &Path, production: &Path, preview: &Path
 /// something that can't be carried is refused) and rebuilds the preview with
 /// them, so the next view shows the result.
 pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Result<PlanView> {
+    apply_choices_with_mailpit(work_root, choices, None)
+}
+
+/// An omitted Mailpit choice preserves the saved value on rebuild.
+pub fn apply_choices_with_mailpit(
+    work_root: &Path,
+    choices: BTreeMap<String, Choice>,
+    carry_mailpit_messages: Option<bool>,
+) -> Result<PlanView> {
     crate::work_root_guard::assert_wizard_step_may_start(work_root)?;
     let initial = crate::cutover_wizard::ensure_session(work_root)?;
     crate::safety_io::separate(&initial.production_root, work_root)?;
@@ -1676,9 +1691,18 @@ pub fn apply_choices(work_root: &Path, choices: BTreeMap<String, Choice>) -> Res
             "{reason}. Nothing was changed"
         )));
     }
+    let messages =
+        carry_mailpit_messages.unwrap_or(load_decisions(work_root)?.carry_mailpit_messages);
+    if messages {
+        crate::mailpit_update::carry::require_stopped(
+            &crate::module_process::LiveProcesses,
+            &session.production_root,
+        )?;
+    }
     save_decisions(
         work_root,
         &Decisions {
+            carry_mailpit_messages: messages,
             choices: kept,
             saved_at: Some(Utc::now()),
         },
@@ -1797,6 +1821,7 @@ pub fn current_view(work_root: &Path) -> Result<PlanView> {
             .join("xampp");
         let stage_ok = crate::stage::stage_is_complete(&staged);
         return Ok(PlanView {
+            carry_mailpit_messages: None,
             items: Vec::new(),
             unsettled: 0,
             needs_rebuild: stage_ok,
@@ -2030,6 +2055,7 @@ mod tests {
 
     fn carry_all(plan: &[Candidate]) -> Decisions {
         Decisions {
+            carry_mailpit_messages: false,
             choices: plan
                 .iter()
                 .filter(|c| c.carryable)

@@ -457,12 +457,12 @@ async function testWizardCarryPanel(browser, needsRebuild = false) {
         state.carryArgs = args;
         state.carry = state.carry.needs_rebuild
           ? { items: state.items, unsettled: 1 }
-          : { items: state.carry.items.map((i) => ({ ...i, state: args.choices[i.id] === "carry" ? "carried" : "left" })), unsettled: 0 };
+          : { items: state.carry.items.map((i) => ({ ...i, state: args.choices[i.id] === "carry" ? "carried" : "left" })), unsettled: 0, carry_mailpit_messages: args.carryMailpitMessages ?? state.carry.carry_mailpit_messages };
         return state.carry;
       default:
         return null;
     }
-  }, { carry: needsRebuild ? { items: [], unsettled: 1, needs_rebuild: true } : { items, unsettled: 1 }, items });
+  }, { carry: needsRebuild ? { items: [], unsettled: 1, needs_rebuild: true } : { items, unsettled: 1, carry_mailpit_messages: false }, items });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
   await page.click('[data-tab="wizard"]');
@@ -483,9 +483,15 @@ async function testWizardCarryPanel(browser, needsRebuild = false) {
   check("a choice made earlier is shown", await page.isChecked('#wizard-carry input[id$="-0-leave"]'));
   check("apply waits for the undecided one", await page.isDisabled("#wizard-carry .primary-action"));
   await page.check('#wizard-carry input[id$="-1-carry"]');
+  await page.check("#wz-carry-mailpit-messages");
   await page.click("#wizard-carry .primary-action");
   await page.waitForTimeout(500);
   const sent = (await mockState(page)).carryArgs;
+  check("Advanced saves Mailpit opt-in", sent?.carryMailpitMessages === true && await page.isChecked("#wz-carry-mailpit-messages"));
+  await page.uncheck("#wz-carry-mailpit-messages");
+  await page.click("#wizard-carry .primary-action");
+  await page.waitForTimeout(500);
+  check("Advanced saves Mailpit opt-out", (await mockState(page)).carryArgs?.carryMailpitMessages === false);
   check("the choices reach the backend", sent?.choices?.["content|php7/"] === "carry" && sent?.choices?.["ini|php/php.ini|[php] extension = gd"] === "leave");
   await page.close();
 }
@@ -1166,6 +1172,7 @@ async function autopilotMock(cmd, args, state) {
         return state.carry;
       }
       state.carry = {
+        carry_mailpit_messages: args.carryMailpitMessages ?? state.carry.carry_mailpit_messages,
         items: state.carry.items.map((i) => ({
           ...i,
           state: choices[i.id] === "carry" ? "carried" : "left",
@@ -1726,7 +1733,7 @@ const carryItems = [
 
 async function testCarryDecisions(browser) {
   console.log("Automatic upgrade: decide what the new install would drop");
-  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: carryItems, unsettled: carryItems.length } });
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: carryItems, unsettled: carryItems.length, carry_mailpit_messages: false } });
   await page.waitForTimeout(400);
   check("reopening a prepared run goes straight to its pending review", (await apTitle(page)) === "Test results");
   check("no upgrade was attempted before deciding", !(await mockState(page)).upgradeArgs);
@@ -1744,9 +1751,17 @@ async function testCarryDecisions(browser) {
   await page.click("#ap-carry button:has-text(\"Leave everything that can't\")");
   check("every item now has a choice", await page.isEnabled("#ap-carry .primary-action"));
 
+  await page.check("#ap-carry-mailpit-messages");
   await page.click("#ap-carry .primary-action");
   await page.waitForTimeout(500);
+  check("Mailpit choice remains checked after rebuild", await page.isChecked("#ap-carry-mailpit-messages"));
   const sent = (await mockState(page)).carryArgs;
+  check("Mailpit opt-in reaches the backend", sent?.carryMailpitMessages === true);
+  await page.uncheck("#ap-carry-mailpit-messages");
+  check("pending Mailpit change blocks continuing", await page.isDisabled("#ap-to-confirm"));
+  await page.click("#ap-carry .primary-action");
+  await page.waitForTimeout(500);
+  check("Mailpit opt-out reaches the backend", (await mockState(page)).carryArgs?.carryMailpitMessages === false);
   check("the choices go to the backend with the run it showed", sent?.runId === "20261016-090000");
   check("each item is carried or left as chosen", sent?.choices?.["content|php7/"] === "carry" && sent?.choices?.["ini|mysql/bin/my.ini|[mysqld] query_cache_size = 16M"] === "leave");
   check("Next opens once everything is decided", await page.isEnabled("#ap-to-confirm"));
@@ -1756,6 +1771,24 @@ async function testCarryDecisions(browser) {
   await page.locator("#ap-upgrade:enabled").waitFor();
   check("applying the decisions allows confirmation", (await apTitle(page)) === "Ready to upgrade");
   await page.close();
+}
+
+async function testCarryMailpitOnly(browser) {
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: [], unsettled: 0, carry_mailpit_messages: false } });
+  await page.waitForTimeout(400);
+  check("empty review can continue", await page.isEnabled("#ap-to-confirm"));
+  check("Mailpit starts off", !(await page.isChecked("#ap-carry-mailpit-messages")));
+  await page.check("#ap-carry-mailpit-messages");
+  check("unapplied Mailpit choice blocks continuing", await page.isDisabled("#ap-to-confirm"));
+  await page.click("#ap-carry .primary-action");
+  await page.waitForTimeout(500);
+  check("Mailpit-only choice is saved", (await mockState(page)).carryArgs?.carryMailpitMessages === true && await page.isChecked("#ap-carry-mailpit-messages"));
+  check("saved choice allows continuing", await page.isEnabled("#ap-to-confirm"));
+  await page.close();
+  const empty = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: [], unsettled: 0 } });
+  await empty.waitForTimeout(400);
+  check("empty review without Mailpit opens confirmation", (await apTitle(empty)) === "Ready to upgrade");
+  await empty.close();
 }
 
 async function testCarryRebuildForOlderPreview(browser, changedInstall = false) {
@@ -5705,6 +5738,7 @@ async function main() {
         await testLocalConfigurationRecovery(browser);
       } else if (process.env.XM_TEST_SCENARIO === "carry-review") {
         await testCarryDecisions(browser);
+        await testCarryMailpitOnly(browser);
         await testCarryRebuildForOlderPreview(browser);
         await testCarryRebuildForOlderPreview(browser, true);
         await testCarryRestartForOutdatedStage(browser);
@@ -5743,6 +5777,7 @@ async function main() {
       await testRebuildAndStandingBlocker(browser);
       await testCrashedTablesAndPlainWords(browser);
       await testCarryDecisions(browser);
+        await testCarryMailpitOnly(browser);
       await testCarryRebuildForOlderPreview(browser);
       await testCarryRebuildForOlderPreview(browser, true);
       await testCarryRestartForOutdatedStage(browser);

@@ -463,7 +463,7 @@ fn code_pending(code: Option<u32>, want_running: bool) -> bool {
 
 /// Runs a PowerShell script with a hard timeout (a stalled WMI repository
 /// must not hang the UI) that also honours job cancellation.
-fn powershell_output(script: &str) -> std::io::Result<std::process::Output> {
+pub(crate) fn powershell_output(script: &str) -> std::io::Result<std::process::Output> {
     crate::platform::output_with_timeout(
         &mut crate::platform::powershell(script),
         crate::platform::PROBE_TIMEOUT,

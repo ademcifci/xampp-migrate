@@ -1296,6 +1296,7 @@ mod tests {
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
             accept_weak_baseline: false,
+            carry_mailpit_messages: false,
         };
         let session = start_session(
             work.clone(),

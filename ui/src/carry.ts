@@ -20,7 +20,7 @@ export type CarryItem = {
   problem: string | null;
 };
 
-export type CarryView = { items: CarryItem[]; unsettled: number; needs_rebuild?: boolean; needs_restart?: boolean };
+export type CarryView = { items: CarryItem[]; unsettled: number; needs_rebuild?: boolean; needs_restart?: boolean; carry_mailpit_messages?: boolean | null };
 
 export type CarryChoice = "carry" | "leave";
 
@@ -69,12 +69,25 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 export function renderCarryPanel(
   host: HTMLElement,
   view: CarryView,
-  options: { idPrefix: string; onApply: (choices: Record<string, CarryChoice>) => Promise<void> },
+  options: { idPrefix: string; onApply: (choices: Record<string, CarryChoice>, carryMailpitMessages?: boolean) => Promise<void>; onDirty?: (dirty: boolean) => void },
 ) {
   host.replaceChildren();
   const prefix = options.idPrefix;
-  if (!view.items.length) {
+  let messages: HTMLInputElement | undefined;
+  if (view.carry_mailpit_messages != null) {
+    const row = el("div", "checkbox-row");
+    messages = el("input");
+    messages.type = "checkbox";
+    messages.id = `${prefix}-carry-mailpit-messages`;
+    messages.checked = view.carry_mailpit_messages;
+    const label = el("label", undefined, "Carry Mailpit's messages");
+    label.htmlFor = messages.id;
+    row.append(messages, label);
+    host.append(row, el("p", "field-hint", "Stop Mailpit before applying this choice. Otherwise its messages stay in the rollback folder."));
+  }
+  if (!view.items.length && !messages) {
     host.appendChild(el("p", undefined, "Nothing from your current install is dropped by the upgrade."));
+    options.onDirty?.(false);
     return;
   }
 
@@ -84,7 +97,7 @@ export function renderCarryPanel(
     `${view.items.length} thing(s) in your current install would not be in the new one. ` +
       "For each, choose to carry it into the new install, or to leave it and handle it yourself afterwards.",
   );
-  host.appendChild(lead);
+  if (view.items.length) host.appendChild(lead);
 
   const status = el("p", "result-line");
   status.id = `${prefix}-carry-status`;
@@ -98,7 +111,7 @@ export function renderCarryPanel(
   const leaveRest = el("button", "secondary", "Leave everything that can't");
   leaveRest.type = "button";
   quick.append(carryAll, leaveRest);
-  host.appendChild(quick);
+  if (view.items.length) host.appendChild(quick);
 
   let index = 0;
   for (const group of GROUPS) {
@@ -163,7 +176,7 @@ export function renderCarryPanel(
 
   const undecided = () => radios.filter((r) => !r.carry.checked && !r.leave.checked).length;
   const changed = () =>
-    radios.some(
+    messages?.checked !== (view.carry_mailpit_messages ?? undefined) || radios.some(
       (r) =>
         (r.carry.checked && r.item.state !== "carried") ||
         (r.leave.checked && r.item.state !== "left") ||
@@ -172,6 +185,7 @@ export function renderCarryPanel(
   const refresh = () => {
     const left = undecided();
     apply.disabled = left > 0 || !changed();
+    options.onDirty?.(changed());
     status.textContent =
       left > 0
         ? `${left} item(s) still need a choice.`
@@ -179,6 +193,7 @@ export function renderCarryPanel(
           ? "Every item has a choice. Apply them to rebuild the new install with your choices."
           : "Your choices are applied.";
   };
+  messages?.addEventListener("change", refresh);
   for (const r of radios) {
     r.carry.addEventListener("change", refresh);
     r.leave.addEventListener("change", refresh);
@@ -194,7 +209,7 @@ export function renderCarryPanel(
   apply.addEventListener("click", () => {
     const choices: Record<string, CarryChoice> = {};
     for (const r of radios) choices[r.item.id] = r.carry.checked ? "carry" : "leave";
-    void options.onApply(choices);
+    void options.onApply(choices, messages?.checked);
   });
   refresh();
 }

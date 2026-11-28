@@ -1239,7 +1239,7 @@ async function renderWizardCarry(session: WizardSession | null) {
   } catch {
     view = null;
   }
-  if (!view || !Array.isArray(view.items) || (!view.items.length && !view.needs_rebuild && !view.needs_restart)) {
+  if (!view || !Array.isArray(view.items) || (!view.items.length && view.carry_mailpit_messages == null && !view.needs_rebuild && !view.needs_restart)) {
     box.hidden = true;
     return;
   }
@@ -1266,14 +1266,27 @@ async function renderWizardCarry(session: WizardSession | null) {
         });
       });
       panel.appendChild(rebuild);
+      if (view.carry_mailpit_messages) {
+        const without = document.createElement("button");
+        without.type = "button";
+        without.textContent = "Rebuild without Mailpit's messages";
+        without.addEventListener("click", () => {
+          void runAction("Rebuilding the new install...", async () => {
+            await invoke("cutover_wizard_carry_apply", { choices: {}, carryMailpitMessages: false });
+            await refreshWizardSession();
+            return { rebuilt: true };
+          });
+        });
+        panel.appendChild(without);
+      }
     }
     return;
   }
   renderCarryPanel($("wizard-carry-panel"), view, {
     idPrefix: "wz",
-    onApply: async (choices) => {
+    onApply: async (choices, carryMailpitMessages) => {
       await runAction("Rebuilding the new install with your choices…", async () => {
-        const rebuilt = await invoke<CarryView>("cutover_wizard_carry_apply", { choices });
+        const rebuilt = await invoke<CarryView>("cutover_wizard_carry_apply", { choices, carryMailpitMessages });
         await refreshWizardSession();
         return { still_to_decide: rebuilt.unsettled };
       });

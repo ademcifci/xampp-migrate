@@ -1386,6 +1386,7 @@ mod tests {
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
             accept_weak_baseline: false,
+            carry_mailpit_messages: false,
         };
         let report = run_preflight(&inputs, &Secrets::default()).unwrap();
         assert_eq!(report.checks.len(), 1);
@@ -1547,6 +1548,7 @@ mod extra_components_tests {
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
             accept_weak_baseline: false,
+            carry_mailpit_messages: false,
         };
         assert!(extra_components_check(&inputs).is_none());
         let _ = std::fs::remove_dir_all(&root);
@@ -1589,6 +1591,7 @@ mod extra_components_tests {
             rollback_on_http_regression: true,
             extra_health_urls: vec![],
             accept_weak_baseline: false,
+            carry_mailpit_messages: false,
         };
         let check = extra_components_check(&inputs).unwrap();
         assert_eq!(check.status, CheckStatus::Warn);

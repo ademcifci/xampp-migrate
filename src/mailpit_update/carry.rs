@@ -8,9 +8,8 @@
 //! content. The task's action path is the same afterwards because the install
 //! path doesn't change.
 //!
-//! Messages and logs are not carried: `data\` and `logs\` are made empty. They
-//! stay in the rollback folder. (Mailpit may be running and holding its
-//! database while the preview is built, and the messages are test mail.)
+//! Messages stay in the rollback folder unless explicitly selected on the
+//! review page. Copying them requires Mailpit stopped. Logs are never carried.
 //! Mercury comes back with the new XAMPP and stays turned off through the
 //! Turn off record in the work folder.
 use std::path::Path;
@@ -42,7 +41,8 @@ pub fn preflight_note(root: &Path) -> Option<String> {
     let json = recognised(root)?;
     let mut text = format!(
         "Mailpit {} is set up here. It is carried into the new install automatically (its program, \
-         settings and start and stop scripts); its messages stay in the rollback folder. The new XAMPP \
+         settings and start and stop scripts). Its messages stay in the rollback folder unless you choose \
+         Carry Mailpit's messages on the review page; stop Mailpit before building that preview. The new XAMPP \
          brings Mercury back in MercuryMail, and Mercury stays turned off.",
         json.version
     );
@@ -87,12 +87,63 @@ pub fn regrant_after_upgrade(env: &dyn super::env::Env, root: &Path) -> Result<O
 /// carried, relative to the install; empty when there's no Mailpit of ours
 /// or the preview already has a `mailpit` folder.
 pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<String>> {
+    carry_with_messages(
+        &crate::module_process::LiveProcesses,
+        production,
+        preview,
+        false,
+    )
+}
+
+/// Fail closed before building a preview that includes SQLite's files.
+pub fn require_stopped(
+    procs: &dyn crate::module_process::ProcessControl,
+    production: &Path,
+) -> Result<()> {
+    let found = procs.find_mailpit_for_copy(&layout::exe(production)).map_err(|e| MigrateError::GateBlocked(format!(
+        "Could not check whether Mailpit is running ({e}). Stop Mailpit and try again before carrying its messages"
+    )))?;
+    if !found.is_empty() {
+        return Err(MigrateError::GateBlocked(format!(
+            "Stop Mailpit before carrying its messages: {} is running. Use Update other components, Stop, then rebuild the preview",
+            found.iter().map(|p| format!("{} (PID {})", p.exe.display(), p.pid)).collect::<Vec<_>>().join(", ")
+        )));
+    }
+    Ok(())
+}
+
+pub fn carry_with_messages(
+    procs: &dyn crate::module_process::ProcessControl,
+    production: &Path,
+    preview: &Path,
+    messages: bool,
+) -> Result<Vec<String>> {
     let Some(json) = recognised(production) else {
         return Ok(Vec::new());
     };
     let from = layout::dir(production);
     let to = layout::dir(preview);
-    if to.exists() {
+    if messages {
+        require_stopped(procs, production)?;
+    }
+    for path in [
+        &from,
+        &layout::data_dir(production),
+        &to,
+        &layout::data_dir(preview),
+    ] {
+        if crate::cutover::is_link(path) {
+            return Err(MigrateError::GateBlocked(format!(
+                "{} is a link; Mailpit was not carried",
+                path.display()
+            )));
+        }
+    }
+    if to.exists() && recognised(preview).is_none() {
+        return Ok(Vec::new());
+    }
+    if recognised(preview).is_some() {
+        refresh_messages(production, preview, messages)?;
         return Ok(Vec::new());
     }
     let mut carried = Vec::new();
@@ -124,7 +175,65 @@ pub fn carry_into_preview(production: &Path, preview: &Path) -> Result<Vec<Strin
             carried.push(name.clone());
         }
     }
+    refresh_messages(production, preview, messages)?;
     Ok(carried)
+}
+
+fn refresh_messages(production: &Path, preview: &Path, messages: bool) -> Result<()> {
+    // A review-page rebuild can reuse this folder. Refresh the selected
+    // database files, and remove the preview copies when the choice is off.
+    let dest_data = layout::data_dir(preview);
+    std::fs::create_dir_all(&dest_data)?;
+    for entry in std::fs::read_dir(&dest_data)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("mailpit.db")
+        {
+            if crate::cutover::is_link(&entry.path()) || !entry.file_type()?.is_file() {
+                return Err(MigrateError::GateBlocked(format!(
+                    "{} is not a regular database file",
+                    entry.path().display()
+                )));
+            }
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    copy_messages(production, preview, messages)?;
+    Ok(())
+}
+
+fn copy_messages(production: &Path, preview: &Path, messages: bool) -> Result<()> {
+    if messages && layout::data_dir(production).exists() {
+        for entry in std::fs::read_dir(layout::data_dir(production))? {
+            let entry = entry?;
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("mailpit.db")
+            {
+                continue;
+            }
+            if crate::cutover::is_link(&entry.path()) {
+                return Err(MigrateError::GateBlocked(format!(
+                    "{} is a link",
+                    entry.path().display()
+                )));
+            }
+            if !entry.file_type()?.is_file() {
+                return Err(MigrateError::GateBlocked(format!(
+                    "{} is not a regular database file",
+                    entry.path().display()
+                )));
+            }
+            std::fs::copy(
+                entry.path(),
+                layout::data_dir(preview).join(entry.file_name()),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -199,6 +308,116 @@ mod tests {
         );
         // Production is untouched.
         assert_eq!(std::fs::read(layout::db_path(&prod)).unwrap(), b"messages");
+        let _ = std::fs::remove_dir_all(prod);
+        let _ = std::fs::remove_dir_all(preview);
+    }
+
+    #[test]
+    fn messages_refresh_on_rebuild_and_toggle_off_without_logs() {
+        let prod = temp("messages-prod");
+        let preview = temp("messages-preview");
+        fake_install(&prod, false);
+        let procs = crate::module_process::fake::FakeProcesses::default();
+        for suffix in ["-wal", "-shm", "-journal"] {
+            std::fs::write(
+                layout::data_dir(&prod).join(format!("mailpit.db{suffix}")),
+                suffix,
+            )
+            .unwrap();
+        }
+        let other = temp("other-install");
+        procs.add(&layout::exe(&other));
+        carry_with_messages(&procs, &prod, &preview, true).unwrap();
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            assert!(layout::data_dir(&preview)
+                .join(format!("mailpit.db{suffix}"))
+                .is_file());
+        }
+        assert!(!layout::log_path(&preview).exists());
+        std::fs::write(layout::db_path(&prod), b"new messages").unwrap();
+        std::fs::remove_file(layout::data_dir(&prod).join("mailpit.db-wal")).unwrap();
+        carry_with_messages(&procs, &prod, &preview, true).unwrap();
+        assert_eq!(
+            std::fs::read(layout::db_path(&preview)).unwrap(),
+            b"new messages"
+        );
+        assert!(!layout::data_dir(&preview).join("mailpit.db-wal").exists());
+        carry_with_messages(&procs, &prod, &preview, false).unwrap();
+        assert_eq!(
+            std::fs::read_dir(layout::data_dir(&preview))
+                .unwrap()
+                .count(),
+            0
+        );
+        let _ = std::fs::remove_dir_all(prod);
+        let _ = std::fs::remove_dir_all(preview);
+        let _ = std::fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn failed_message_copy_can_be_retried() {
+        let prod = temp("retry-prod");
+        let preview = temp("retry-preview");
+        fake_install(&prod, false);
+        let bad = layout::data_dir(&prod).join("mailpit.db-wal");
+        std::fs::create_dir(&bad).unwrap();
+        let procs = crate::module_process::fake::FakeProcesses::default();
+        assert!(carry_with_messages(&procs, &prod, &preview, true).is_err());
+        std::fs::remove_dir(&bad).unwrap();
+        std::fs::write(&bad, b"wal").unwrap();
+        carry_with_messages(&procs, &prod, &preview, true).unwrap();
+        assert_eq!(
+            std::fs::read(layout::data_dir(&preview).join("mailpit.db-wal")).unwrap(),
+            b"wal"
+        );
+        let _ = std::fs::remove_dir_all(prod);
+        let _ = std::fs::remove_dir_all(preview);
+    }
+
+    #[test]
+    fn process_lookup_failure_refuses_before_preview_changes() {
+        struct Failing;
+        impl crate::module_process::ProcessControl for Failing {
+            fn start_detached(
+                &self,
+                _: &Path,
+                _: &[String],
+                _: &Path,
+            ) -> Result<crate::module_process::Started> {
+                unreachable!()
+            }
+            fn find(&self, _: &Path) -> Result<Vec<crate::module_process::Running>> {
+                Err(MigrateError::Other("lookup failed".into()))
+            }
+            fn stop(&self, _: &Path) -> Result<crate::module_process::StopOutcome> {
+                unreachable!()
+            }
+        }
+        let prod = temp("lookup-prod");
+        let preview = temp("lookup-preview");
+        fake_install(&prod, false);
+        assert!(carry_with_messages(&Failing, &prod, &preview, true)
+            .unwrap_err()
+            .to_string()
+            .contains("lookup failed"));
+        assert!(!layout::dir(&preview).exists());
+        let _ = std::fs::remove_dir_all(prod);
+        let _ = std::fs::remove_dir_all(preview);
+    }
+
+    #[test]
+    fn running_mailpit_refuses_before_preview_changes() {
+        let prod = temp("running-prod");
+        let preview = temp("running-preview");
+        fake_install(&prod, false);
+        let procs = crate::module_process::fake::FakeProcesses::default();
+        let pid = procs.add(&layout::exe(&prod));
+        let error = carry_with_messages(&procs, &prod, &preview, true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&pid.to_string()));
+        assert!(error.contains(&layout::exe(&prod).display().to_string()));
+        assert!(!layout::dir(&preview).exists());
         let _ = std::fs::remove_dir_all(prod);
         let _ = std::fs::remove_dir_all(preview);
     }

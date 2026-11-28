@@ -406,7 +406,12 @@ pub fn start_session(
         &work_root,
         "start a cutover wizard session",
     )?;
+    let mut decisions = crate::carry_forward::load_decisions(&work_root)?;
     crate::component_swap::archive_history(&work_root, &session_path(&work_root))?;
+    if decisions.carry_mailpit_messages {
+        decisions.carry_mailpit_messages = false;
+        crate::carry_forward::save_decisions(&work_root, &decisions)?;
+    }
     let mut session = CutoverWizardSession {
         created_at: Utc::now(),
         updated_at: Utc::now(),
@@ -549,6 +554,35 @@ pub fn last_completed_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_session_resets_mailpit_opt_in_and_preserves_other_choices() {
+        let base =
+            std::env::temp_dir().join(format!("xt-new-session-{:016x}", rand::random::<u64>()));
+        let work = base.join("work");
+        let prod = base.join("prod");
+        let rollback = base.join("rollback");
+        std::fs::create_dir_all(&prod).unwrap();
+        let mut decisions = crate::carry_forward::Decisions {
+            carry_mailpit_messages: true,
+            ..Default::default()
+        };
+        decisions
+            .choices
+            .insert("some choice".into(), crate::carry_forward::Choice::Leave);
+        crate::carry_forward::save_decisions(&work, &decisions).unwrap();
+        start_session(work.clone(), prod, "8.2.12".into(), rollback, false).unwrap();
+        let loaded = crate::carry_forward::load_decisions(&work).unwrap();
+        assert!(!loaded.carry_mailpit_messages);
+        assert_eq!(
+            loaded.choices.get("some choice"),
+            Some(&crate::carry_forward::Choice::Leave)
+        );
+        let legacy: crate::carry_forward::Decisions =
+            serde_json::from_str(r#"{"choices":{}}"#).unwrap();
+        assert!(!legacy.carry_mailpit_messages);
+        let _ = std::fs::remove_dir_all(base);
+    }
 
     fn session_with_history(history: Vec<StepRecord>) -> CutoverWizardSession {
         CutoverWizardSession {

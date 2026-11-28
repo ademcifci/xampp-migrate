@@ -277,6 +277,7 @@ fn real_export_fresh_import_credentials_rehearsal_and_restart() {
         rollback_on_http_regression: true,
         extra_health_urls: vec![],
         accept_weak_baseline: false,
+        carry_mailpit_messages: false,
     });
     for record in &mut run.tasks {
         if record.task == PrepareTask::BackupDatabases {

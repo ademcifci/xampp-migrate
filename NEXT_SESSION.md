@@ -67,7 +67,9 @@ under `.local-work\v3-b*\fakeroot`.
   (backend refusals show); the empty-page text still says "No FileZilla
   Server, Mercury or Tomcat folder was found".
 
-**B6c (owner decisions 2026-11-28), stopped 10:47 after part 1:**
+**B6c part 2 implemented, independently reviewed and checks passed, 2026-11-28:** Part 2 adds the review checkbox, persisted preview choice and stopped-process gate, with opt-in reset for new sessions. Automatic and Advanced review can rebuild without messages; the automatic Next button waits for unapplied changes. The gate refuses unreadable Mailpit process paths. No release or commit made. B8 is next. Part 1's regrant helper is tested; a direct `promote_after_rename` hook test remains outstanding. Checks: `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm.cmd run build`, full UI smoke from the writable workspace parent, and `tests/packaging_regression.ps1` passed. Unsandboxed `cargo test --workspace` passed (1,472 library tests passed, 17 ignored) before three additional tests; the added session reset and Mailpit carry tests passed separately. The initial sandboxed full test was blocked by Windows CIM, process and certificate access. No logs saved.
+
+**B6c history (owner decisions 2026-11-28; part 1):**
 - **Part 1 done, `8c76bdc`:** `carry::regrant_after_upgrade` grants Local
   Service on the new `mailpit\data` and `logs` when Mailpit is ours and
   has a task; called in `cutover_wizard/steps.rs` `promote_after_rename`
@@ -76,13 +78,13 @@ under `.local-work\v3-b*\fakeroot`.
   note updated. Gate: library 1,470 passed, 0 failed, 17 ignored.
   Not done: a test of the hook in `steps.rs` itself; not reviewed by me
   in depth yet; UI smoke and packaging not run on 2c8c076/8c76bdc.
-- **Part 2 to do:** full-upgrade review-page checkbox "Carry Mailpit's
+- **Part 2, subsequently implemented:** full-upgrade review-page checkbox "Carry Mailpit's
   messages" (off by default). When on: Mailpit must be stopped before
   the preview is built (refuse with the program and PID otherwise), and
   `carry_into_preview` copies `data\mailpit.db*` too. Store the choice
   with the other carry-forward choices so every preview rebuild applies
   it; autopilot input too; smoke test; pre-flight note wording.
-- Then: full gate (incl. `test:ui` from `D:\` and packaging), then B8.
+- Independent review and checks completed; B8 is next.
 - `AGENTS.md` (repo rules plus model preferences for other agent
   clients) committed at the owner's request, `1dd287d`.
 - Plan doc `docs/SERVERS_AND_MAILPIT_PLAN.md` updated: status, §2.11
