@@ -1,7 +1,5 @@
-// Update other components (docs/EXTRA_COMPONENTS_UPDATE_PLAN.md §4): FileZilla
-// Server, Mercury and Tomcat. This step covers the read-only check and Turn off /
-// Turn back on; updates come in later steps. Thin on purpose: the work is in
-// src/component_power.rs, reached through src-tauri/src/extra_components_commands.rs.
+// Individual Tomcat, Mailpit, FileZilla and Mercury screens share the existing
+// checks, updates and disable/restore operations. Each screen has its own state.
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
@@ -250,7 +248,7 @@ export function renderPrepareReview(r: TomcatPrepareReport): HTMLElement {
 }
 
 export type OtherComponentsHost = {
-  /** Back to the mode chooser. */
+  /** Back to Components. */
   changeMode(): void;
 };
 
@@ -1319,7 +1317,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     return section;
   }
 
-  /** Reads the check and draws a section per component. */
+  /** Reloads the current component. */
   async function load(moveFocus: boolean, waitForTomcat = false) {
     const status = $("other-status");
     status.textContent = "Reading the components…";
@@ -1343,6 +1341,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
         if (open?.journal_unreadable) sections.push(renderMissingTomcat(open));
       }
       list.replaceChildren(...sections);
+      if (component === "mailpit") await Promise.all(pendingFills);
       if (waitForTomcat) {
         await Promise.all(pendingFills);
         tomcatSwitch.applyFocus();

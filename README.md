@@ -37,6 +37,12 @@ separate Tomcat, Mailpit, FTP and Mercury panels and shared **Home / Servers /
 Logs / Components** navigation. The canonical 3.2.1 build includes these UX
 changes; Windows VM qualification remains pending.
 
+Source after 3.2.1 replaces the extra-component tabs with separate Tomcat,
+Mailpit, FileZilla and Mercury screens opened from Components. Labels identify
+updates, test-mail setup, FTP migration and legacy-server disable/restore. These
+corrections require a new versioned build; the existing 3.2.1 installers retain
+the previous tabbed page.
+
 ## Requirements
 
 - **Windows only** — the CLI and desktop app do not build on Linux/macOS.

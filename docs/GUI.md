@@ -12,9 +12,11 @@ and legacy Mercury mail. Home also exposes **Servers** and **View logs** directl
 The v3 screens share **Home / Servers / Logs / Components** navigation; changing
 tasks is refused while a mutation operation runs.
 
-Tomcat, Mailpit, FileZilla and Mercury have separate component panels with a
-component picker. Server update links and launch recovery prompts select the
-relevant panel. **Disable or restore this server** is separate from update/setup
+In source after 3.2.1, Tomcat, Mailpit, FileZilla and Mercury each have a
+separate screen opened directly from Components, matching PHP and the other
+component flows. There is no component picker or tab row. Each screen has its
+own title, selected XAMPP folder, status/error state, and Back to components
+action. Server update links and launch recovery prompts open the relevant screen. **Disable or restore this server** is separate from update/setup
 actions: disabling changes startup settings, whereas **Stop** on Servers is a
 temporary stop. Existing confirmation and administrator requirements still apply.
 Compatible Tomcat lines appear first; a disclosure explains other lines whose
@@ -22,8 +24,15 @@ requirements are not met. A slow Tomcat version lookup does not block navigation
 to another component. Mailpit checkbox rows retain usable label widths in narrow
 windows.
 
-These UX changes are included in the locally gated 3.2.1 installers. Windows VM
-qualification remains pending.
+The shared navigation and earlier UX changes are included in 3.2.1. The separate
+component screens and corrected task labels are newer source changes and need a
+new versioned build; the existing 3.2.1 installers retain the tabbed screen.
+Windows VM qualification remains pending.
+
+Task labels describe the action: **Update PHP**, **Update MariaDB**, **Update
+phpMyAdmin**, **Update Tomcat**, **Set up / open Mailpit**, **Migrate FileZilla**,
+and **Disable / restore Mercury**. ?Update? is reserved for components Toolbox
+can update; FTP migration and legacy mail are not presented as updates.
 
 ## Servers
 

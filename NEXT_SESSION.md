@@ -1,5 +1,31 @@
 # Pick-up notes
 
+## Component screens and task labels after 3.2.1
+
+The owner clarified that each component must have its own screen, like PHP,
+rather than tabs in a shared page, and that task labels must be consistent.
+
+- [x] Replace the shared tabbed page with distinct Tomcat, Mailpit, FileZilla and Mercury routes/screens.
+- [x] Give each screen its own title, status/error handling, XAMPP folder and Back to components action.
+- [x] Render only the requested component; keep a missing component on its own screen without substituting another one.
+- [x] Route server links and startup recovery to the relevant component screen.
+- [x] Use Update for supported component updates, Set up / open for Mailpit, Migrate for FileZilla, and Disable / restore for Mercury.
+- [x] Update the guides and plan, distinguishing source corrections from 3.2.1 installers.
+- [x] Complete full UI regression and record results.
+- [ ] Build the correction under a new version, then qualify installers on a Windows VM.
+
+Screen and label implementation: `ef1a17f`. Frontend typecheck/build passed.
+The full browser suite passed all 1,279 checks: `.local-work/component-screens-full-ui.log`.
+A subsequent fix waits for Mailpit availability before showing its empty state;
+the complete v3 suite passed again with that fix and the new unavailable-Mailpit
+check: `.local-work/component-screens-final-v3.log`. Route, heading, missing-component,
+label, DOM-id, update, cancellation and launch-recovery checks passed. Backend
+operations and their confirmation/elevation requirements are unchanged; Rust
+tests and a release build were not rerun for this frontend-only correction. Screenshots: `.local-work/v3-tomcat.png`, `.local-work/v3-mailpit.png`,
+`.local-work/v3-filezilla.png` and `.local-work/v3-mercury.png`.
+The recorded 3.2.1 artifacts still have the old tabbed interface. Release status
+will be STALE against this source; the next canonical build must bump the version.
+
 ## 3.2.1 UX release built; Windows VM qualification pending
 
 The owner requested a coherent UX across all v3.x additions, including Tomcat,

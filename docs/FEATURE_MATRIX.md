@@ -2,6 +2,10 @@
 
 ## Current capabilities
 
+Source after 3.2.1 gives Tomcat, Mailpit, FileZilla and Mercury individual screens,
+with task labels consistent with PHP/MariaDB/phpMyAdmin. Component tabs have been
+removed. These corrections need a new versioned build; 3.2.1 artifacts are unchanged.
+
 The 3.2.1 UI has shared Home/Servers/Logs/Components navigation, a component
 hub and separate Tomcat, Mailpit, FTP and Mercury panels. The canonical 3.2.1
 gate/build passed; Windows VM qualification remains pending.

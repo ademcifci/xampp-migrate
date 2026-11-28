@@ -2578,6 +2578,10 @@ async function testOtherComponents(browser) {
   await page.click("#mode-other");
   await page.waitForFunction(() => document.querySelector('#tomcat-other-status').textContent.includes('No tomcat installation'));
   check("missing Tomcat stays on its own screen without substituting another component", await page.isVisible('#tomcat-app') && await page.isHidden('#mailpit-app') && await page.locator('#tomcat-app .other-component').count() === 0);
+  await page.locator('#tomcat-app [data-task-destination="parts"]').click();
+  await page.locator('[data-manage-component="mailpit"]').click();
+  await page.waitForFunction(() => document.querySelector('#mailpit-other-status').textContent.includes('No mailpit installation'));
+  check("unavailable Mailpit has its own empty-state guidance", await page.isVisible('#mailpit-app') && await page.isHidden('#tomcat-app'));
   await page.close();
 
   page = await browser.newPage();
