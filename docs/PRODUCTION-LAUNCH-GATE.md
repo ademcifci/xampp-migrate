@@ -91,9 +91,11 @@ M/L/D refer to the unresolved part, including the mixed-part qualifications abov
 | ENT | F1, F2, F3, F5, F7 | F8 | F6, F9 |
 | **Count** | **61** | **32** | **18** |
 
+The 3.0.0 and 3.1.0 canonical release builds passed their local gates. The checklist below remains open for Windows VM qualification; the current release and its Servers-specific VM checks are recorded in [the handoff](../NEXT_SESSION.md) and [pass 42](PRODUCTION-READINESS-AUDIT-2026-11-28-pass42.md).
+
 ## Release qualification checklist
 
-- [ ] **Supported-path VM runs:** complete each enabled mode on a disposable service-managed Windows XAMPP, through its shipped GUI and applicable CLI boundary. Cover full Automatic and Advanced upgrade, PHP, MariaDB, phpMyAdmin, HTTPS/domains, backup and recovery copy. Verify the actual served sites and DB data, not just process start.
+- [ ] **Supported-path VM runs:** complete each enabled mode on a disposable service-managed Windows XAMPP, through its shipped GUI and applicable CLI boundary. Cover full Automatic and Advanced upgrade, PHP, MariaDB, phpMyAdmin, HTTPS/domains, backup, recovery copy and Servers controls (including detached Tomcat and Mailpit task paths). Verify the actual served sites and DB data, not just process start.
 - [ ] **Restore proof:** restore the advertised backup scope into a disposable matching-version server, including user data and accounts/grants, following only the backup folder's `HOW-TO-RESTORE.txt` (what an installed user has). Show what changes across engine versions; do not infer that raw mysql system-table import across versions is a supported restore. Record MyISAM/live-dump limits and the consistency method for the supported backup claim.
 - [ ] **Interruption/failure proof:** kill/reload at stop, rename, repair/import and restart checkpoints. Inject journal-write failures, full/unknown-capacity drives, locked files/hosts, bad initial configs, pending/disabled services, foreign port owners and orphan rehearsal children. Every enabled destructive mode must end in verified success, untouched refusal, or explicit recoverable state with retained evidence.
 - [ ] **Preservation/finalize proof:** edit/add data after preparation and after the new server has run. The tool must preserve/refuse/review that data; finalize must not erase unreviewed newer writes. Exercise automatic ↔ wizard rollback and no-delete finalization.

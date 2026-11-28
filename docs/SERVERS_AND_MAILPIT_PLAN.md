@@ -1,7 +1,7 @@
 # Mailpit, the Servers screen and later control-panel features: plan
 
 - **Date:** 2026-11-27
-- **Status (2026-11-28):** Part A is built through B6c (see `NEXT_SESSION.md`). Part B (3.1) is being implemented and tested; Part C remains a plan. Part A replaces the B6 step of the 3.0 build in [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) section 15. Parts B and C are after 3.0.
+- **Status (2026-11-28):** Part A is included in the 3.0.0 build; Part B is included in the locally gated 3.1.0 build (see `NEXT_SESSION.md`). Windows VM qualification remains pending. Part C remains a plan. Part A replaces the B6 step of the 3.0 build in [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) section 15. Parts B and C are after 3.0.
 - **Builds on:** B1 (Turn off / Turn back on, `component_service`, `component_power`), B4 (detached start and stop for Tomcat, root-file edits, journals), and the existing PHP update. Read those plans first; this one only describes what's new.
 
 ## Contents
@@ -283,7 +283,7 @@ About 40–50 minutes of implementation, in one step. Two short research items (
 
 ## 3. Part B: the Servers screen (3.1)
 
-**Status:** implementation and local checks in progress; qualification on a Windows VM remains pending. The owner dropped Modern XAMPP Control Panel compatibility; references to that proposed work below are historical. Update notices (O5) remain undecided and are not included in 3.1.
+**Status:** implemented and independently reviewed; the 3.1.0 canonical release build and local gate passed. Qualification on a Windows VM remains pending. The detailed design below records the original plan; see [GUI.md](GUI.md#servers) and [OPERATOR.md](OPERATOR.md#servers) for built behavior. The owner dropped Modern XAMPP Control Panel compatibility; references to that proposed work below are historical. Update notices (O5) remain undecided and are not included in 3.1.
 
 ### 3.1 What it is
 
@@ -444,7 +444,7 @@ Install another PHP from the official builds (checksum verified), switch between
 | 6 | **C2** PHP settings and Xdebug | 3.3 | ~90 min | R3 |
 | 7 | **C3** Several PHP versions | 3.4 | ~120 min | C2 |
 
-Each later version gets its own audit pass and VM qualification before release, as 3.0 does.
+Each later version is intended to get its own audit pass and VM qualification. The 3.0 and 3.1 builds passed their local release gates; their Windows VM qualification remains pending.
 
 ---
 

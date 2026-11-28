@@ -1,6 +1,18 @@
 # Feature matrix
 
-## Component-update feature branch (2026-10-31)
+## Current 3.1.0 capabilities
+
+| Capability | Status |
+|---|---|
+| Full upgrade, PHP, MariaDB and phpMyAdmin updates; local HTTPS and domains | Implemented in GUI and CLI; Windows VM qualification remains open |
+| Tomcat update, FileZilla migration guide, Mercury power controls and Mailpit test mail | Implemented; service, task and migration paths still need Windows VM qualification |
+| Servers inventory and supported Start, Stop and Restart; ordered Start all / Stop all | Implemented in GUI and CLI; isolated detached Tomcat lifecycle passed locally, full Windows VM qualification pending |
+| Unified log viewer, PHP settings/Xdebug and side-by-side PHP versions | Proposed for later versions; not included in 3.1 |
+| Windows CI | Runs on pushes to main/master, pull requests and manual dispatch ([workflow](../.github/workflows/ci.yml)) |
+
+The 3.1.0 canonical release build passed its local gate; see [the current handoff](../NEXT_SESSION.md). The tables below preserve earlier feature and qualification history.
+
+## Historical component-update feature branch (2026-10-31)
 
 | Capability | Status |
 |---|---|
@@ -15,10 +27,9 @@
 | MariaDB updater (check, prepare, switch, tablespace repair, rollback, finalize; GUI + CLI) | Implemented; exercise on a copy before production |
 
 See the [phpMyAdmin guide](PHPMYADMIN_UPDATE_GUIDE.md) and
-[completion/handoff record](archive/COMPONENT_UPDATES_PROGRESS.md). The user requested
-stopping after completing phpMyAdmin; no subsequent feature work is implied.
+[completion/handoff record](archive/COMPONENT_UPDATES_PROGRESS.md). This section records the earlier milestone; current work is reflected above.
 
-## Current capabilities (1.0.x; last reviewed 2026-11-13)
+## Historical capabilities (1.0.x; reviewed 2026-11-13)
 
 | Capability | Status |
 |------------|--------|
@@ -47,7 +58,7 @@ stopping after completing phpMyAdmin; no subsequent feature work is implied.
 | Admin-rights checks for live service steps; GUI Restart as administrator | Done |
 | Progress + Cancel for backup, stage, pin, wizard steps (safe cancel points; partial outputs cleaned up) | Done |
 | Robocopy `files_failed` enforced on backup, assembly preview, promote (`require_robocopy_integrity`) | Done (v0.7.3) |
-| GitHub Actions CI (`windows-latest`, `scripts/check.ps1`) | Done (v0.7.3); manual-only for now (ACCEPTED-RISKS AR-3, see "Remote CI" below) |
+| GitHub Actions CI (`windows-latest`, `scripts/check.ps1`) | Done; push to main/master, pull requests and manual dispatch (see current table above) |
 | Automatic upgrade: preparation-phase orchestrator (`src/autopilot/`) | Done |
 | Code signing of release binaries (CLI, desktop app, installers) | Not planned: releases ship unsigned, with SHA-256 hashes (decided 2026-10-16, confirmed 2026-11-06 with the signing hook removed; AUTOMATED_MODE_PLAN.md Q8). Unsigned builds trigger antivirus false positives (ESET "ML/Augur"); see README, "Antivirus false positives" |
 | Automatic upgrade: installer-style GUI, pages 1–8 (mode chooser, folders, version, database, options, pre-flight checks, preparing, test results) + Resume page | Done |
@@ -65,7 +76,7 @@ stopping after completing phpMyAdmin; no subsequent feature work is implied.
 | Rich per-site assembly / vhost merge rules | Partial (`overlay_htdocs_from_latest_backup` only) |
 | PowerShell `scripts/wizard.ps1` | Minimal audit/plan/gates wrapper |
 | Automated tests: unit (library + GUI commands) + integration (`tests/*.rs`: fake ZIP staging, real-robocopy backup/verify, wizard dry-run) + Playwright UI smoke | Done locally via `scripts/check.ps1` |
-| Remote CI (GitHub Actions on Windows) | Manual `workflow_dispatch` only (see `.github/workflows/ci.yml`); not on every push until release prep |
+| Remote CI (GitHub Actions on Windows) | Push to main/master, pull requests and `workflow_dispatch` (see `.github/workflows/ci.yml`) |
 
 ## Safety model (summary)
 

@@ -1,10 +1,12 @@
 # Tomcat, Mercury and FileZilla update modes: plan
 
 - **Date:** 2026-11-27
-- **Status:** Tomcat, FileZilla guidance, Mercury power controls and Mailpit are built through B6c. Earlier proposals below are historical; Mercury updating was replaced by Mailpit. See [SERVERS_AND_MAILPIT_PLAN.md](SERVERS_AND_MAILPIT_PLAN.md) and [NEXT_SESSION.md](../NEXT_SESSION.md).
+- **Status:** Tomcat, FileZilla guidance, Mercury power controls and Mailpit are included in the locally gated 3.0.0 build; 3.1.0 adds the Servers screen. Windows VM qualification remains pending. Proposals below are historical; Mercury updating was replaced by Mailpit. See [SERVERS_AND_MAILPIT_PLAN.md](SERVERS_AND_MAILPIT_PLAN.md) and [NEXT_SESSION.md](../NEXT_SESSION.md).
 - **Modelled on:** [PHP_ONLY_MODE_PLAN.md](PHP_ONLY_MODE_PLAN.md) and [MARIADB_ONLY_MODE_PLAN.md](MARIADB_ONLY_MODE_PLAN.md). Read those first: this plan reuses their lifecycle and only describes what differs.
 
 ## 1. Short answer
+
+The recommendations in this section record the original proposal; the status above describes what was built.
 
 Add update modes for the three servers XAMPP bundles but XAMPP Toolbox doesn't manage yet. Each one follows the PHP mode's lifecycle:
 
@@ -20,7 +22,7 @@ They aren't equally easy. In order of cost and risk:
 
 **Recommendation:** first build one cheap step that covers all three, **Turn off** (§4), then build Tomcat, then Mercury. Build FileZilla only if users ask for it, and probably as a guided migration rather than an automatic one (Q5).
 
-All of this is new code that changes production. Under [PRODUCTION-LAUNCH-GATE.md](PRODUCTION-LAUNCH-GATE.md), each mode must pass its own VM qualification before it ships. None of it should hold up qualifying the current release. Target 2.1 or later.
+The original proposal targeted 2.1 or later. The built component modes still need Windows VM qualification under [PRODUCTION-LAUNCH-GATE.md](PRODUCTION-LAUNCH-GATE.md).
 
 ## 2. Scope
 

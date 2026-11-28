@@ -18,7 +18,7 @@ To repackage a verified existing MSI without rebuilding the application:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer/build-inno-setup.ps1 `
-  -MsiPath "release/XAMPP Toolbox_2.0.7_x64_en-US.msi" -Version 2.0.7
+  -MsiPath "release/XAMPP Toolbox_3.1.0_x64_en-US.msi" -Version 3.1.0
 ```
 
 For a different compiler location, pass `-CompilerPath "C:\path\ISCC.exe"`.

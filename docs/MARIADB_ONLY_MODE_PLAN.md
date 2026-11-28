@@ -504,7 +504,7 @@ Changed elsewhere: `services` (a MariaDB-only resolver, `resolve_production_mari
 | **M5** | **Done 2026-11-01 (§0.6)** with mocked-backend tests; real-app click-through pending. GUI pages 2–6 with a task list. | Playwright with a mocked backend; click-through against a test instance |
 | **M6** | Windows VM with the official installer and a real service: line jump, forced failure, crash, rollback after writes (checks the warning is true), finalize. | Results here |
 
-Testing rule as before: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run build`, `npm run test:ui` (or `scripts\check.ps1`) before each commit. GitHub CI stays manual-only. **Never connect to, back up, stop or write to `D:\xampp`'s MariaDB in tests** (user decision, 2026-10-31). Reading its files (version banner, `my.ini`, sizes) is fine. Anything that needs a live server uses test instances here and the Windows VM for the real service.
+Testing rule as before: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run build`, `npm run test:ui` (or `scripts\check.ps1`) before each commit. GitHub CI runs on pushes to main/master, pull requests, and manual dispatch. **Never connect to, back up, stop or write to `D:\xampp`'s MariaDB in tests** (user decision, 2026-10-31). Reading its files (version banner, `my.ini`, sizes) is fine. Anything that needs a live server uses test instances here and the Windows VM for the real service.
 
 ## 10. Decisions (taken 2026-10-31)
 

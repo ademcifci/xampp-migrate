@@ -370,7 +370,7 @@ Every production write needs the typed-path authorization and administrator righ
 | **P5** | GUI pages 2–6. | Playwright click-through, cancel, failure-then-rollback |
 | **P6** | Real rehearsal on a Windows VM: patch update, line change, forced failure after the swap (corrupt one DLL in the prepared folder), crash during the swap, rollback. | Results recorded in this file |
 
-**Testing rule (unchanged):** run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `npm run build` locally (or `scripts/check.ps1`) before each commit. GitHub CI is manual-only until release prep.
+**Testing rule (unchanged):** run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `npm run build` locally (or `scripts/check.ps1`) before each commit. GitHub CI runs on pushes to main/master, pull requests, and manual dispatch.
 
 ## 9. Decisions (taken 2026-10-30)
 

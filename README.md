@@ -292,7 +292,7 @@ Run the full gate locally before pushing:
 .\scripts\check.ps1 -ProtocolPhp '<path-to-PHP-8-or-newer.exe>' # + storage repair protocol with fake DB calls, no mysqli/INI
 ```
 
-**GitHub Actions** (`.github/workflows/ci.yml`) runs the same `check.ps1 -IncludeUiSmoke` on `windows-latest`. For now it runs only when started by hand (`workflow_dispatch`); the push and pull-request triggers go back on at release prep, and the workflow file says how. A separate job audits npm and Rust dependencies; vulnerabilities fail that job while informational Rust warnings remain visible.
+**GitHub Actions** (`.github/workflows/ci.yml`) runs the same `check.ps1 -IncludeUiSmoke` on `windows-latest`. It runs on pushes to main/master, pull requests and manual dispatch (`workflow_dispatch`). A separate job audits npm and Rust dependencies; vulnerabilities fail that job while informational Rust warnings remain visible.
 
 If a test binary "can't be found" or a build fails with "Access is denied" on an `.exe` under `target\`, see [Antivirus false positives](#antivirus-false-positives).
 
@@ -317,14 +317,13 @@ The desktop app footer (**Work folder locked?**) and CLI `cutover wizard lock-st
 
 ## Roadmap
 
-All five modes are implemented in the CLI and the desktop app. They have been qualified locally against test instances (copied Apache/PHP/MariaDB programs and synthetic data), never against this machine's real XAMPP. The PHP-only patch update has also run on a Windows VM.
+The upgrade, component, Servers and local configuration modes are implemented in the CLI and desktop app. The 3.1.0 canonical release build passed its local gate. A separate isolated Tomcat start, restart and stop also passed. The PHP-only patch update has also run on a Windows VM; broader VM qualification remains open.
 
-Before the first release:
+Before production qualification:
 
 - an end-to-end pass on a Windows VM with real services, for every mode: line changes, forced failures, a crash mid-switch, rollback and finalize
 - release notes that say the builds are unsigned, with each file's SHA-256 (see [Antivirus false positives](#antivirus-false-positives))
 - nothing for **Check for updates**: it ships hidden (`UPDATE_CHECK_ENABLED = false` in `ui/src/diagnostics.ts`), and there won't be an updater until much later (decided 2026-11-21). Turning it on is a code change, so it comes in a new version that is qualified on the VM like any other, never by flipping the switch in a build that was already tested
-- CI back on for pushes and pull requests
 
 Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/archive/COMPONENT_UPDATES_PROGRESS.md), [automatic upgrade plan](docs/AUTOMATED_MODE_PLAN.md), [phpMyAdmin guide](docs/PHPMYADMIN_UPDATE_GUIDE.md), and the readiness audits (the latest is listed in [docs/README.md](docs/README.md)).
 
