@@ -2,6 +2,17 @@ use super::*;
 
 struct Fixture(PathBuf);
 impl Fixture {
+    fn apache(&self, text: &str) -> Vec<Source> {
+        let root = self.0.join("install/apache");
+        self.write(
+            "install/apache/conf/httpd.conf",
+            &format!("ServerRoot \"{}\"\n{text}", root.display()),
+        );
+        discover(&self.roots())
+            .into_iter()
+            .filter(|source| matches!(source.id, SourceId::ApacheError | SourceId::ApacheAccess))
+            .collect()
+    }
     fn new() -> Self {
         let path = std::env::current_dir()
             .unwrap()
@@ -27,6 +38,124 @@ impl Fixture {
             .find(|source| source.id == SourceId::PhpError)
             .unwrap()
     }
+}
+
+#[test]
+fn apache_reads_includes_vhosts_and_known_module_branches_and_deduplicates() {
+    let f = Fixture::new();
+    f.write("install/apache/logs/error.log", "not read");
+    f.write("install/apache/logs/site error.log", "not read");
+    f.write("install/apache/logs/access.log", "not read");
+    f.write("install/apache/conf/sites.conf", "<VirtualHost *:80>\nErrorLog \"logs/site error.log\"\n</VirtualHost>\n<VirtualHost *:81>\nErrorLog logs/error.log\n</VirtualHost>");
+    let sources = f.apache("ErrorLog logs/superseded.log\nErrorLog logs/error.log\nLoadModule log_config_module modules/mod_log_config.so\n<IfModule log_config_module>\nCustomLog logs/access.log combined\n</IfModule>\nInclude conf/sites.conf");
+    assert_eq!(sources[0].status, Status::Available);
+    assert_eq!(sources[0].files.len(), 2);
+    assert!(!sources[0].partial);
+    assert_eq!(sources[1].files.len(), 1);
+    assert!(!sources[1].included_by_default);
+}
+
+#[test]
+fn apache_resolves_literal_defines_and_marks_unknown_conditionals() {
+    let f = Fixture::new();
+    let root = f.0.join("install/apache");
+    f.write("install/apache/logs/error.log", "entry");
+    f.write("install/apache/conf/httpd.conf", &format!("Define SRVROOT \"{}\"\nServerRoot \"${{SRVROOT}}\"\nDefine LOGGING\n<IfDefine LOGGING>\nErrorLog logs/error.log\n</IfDefine>\n<IfDefine RUNTIME_ONLY>\nErrorLog logs/do-not-guess.log\n</IfDefine>", root.display()));
+    let sources = discover(&f.roots());
+    assert_eq!(sources[0].status, Status::Available);
+    assert_eq!(sources[0].files.len(), 1);
+    assert!(sources[0].partial);
+    assert!(sources[0]
+        .notes
+        .iter()
+        .any(|note| note.contains("conditional")));
+}
+
+#[test]
+fn apache_dynamic_serverroot_does_not_reuse_a_previous_base() {
+    let f = Fixture::new();
+    let sources = f.apache("ServerRoot ${UNKNOWN}\nErrorLog logs/error.log");
+    assert!(sources[0].partial);
+    assert!(sources[0].files.is_empty());
+}
+
+#[test]
+fn apache_wildcard_includes_are_sorted_and_optional_missing_is_empty() {
+    let f = Fixture::new();
+    f.write("install/apache/conf/sites/b.conf", "ErrorLog logs/b.log");
+    f.write("install/apache/conf/sites/a.conf", "ErrorLog logs/a.log");
+    f.write(
+        "install/apache/conf/sites/not.conf.bak",
+        "ErrorLog logs/not.log",
+    );
+    let sources = f.apache("IncludeOptional conf/absent.conf\nIncludeOptional conf/empty/*.conf\nInclude conf/sites/*.conf");
+    assert_eq!(sources[0].files.len(), 1);
+    assert!(sources[0].files[0].path_label.ends_with("b.log"));
+    assert!(!sources[0].partial);
+}
+
+#[test]
+fn apache_cycles_depth_and_config_limits_are_explicit_and_bounded() {
+    let f = Fixture::new();
+    f.write("install/apache/conf/cycle.conf", "Include conf/cycle.conf");
+    let sources = f.apache("Include conf/cycle.conf");
+    assert!(sources[0].notes.iter().any(|note| note.contains("cycle")));
+    for i in 0..6 {
+        f.write(
+            &format!("install/apache/conf/level{i}.conf"),
+            &format!("Include conf/level{}.conf", i + 1),
+        );
+    }
+    let sources = f.apache("Include conf/level0.conf");
+    assert!(sources[0].notes.iter().any(|note| note.contains("depth")));
+    for i in 0..40 {
+        f.write(
+            &format!("install/apache/conf/many/{i:02}.conf"),
+            "# bounded",
+        );
+    }
+    let sources = f.apache("Include conf/many/*.conf");
+    assert!(sources[0].notes.iter().any(|note| note.contains("limit")));
+}
+
+#[test]
+fn apache_external_log_files_require_approval_but_external_configs_are_not_read() {
+    let f = Fixture::new();
+    let external = f.write("external.log", "not read");
+    let config = f.write("external.conf", "ErrorLog this-must-not-appear.log");
+    let sources = f.apache(&format!(
+        "ErrorLog \"{}\"\nInclude \"{}\"",
+        external.display(),
+        config.display()
+    ));
+    assert_eq!(sources[0].files[0].status, Status::ApprovalRequired);
+    assert!(sources[0].partial);
+    assert_eq!(sources[0].files.len(), 1);
+    let escaped = f.write("escaped.log", "not read");
+    let sources = f.apache("ErrorLog ../../escaped.log");
+    assert_eq!(
+        sources[0].files[0].candidate.as_ref().unwrap().identity(),
+        Candidate::inspect(&escaped).unwrap().identity()
+    );
+    assert_eq!(sources[0].status, Status::ApprovalRequired);
+}
+
+#[test]
+fn apache_pipes_providers_and_unreadable_includes_do_not_suppress_other_sources() {
+    let f = Fixture::new();
+    f.write("install/mailpit/logs/mailpit.log", "still available");
+    let sources = f.apache("ErrorLog \"|rotatelogs.exe logs/error.log\"\nCustomLog syslog:local7 combined\nInclude conf/missing.conf");
+    assert!(sources
+        .iter()
+        .all(|source| source.files.is_empty() && source.partial));
+    assert_eq!(
+        discover(&f.roots())
+            .iter()
+            .find(|source| source.id == SourceId::Mailpit)
+            .unwrap()
+            .status,
+        Status::Available
+    );
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -69,7 +198,7 @@ fn registry_ids_are_stable_and_server_ids_match_servers() {
             source.id != SourceId::ApacheAccess
         );
     }
-    assert_eq!(sources[0].status, Status::Unresolved);
+    assert_eq!(sources[0].status, Status::Missing);
     assert_eq!(sources[2].status, Status::Missing);
 }
 

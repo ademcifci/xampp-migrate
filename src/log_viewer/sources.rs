@@ -4,6 +4,8 @@ use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+mod apache;
+
 const CONFIG_BYTES: u64 = 1024 * 1024;
 const CONFIG_FILES: usize = 32;
 const DIRECTORY_ENTRIES: usize = 1024;
@@ -90,6 +92,8 @@ pub struct SourceFile {
     pub status: Status,
     #[serde(skip)]
     pub candidate: Option<Candidate>,
+    #[serde(skip)]
+    discovered_path: PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,6 +104,7 @@ pub struct Source {
     pub status: Status,
     pub files: Vec<SourceFile>,
     pub notes: Vec<String>,
+    pub partial: bool,
 }
 
 impl Source {
@@ -111,6 +116,7 @@ impl Source {
             status: Status::Unresolved,
             files: Vec::new(),
             notes: Vec::new(),
+            partial: false,
         }
     }
 
@@ -119,7 +125,22 @@ impl Source {
         self.notes.push(crate::diagnostics::sanitize(message));
     }
 
+    fn uncertain(&mut self, message: &str) {
+        self.partial = true;
+        if self.files.is_empty() {
+            self.status = Status::Unresolved;
+        }
+        let note = crate::diagnostics::sanitize(message);
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
+
     fn add(&mut self, roots: &Roots, path: &Path) {
+        if self.files.len() >= SOURCE_FILES {
+            self.uncertain("Source file discovery limit reached");
+            return;
+        }
         let (candidate, status) = match Candidate::inspect(path) {
             Ok(candidate) => {
                 let status = match roots.authorize(&candidate) {
@@ -140,15 +161,18 @@ impl Source {
             .take(2048)
             .collect();
         if !self.files.iter().any(|file| {
-            file.candidate
-                .as_ref()
-                .zip(candidate.as_ref())
-                .is_some_and(|(a, b)| a.path() == b.path())
+            file.discovered_path == path
+                || file
+                    .candidate
+                    .as_ref()
+                    .zip(candidate.as_ref())
+                    .is_some_and(|(a, b)| a.path() == b.path() || a.identity() == b.identity())
         }) {
             self.files.push(SourceFile {
                 path_label,
                 status,
                 candidate,
+                discovered_path: path.to_owned(),
             });
         }
         // A readable generation stays useful even if another generation failed.
@@ -170,6 +194,15 @@ enum ConfigError {
     File(#[from] FileError),
     #[error("Configuration discovery limit reached")]
     Limit,
+}
+
+impl ConfigError {
+    fn status(&self) -> Status {
+        match self {
+            Self::File(error) => (*error).into(),
+            Self::Limit => Status::Unresolved,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -225,11 +258,12 @@ impl ConfigBudget {
     }
 }
 
-/// This first catalog increment supports PHP, Mailpit and Toolbox. Configuration
-/// discovery for the other registry IDs is added in subsequent 3.2 increments.
+/// Discover configured destinations without starting servers or querying databases.
+/// Service and runtime overrides must be checked by the eventual session caller.
 pub fn discover(roots: &Roots) -> Vec<Source> {
     let mut budget = ConfigBudget::default();
-    SourceId::ALL.into_iter().map(|id| {
+    // Keep room for the other sources before traversing Apache's include tree.
+    let mut sources: Vec<_> = SourceId::ALL.into_iter().map(|id| {
         let mut source = Source::new(id);
         match id {
             SourceId::PhpError => php(roots, &mut budget, &mut source),
@@ -239,17 +273,52 @@ pub fn discover(roots: &Roots) -> Vec<Source> {
         }
         source
     }).collect()
+    ;
+    let [error, access] = apache::discover(roots, &mut budget);
+    sources[0] = error;
+    sources[1] = access;
+    sources
+}
+
+fn literal_path(value: &str, base: Option<&Path>) -> Result<PathBuf, &'static str> {
+    use std::path::Component;
+    if value.is_empty() || value.contains(['$', '%']) || value.chars().any(char::is_control) {
+        return Err("The configured path is empty, dynamic or contains control characters");
+    }
+    let path = Path::new(value);
+    let joined = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        if path.has_root()
+            || path
+                .components()
+                .any(|part| matches!(part, Component::Prefix(_)))
+        {
+            return Err("A drive-relative path has no proven runtime drive");
+        }
+        base.ok_or("A relative path has no proven runtime base")?
+            .join(path)
+    };
+    let mut resolved = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !resolved.pop() {
+                    return Err("The configured path escapes its drive root");
+                }
+            }
+            part => resolved.push(part.as_os_str()),
+        }
+    }
+    Ok(resolved)
 }
 
 fn php(roots: &Roots, budget: &mut ConfigBudget, source: &mut Source) {
     let text = match budget.read(roots, &roots.install().join("php/php.ini")) {
         Ok(text) => text,
         Err(error) => {
-            let status = match &error {
-                ConfigError::File(error) => (*error).into(),
-                ConfigError::Limit => Status::Unresolved,
-            };
-            source.note(status, &error.to_string());
+            source.note(error.status(), &error.to_string());
             return;
         }
     };
