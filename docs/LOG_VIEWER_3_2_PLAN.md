@@ -10,7 +10,8 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] Bounded single-file snapshot reader and record parsing implemented
 - [x] Shared snapshot dataset, queries, counts and timeline implemented
 - [ ] Follow sessions and rotation/rewrite handling implemented
-- [ ] CLI and GUI implemented
+- [x] CLI list/show implemented
+- [ ] Desktop GUI and IPC implemented
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
@@ -18,7 +19,7 @@ Implementation has started in separate commits: `17f33cc` adds the opened-handle
 file boundary, `94a11fc` the registry and PHP/Mailpit/Toolbox discovery, and
 `e481ad6` Apache configuration traversal. Configured-file discovery now covers
 all ten source IDs, including MariaDB, both JULI streams, Mercury and FileZilla
-0.9. No viewer entry point or 3.2 installer is available yet; these increments
+0.9. No desktop Logs page or 3.2 installer is available yet; these increments
 retain source version 3.1.0.
 
 The single-file reader now reads fixed-size chunks from authorized handles with
@@ -29,6 +30,10 @@ oversized and damaged records produce markers. Supported headers have normalized
 severity and retain UTC/explicit offsets separately from unresolved local times.
 Legacy text remains unknown; Toolbox JSON exposes recognized fields only.
 File coverage records scanned bytes, offsets, encoding assumptions and gaps.
+The development CLI exposes `logs list` and `logs show`, using the shared snapshot
+and query implementation. JSON streams every matching retained entry with one
+copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). The desktop
+page, follow, file export and runtime override checks remain pending.
 Shared snapshots now deduplicate file identities and retain at most 8,000 entries
 or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
 budget and expose per-source/file status, aliases and gaps. Once retention fills,

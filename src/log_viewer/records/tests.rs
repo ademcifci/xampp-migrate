@@ -113,6 +113,12 @@ fn toolbox_uses_whitelisted_fields_and_explicit_event_classes() {
             .entry(SourceId::Toolbox, "g", 4, raw, false, false);
     assert_eq!(entry.message, "safe example");
     assert_eq!(entry.severity, Severity::Error);
+    assert_eq!(
+        header(SourceId::Toolbox, &raw.replace("job_failed", "failed"))
+            .unwrap()
+            .severity,
+        Severity::Error
+    );
     assert!(!serde_json::to_string(&entry)
         .unwrap()
         .contains("do-not-display"));

@@ -229,15 +229,15 @@ pub(super) fn header(source: SourceId, line: &str) -> Option<Header> {
             let event: Event = serde_json::from_str(line).ok()?;
             let severity = match event.event.as_str() {
                 "panic"
+                | "failed"
                 | "job_failed"
                 | "cli_error"
                 | "operation_failed"
                 | "frontend_error"
                 | "unhandled_rejection" => Severity::Error,
                 "warning" | "close_blocked" => Severity::Warning,
-                "startup" | "job_started" | "job_finished" | "cli_start" | "cli_success" => {
-                    Severity::Info
-                }
+                "startup" | "job_started" | "job_finished" | "command_started" | "completed"
+                | "cli_start" | "cli_success" => Severity::Info,
                 _ => Severity::Unknown,
             };
             let mut header = Header::dated(severity, &event.time, &[]);

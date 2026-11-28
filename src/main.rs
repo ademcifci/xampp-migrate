@@ -2,6 +2,7 @@
 compile_error!("xampp-toolbox supports Windows only");
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+mod cli_logs;
 use std::path::{Path, PathBuf};
 
 use xampp_toolbox::apache_smoke::apache_smoke_test;
@@ -187,6 +188,11 @@ enum Commands {
         json: bool,
         #[command(subcommand)]
         command: Option<ServersCommands>,
+    },
+    /// Read configured server logs without starting servers or querying databases
+    Logs {
+        #[command(subcommand)]
+        command: cli_logs::Commands,
     },
     /// Update MariaDB only (replace the mysql folder; Apache and PHP stay)
     #[command(name = "mariadb")]
@@ -2278,6 +2284,9 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             },
         },
+        Commands::Logs { command } => {
+            cli_logs::run(cli.xampp_root.as_deref(), &work_root, command)?
+        }
         Commands::Servers { json, command } => {
             let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
             if let Some(command) = command {

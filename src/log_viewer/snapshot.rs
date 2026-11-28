@@ -346,6 +346,10 @@ impl Snapshot {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+
+    pub fn query_time(&self) -> DateTime<Utc> {
+        self.query_time
+    }
     pub fn coverage(&self) -> &Coverage {
         &self.coverage
     }

@@ -19,8 +19,8 @@ The desktop app also has a **Settings** screen: every field of the shared settin
 Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). Every finding from the audits so far is fixed or recorded in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md); the latest audit is listed in [docs/README.md](docs/README.md).
 
 Development for **3.2** has started: configured log-source discovery, bounded
-snapshots and shared queries are implemented. Follow, runtime checks and the Logs UI/CLI
-are pending. The 3.1 installers
+snapshots, shared queries and `logs list`/`logs show` are implemented. Follow,
+runtime checks and the desktop Logs page are pending. The 3.1 installers
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 
 ## Requirements

@@ -58,11 +58,41 @@ Configured-file discovery is implemented for Apache, PHP, MariaDB, Catalina and
 localhost JULI streams, Mailpit, Mercury, FileZilla 0.9 and Toolbox sessions.
 Discovery is bounded and read-only, reports partial or unresolved sources, and
 requires exact-file session approval for external log files. These are library
-capabilities under development; no Logs page or `logs` CLI command is exposed yet.
+capabilities under development; no Logs page is exposed yet. The development CLI
+now supports `logs list` and `logs show` (the 3.1 installers do not).
 Bounded snapshots, header parsing, shared filtering/counts and paging are implemented.
-Service/runtime overrides, follow, operator surfaces and export remain pending.
+Service/runtime overrides, follow, the desktop surface and file export remain pending.
 Continue using the existing session files and bounded failure excerpts
 with the 3.1 release. See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
+
+### Development CLI
+
+```powershell
+xampp-toolbox --xampp-root C:\xampp --work-root C:\toolbox-work logs list --json
+xampp-toolbox --xampp-root C:\xampp --work-root C:\toolbox-work logs show all --level problems --since 24h
+xampp-toolbox --xampp-root C:\xampp --work-root C:\toolbox-work logs show php --grep "example" --json
+```
+
+Use a source ID from `logs list`; `php` also selects `php-error`. `all` excludes
+Apache access logs, which require `apache-access`. `--level` accepts `all`,
+`problems`, `error`, `warning`, `notice`, `info` or `unknown`. `--since` accepts a
+positive integer followed by `s`, `m`, `h` or `d`, an RFC3339 timestamp with an
+offset, or `unknown` for entries without a verified instant. Relative windows
+are anchored to the snapshot's backend query time.
+
+JSON stdout is one object with shared coverage, filters, counts, timeline and
+all matching retained entries, streamed through bounded internal pages. It
+contains no raw configuration or unrecognized Toolbox fields. Standard command
+diagnostics still write to the selected Work Root; displayed log contents are
+not echoed into those diagnostics. Invalid sources/filters or an entirely
+unreadable requested source return nonzero; a readable empty file succeeds.
+Disabled logging is reported explicitly and succeeds. Partial readable results
+succeed with their coverage and cap reasons.
+
+An external log is listed with `approval_required`. To read it, repeat
+`--allow-external <exact canonical discovered file>` for each approved file.
+The argument authorizes that discovered file only, for this command; it cannot
+be used to browse or open an unrelated path. CLI follow is outside 3.2.
 
 ## Existing previous-PHP blocker
 
