@@ -37,7 +37,7 @@ import { initHttps } from "./https";
 import { initSites } from "./sites";
 import { initRecovery, type RecoveryOverview } from "./recovery-copy";
 import { summarize, type Summary, type SummaryItem } from "./advanced-results";
-import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
+import { endOperation, operationInProgress, reportAppError, tryBeginOperation } from "./operation-lock";
 import { renderCarryPanel, type CarryView } from "./carry";
 
 // Keep in step with file_inventory.rs.
@@ -1655,13 +1655,18 @@ function showMode(mode: Mode, moveFocus = true) {
   for (const [m, ids] of Object.entries(MODE_ROOTS)) {
     $(ids.app).hidden = m !== mode;
   }
+  document.querySelectorAll<HTMLButtonElement>("[data-task-destination]").forEach(button => {
+    const destination = button.dataset.taskDestination;
+    const selected = destination === mode || destination === "parts" && ["other", "php", "mariadb", "phpmyadmin"].includes(mode);
+    if (selected) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+  });
   $("skip-link").setAttribute("href", `#${MODE_ROOTS[mode].main}`);
   if (mode === "choose") {
     void refreshOtherComponentsCard();
     document.title = `What do you want to do? — ${APP_TITLE}`;
     if (moveFocus) ($("mode-title") as HTMLHeadingElement).focus();
   } else if (mode === "parts") {
-    document.title = `Which part do you want to update? — ${APP_TITLE}`;
+    document.title = `Components — ${APP_TITLE}`;
     if (moveFocus) $("parts-title").focus();
   } else if (mode === "advanced") {
     showGuideStep(guideIndex);
@@ -1685,7 +1690,8 @@ const servers = initServers({
     else if (id === "apache") openPhpUpdate();
     else {
       showMode("other", false);
-      void otherComponents.enter().then(() => {
+      void otherComponents.enter(id).then(() => {
+        document.querySelector<HTMLButtonElement>(`[data-other-choice="${id}"]`)?.click();
         const heading = document.getElementById(id === "mailpit" ? "other-heading-mailpit-block" : `other-heading-${id}`);
         if (heading) { heading.tabIndex = -1; heading.focus(); heading.scrollIntoView({ block: "start" }); }
       });
@@ -1717,7 +1723,7 @@ const phpUpdate = initPhpUpdate({
   },
 });
 
-const otherComponents = initOtherComponents({ changeMode() { showMode("choose"); } });
+const otherComponents = initOtherComponents({ changeMode() { openParts(); } });
 const phpMyAdminUpdate = initPhpMyAdminUpdate({ changeMode() { openParts(); } });
 const mariaDbUpdate = initMariaDbUpdate({
   changeMode() { openParts(); },
@@ -1799,18 +1805,41 @@ async function showPhpSecurityNote() {
 }
 
 function initModes() {
+  for (const id of ["servers", "logs", "parts", "other", "php", "mariadb", "phpmyadmin"]) {
+    const app = $(`${id}-app`);
+    const nav = document.createElement("nav"); nav.className = "task-nav"; nav.setAttribute("aria-label", "Toolbox tasks");
+    for (const [destination, text] of [["choose", "Home"], ["servers", "Servers"], ["logs", "Logs"], ["parts", "Components"]]) {
+      const button = document.createElement("button"); button.type = "button"; button.className = "secondary";
+      button.textContent = text; button.dataset.taskDestination = destination;
+      button.addEventListener("click", () => {
+        if (operationInProgress()) { reportAppError("Wait for the current operation to finish or cancel it before changing tasks."); return; }
+        if (destination === "servers") openServers();
+        else if (destination === "logs") { showMode("logs"); logs.enter(); }
+        else if (destination === "parts") openParts();
+        else showMode("choose");
+      });
+      nav.append(button);
+    }
+    app.querySelector("header")!.after(nav);
+    app.querySelectorAll("main > .servers-link").forEach(link => { (link as HTMLElement).hidden = true; });
+  }
   $("mode-auto").addEventListener("click", () => {
     showMode("auto");
     autopilot.enter().catch((e) => setStatusMessage(String(e), "error"));
   });
   $("mode-advanced").addEventListener("click", () => showMode("advanced"));
   $("mode-servers").addEventListener("click", openServers);
+  $("mode-logs").addEventListener("click", () => { showMode("logs"); logs.enter(); });
   document.querySelectorAll<HTMLButtonElement>(".servers-link").forEach((el) => el.addEventListener("click", openServers));
   $("mode-parts").addEventListener("click", openParts);
   $("mode-other").addEventListener("click", () => {
     showMode("other", false);
-    otherComponents.enter().catch((e) => setStatusMessage(String(e), "error"));
+    otherComponents.enter("tomcat").catch((e) => setStatusMessage(String(e), "error"));
   });
+  document.querySelectorAll<HTMLButtonElement>("[data-manage-component]").forEach(button => button.addEventListener("click", () => {
+    showMode("other", false);
+    otherComponents.enter(button.dataset.manageComponent).catch(e => setStatusMessage(String(e), "error"));
+  }));
   window.addEventListener("toolbox:operation-ended", () => { void refreshOtherComponentsCard(); });
   window.addEventListener("toolbox:stack-refresh", () => { void refreshOtherComponentsCard(); });
   $("parts-back").addEventListener("click", () => showMode("choose"));
@@ -2821,7 +2850,7 @@ async function offerResumeOnLaunch() {
     );
     if (ok) {
       showMode("other", false);
-      await otherComponents.enter();
+      await otherComponents.enter("tomcat");
       return;
     }
   }
@@ -2837,7 +2866,7 @@ async function offerResumeOnLaunch() {
     );
     if (ok) {
       showMode("other", false);
-      await otherComponents.enter();
+      await otherComponents.enter("mailpit");
       return;
     }
   }

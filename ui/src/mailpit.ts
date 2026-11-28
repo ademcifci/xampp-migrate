@@ -163,10 +163,7 @@ export function initMailpit(host: MailpitHost) {
     const intro = el(
       "p",
       { id: "mailpit-intro" },
-      `Mailpit catches every email your sites send, so you can read it in your browser at http://127.0.0.1:${ports.http} instead of having it delivered. ` +
-        (status.mercury_present
-          ? "It's a better fit than Mercury for testing on this computer. XAMPP Toolbox turns Mercury off (nothing is deleted) and runs Mailpit on the same port, so your sites need no changes."
-          : "Your sites need no changes: it listens on the port PHP already sends mail to."),
+      `Read mail from your local sites at http://127.0.0.1:${ports.http} instead of delivering it. Mailpit uses the port PHP already sends mail to, so your sites need no changes.`,
     );
     body.replaceChildren(heading, intro);
 
@@ -301,7 +298,7 @@ export function initMailpit(host: MailpitHost) {
         "Mailpit isn't set up in this XAMPP folder." +
           (status.newest_pinned
             ? ` Mailpit ${status.newest_pinned} is downloaded and verified.`
-            : " Set up first downloads the newest Mailpit and checks it against the SHA-256 GitHub publishes.") +
+            : " Set up downloads and verifies the newest Mailpit.") +
           mercuryNote +
           " Windows may ask for administrator rights if a Mercury service has to be changed.",
       );

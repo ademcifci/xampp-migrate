@@ -255,7 +255,7 @@ export type OtherComponentsHost = {
 };
 
 export type OtherComponents = {
-  enter(): Promise<void>;
+  enter(component?: string): Promise<void>;
   /** For each job-progress event; ignored unless a job of this page runs. */
   onProgress(message: string): void;
 };
@@ -278,8 +278,7 @@ const SUPPORT_TEXT: Record<ExtraComponent["status"], string> = {
   unknown: "Unknown",
 };
 
-/** Shows or hides the mode chooser's card: only when at least one of the
- *  three folders exists under the saved XAMPP folder. Quiet on any failure. */
+/** Refreshes the Components hub without hiding tasks when detection fails. */
 export async function refreshOtherComponentsCard(): Promise<void> {
   let found: ExtraComponent[] = [];
   try {
@@ -288,12 +287,11 @@ export async function refreshOtherComponentsCard(): Promise<void> {
   } catch {
     found = [];
   }
-  $("mode-other-card").hidden = found.length === 0;
-  if (found.length) {
-    $("mode-other-text").textContent =
-      `${found.map((c) => c.name).join(", ")} ${found.length === 1 ? "is" : "are"} in your XAMPP folder. ` +
-      "Check how old it is, or turn it off if you don't use it.";
-  }
+  $("mode-other-card").hidden = false;
+  const tomcat = found.find(component => component.id === "tomcat");
+  $("mode-other-text").textContent = tomcat
+    ? `${tomcat.name} ${tomcat.version || "(version unknown)"}. Check Java compatibility, prepare an update, and manage retained versions.`
+    : "Check Java compatibility, prepare an update, and manage retained versions. Requires Tomcat in the selected XAMPP folder.";
 }
 
 export function initOtherComponents(host: OtherComponentsHost): OtherComponents {
@@ -304,6 +302,22 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
   let jobTimer: number | undefined;
   let xamppRoot = "";
   let elevated = true;
+  let selectedComponent = "";
+
+  function chooseComponent(id: string, moveFocus = true) {
+    selectedComponent = id;
+    for (const section of app.querySelectorAll<HTMLElement>("#other-list > section")) {
+      section.hidden = (section.dataset.component || (section.dataset.mailpit ? "mailpit" : "")) !== id;
+    }
+    for (const choice of app.querySelectorAll<HTMLButtonElement>("[data-other-choice]")) {
+      choice.setAttribute("aria-pressed", String(choice.dataset.otherChoice === id));
+    }
+    if (moveFocus) {
+      $("other-component-note").hidden = true;
+      const heading = app.querySelector<HTMLElement>("#other-list > section:not([hidden]) h3");
+      if (heading) { heading.tabIndex = -1; heading.focus(); }
+    }
+  }
   // The Tomcat sections being filled by the current load; load() waits for them.
   let pendingFills: Promise<void>[] = [];
 
@@ -578,6 +592,11 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
 
     let selected = "";
     let selectedTarget: TomcatTarget | null = null;
+    const unavailable = document.createElement("details");
+    const unavailableTitle = document.createElement("summary");
+    unavailableTitle.textContent = "Other Tomcat lines — requirements not met";
+    unavailable.open = !check.targets.some(target => target.available);
+    unavailable.append(unavailableTitle);
     for (const t of check.targets) {
       const group = document.createElement("div");
       group.className = "tomcat-line";
@@ -622,8 +641,9 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
         row.append(input, label);
         group.append(row);
       }
-      fieldset.append(group);
+      (t.available ? fieldset : unavailable).append(group);
     }
+    if (unavailable.children.length > 1) fieldset.append(unavailable);
     fieldset.append(warning);
     wrap.append(fieldset);
 
@@ -915,6 +935,8 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
 
   /** Moves focus to the Turn off control of the FileZilla section. */
   function focusTurnOff() {
+    const power = app.querySelector<HTMLDetailsElement>('[data-component="filezilla"] .component-disable');
+    if (power) power.open = true;
     const candidates = ["other-confirm-filezilla", "other-off-filezilla", "other-relaunch", "other-heading-filezilla"];
     for (const id of candidates) {
       const el = document.getElementById(id) as HTMLElement | null;
@@ -1252,8 +1274,15 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     off.addEventListener("click", () => void run("extra_components_turn_off", "Turn off")().catch((e) => showError(String(e))));
     on.addEventListener("click", () => void run("extra_components_turn_on", "Turn back on")().catch((e) => showError(String(e))));
 
+    const power = document.createElement("details");
+    power.className = "component-disable";
+    power.open = state === "off" || state === "turning_on" || state === "turning_off";
+    const powerTitle = document.createElement("summary");
+    powerTitle.textContent = "Disable or restore this server";
+    const powerHelp = document.createElement("p");
+    powerHelp.textContent = "Turn off disables automatic startup as well as stopping this server. Nothing is deleted. Turn back on restores its previous settings. For a temporary stop, use Servers.";
     form.append(field, ...blockNotes, row);
-    section.append(form);
+    power.append(powerTitle, powerHelp, form);
 
     const result = document.createElement("p");
     result.id = `other-result-${id}`;
@@ -1263,22 +1292,22 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
     section.append(result);
 
     if (id === "tomcat") {
-      section.append(renderTomcatUpdate(c));
+      section.append(renderTomcatUpdate(c), power);
       return section;
     }
     if (id === "filezilla") {
-      section.append(renderFileZillaGuide());
+      section.append(renderFileZillaGuide(), power);
       return section;
     }
-    if (id === "mailpit") return section; // Its update controls are in the Mailpit block.
+    if (id === "mailpit") { section.append(power); return section; }
     const update = document.createElement("div");
     update.className = "other-update";
     const updateHeading = document.createElement("h4");
-    updateHeading.textContent = "Update";
+    updateHeading.textContent = "Legacy mail";
     const updateText = document.createElement("p");
-    updateText.textContent = `Updates for ${c.component.name} come in a later step.`;
+    updateText.textContent = "Mercury is not updated by Toolbox. Choose Mailpit for local test mail, or disable Mercury below if you no longer need it.";
     update.append(updateHeading, updateText);
-    section.append(update);
+    section.append(update, power);
     return section;
   }
 
@@ -1292,13 +1321,16 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
       elevated = !!(await invoke<boolean>("get_elevation_status").catch(() => false));
       const raw = await invoke<ComponentCheck[] | null>("extra_components_check");
       const checks = Array.isArray(raw) ? raw : [];
+      if (!selectedComponent) selectedComponent = checks.find(check => check.power_journal_state === "turning_off" || check.power_journal_state === "turning_on")?.component.id || "";
       $("other-admin-needed").hidden = elevated || checks.length === 0;
       const list = $("other-list");
       pendingFills = [];
       const sections = checks.map(renderComponent);
       // The Mailpit block follows Mercury's section, or sits before Mailpit's own
       // Turn off section, or at the end. It hides itself when there is no folder.
+      const mailpitLoadsStart = pendingFills.length;
       const mailpitBlock = mailpit.render();
+      const mailpitLoads = pendingFills.slice(mailpitLoadsStart);
       const after = checks.findIndex((c) => c.component.id === "mercury");
       const before = checks.findIndex((c) => c.component.id === "mailpit");
       if (after >= 0) sections.splice(after + 1, 0, mailpitBlock);
@@ -1313,6 +1345,23 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
         if (open?.journal_unreadable) sections.push(renderMissingTomcat(open));
       }
       list.replaceChildren(...sections);
+      // Tomcat's remote version lookup must not delay choosing another component.
+      await Promise.all(mailpitLoads);
+      const choices = new Map<string, string>();
+      for (const section of sections.filter(section => !section.hidden)) {
+        const id = section.dataset.component || (section.dataset.mailpit ? "mailpit" : "");
+        if (id) choices.set(id, ({ tomcat: "Tomcat", mailpit: "Mailpit · test mail", filezilla: "FileZilla · FTP", mercury: "Mercury · legacy mail" } as Record<string, string>)[id] || id);
+      }
+      const nav = $("other-component-nav"); nav.replaceChildren();
+      for (const [id, name] of choices) {
+        const choice = document.createElement("button"); choice.type = "button"; choice.className = "secondary";
+        choice.textContent = name; choice.dataset.otherChoice = id;
+        choice.addEventListener("click", () => { if (!busy) chooseComponent(id); }); nav.append(choice);
+      }
+      const unavailable = !!selectedComponent && !choices.has(selectedComponent);
+      $("other-component-note").hidden = !unavailable;
+      $("other-component-note").textContent = unavailable ? `The requested component (${selectedComponent}) is not available in this XAMPP folder. The available components are listed above.` : "";
+      chooseComponent(choices.has(selectedComponent) ? selectedComponent : choices.keys().next().value || "", false);
       if (waitForTomcat) {
         await Promise.all(pendingFills);
         tomcatSwitch.applyFocus();
@@ -1356,9 +1405,10 @@ export function initOtherComponents(host: OtherComponentsHost): OtherComponents 
   });
 
   return {
-    async enter() {
+    async enter(component?: string) {
+      if (component) selectedComponent = component;
       clearError();
-      document.title = "Update other components — XAMPP Toolbox";
+      document.title = "Tomcat, test mail and FTP — XAMPP Toolbox";
       await load(true);
     },
     onProgress,

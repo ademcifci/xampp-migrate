@@ -1601,7 +1601,7 @@ button.danger-outline:disabled {
 }
 :is(#php-app, #mariadb-app, #phpmyadmin-app) input:is([type="radio"], [type="checkbox"]):disabled { cursor: not-allowed; opacity: .6; }
 .radio-row { display: flex; align-items: flex-start; gap: .65rem; padding: .6rem .7rem; border: 1px solid transparent; border-radius: 8px; margin-block: .25rem; }
-.radio-row input[type="radio"] { display: inline-block; width: 1.15rem; height: 1.15rem; flex: 0 0 1.15rem; padding: 0; margin: .2rem 0 0; accent-color: var(--primary); }
+.radio-row input:is([type="radio"], [type="checkbox"]) { display: inline-block; width: 1.15rem; height: 1.15rem; flex: 0 0 1.15rem; padding: 0; margin: .2rem 0 0; accent-color: var(--primary); }
 .radio-row label { flex: 1; margin: 0; font-weight: 500; cursor: pointer; }
 .radio-row:hover { background: var(--surface-muted); }
 .radio-row:has(input:checked) { background: var(--primary-soft); border-color: #a5a1e8; }
@@ -1660,11 +1660,39 @@ button.danger-outline:disabled {
 #fz-result ul { padding-inline-start: 1.25rem; }
 
 .servers-row { margin-top: 1rem; }
+#servers-app { max-width: 1280px; margin: 0 auto; padding: 1.25rem; }
 .servers-error { white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-nav, .component-picker { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.25rem; }
+.task-nav { padding-bottom: .8rem; border-bottom: 1px solid var(--border-subtle); }
+.task-nav button[aria-current], .component-picker button[aria-pressed="true"] { background: var(--primary); color: white; border-color: var(--primary); }
+.server-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .75rem; }
+.server-facts dt { font-size: .85rem; color: var(--text-muted); }
+.server-facts dd { margin: .15rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.component-disable { border-top: 1px solid var(--border-subtle); margin-top: 1.5rem; padding-top: 1rem; }
+.component-disable summary { cursor: pointer; font-weight: 600; }
+#other-app [hidden] { display: none !important; }
 
 #logs-app { max-width: 1280px; margin: 0 auto; padding: 1.25rem; }
 #logs-app .logs-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 1rem; }
 #logs-app .logs-fields label { display: flex; flex-direction: column; gap: .35rem; }
+#logs-app #logs-filters { padding: 1rem; }
+#logs-app #logs-filters .component-actions { margin-top: .75rem; padding-top: .75rem; }
+#logs-app #logs-status { margin: .5rem 0; }
+#logs-app .logs-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 1rem 0; }
+#logs-app .logs-counts > div { padding: .75rem 1rem; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--card); }
+#logs-app .logs-counts span, #logs-app .logs-counts strong { display: block; }
+#logs-app .logs-counts span { font-size: .85rem; color: var(--text-muted); }
+#logs-app .logs-counts strong { margin-top: .25rem; }
+#logs-app .logs-result-heading, #logs-app .logs-live-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+#logs-app .logs-result-heading h3 { margin: .5rem 0; }
+#logs-app .logs-output { display: flex; flex-wrap: wrap; gap: 1rem 2rem; padding: 1rem; margin: 1rem 0; background: var(--card); border: 1px solid var(--border-subtle); border-radius: 8px; }
+#logs-app .logs-output h3 { font-size: .95rem; margin: 0 0 .5rem; }
+#logs-app .logs-output-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+#logs-app .logs-output > p { flex-basis: 100%; margin: 0; }
+#logs-app #logs-status:empty, #logs-app #logs-notice:empty { display: none; }
+#logs-app tr[data-severity="error"] td:nth-child(4) { color: var(--danger); font-weight: 700; }
+#logs-app tr[data-severity="warning"] td:nth-child(4) { color: #854d0e; font-weight: 700; }
+@media (max-width: 600px) { #logs-app .logs-counts { grid-template-columns: 1fr; } .task-nav button { flex: 1 1 auto; } }
 #logs-app [hidden] { display: none !important; }
 #logs-app .logs-scroll { height: 28rem; overflow: auto; border: 1px solid var(--border, #aaa); }
 #logs-app .logs-timeline-scroll { max-height: 18rem; overflow: auto; }

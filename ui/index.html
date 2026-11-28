@@ -47,23 +47,16 @@
             <button type="button" id="mode-advanced" class="secondary">Advanced (step by step)</button>
           </li>
           <li class="card mode-choice">
-            <h3>Update part of XAMPP</h3>
+            <h3>Components</h3>
             <p>
-              Update PHP, MariaDB or phpMyAdmin on their own. The rest of XAMPP stays as it is.
+              Update individual components, set up test mail, or manage older bundled servers.
             </p>
-            <button type="button" id="mode-parts" class="secondary">Update part of XAMPP</button>
+            <button type="button" id="mode-parts" class="secondary">Manage components</button>
           </li>
           <li class="card mode-choice">
-            <h3>Servers</h3><p>See and control the servers in your XAMPP folder.</p>
+            <h3>Servers and logs</h3><p>Check what is running, start or stop servers, and investigate errors.</p>
             <button type="button" id="mode-servers" class="secondary">Servers</button>
-          </li>
-          <li class="card mode-choice" id="mode-other-card" hidden>
-            <h3>Update other components</h3>
-            <p id="mode-other-text">
-              FileZilla Server, Mercury or Tomcat is in your XAMPP folder. Check how old it is, or
-              turn it off if you don't use it.
-            </p>
-            <button type="button" id="mode-other" class="secondary">Update other components</button>
+            <button type="button" id="mode-logs" class="secondary">View logs</button>
           </li>
           <li class="card mode-choice">
             <h3>Local HTTPS</h3>
@@ -112,6 +105,7 @@
       <header class="app-header"><div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Servers</p></div><button type="button" id="servers-back" class="secondary">Back</button></header>
       <main id="servers-main" class="mode-main">
         <h2 id="servers-title" class="page-title" tabindex="-1">Servers</h2>
+        <p>Start, stop or restart a server without changing its startup settings. Use Components for updates and permanent disable/restore actions.</p>
         <p id="servers-root"></p><p id="servers-elevation"></p>
         <button type="button" id="servers-relaunch" class="secondary" hidden>Restart as administrator</button>
         <p id="servers-status" role="status" aria-live="polite"></p>
@@ -125,8 +119,7 @@
       <header class="app-header"><div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Logs</p></div><button type="button" id="logs-back" class="secondary">Back to Servers</button></header>
       <main id="logs-main" class="mode-main">
         <h2 id="logs-title" class="page-title" tabindex="-1">Logs</h2>
-        <p>Using the folders saved in Settings. Configured file destinations are shown; running-service overrides have not been verified.</p>
-        <p>Follow checks for new log files about every five seconds while visible. Refresh sources opens a fresh snapshot. This view never shows a complete log history.</p>
+        <p class="logs-intro">Find errors across your XAMPP servers. Choose a source, then narrow the results below.</p>
         <p id="logs-notice" role="status"></p><p id="logs-status" role="status" aria-live="polite"></p>
         <form id="logs-filters" class="card">
           <div class="logs-fields">
@@ -136,16 +129,22 @@
             <label id="logs-since-wrap" hidden>Since (include UTC or offset)<input id="logs-since" type="text" placeholder="2026-11-28T12:00:00Z"></label>
             <label>Contains text<input id="logs-text" type="search" maxlength="4096" autocomplete="off"></label>
           </div>
-          <div class="component-actions"><button type="submit">Apply filters</button><button type="button" id="logs-refresh" class="secondary">Refresh sources</button><label><input id="logs-follow" type="checkbox" checked> Follow</label></div>
+          <div class="component-actions"><button type="submit">Apply filters</button><button type="button" id="logs-refresh" class="secondary" title="Read sources again and clear session file approvals">Refresh sources</button><label><input id="logs-follow" type="checkbox" checked> Watch for new entries</label></div>
         </form>
-        <p id="logs-counts"></p><p class="muted">Counts use retained entries matching the source and text, with their own 24-hour and 7-day windows. Unresolved and future times are excluded. Sources are configured destinations; active process settings may differ.</p>
-        <div class="component-actions"><button type="button" id="logs-latest" disabled>Latest entries shown</button><button type="button" id="logs-copy-page" class="secondary" disabled>Copy page</button><button type="button" id="logs-copy-selected" class="secondary" disabled>Copy selected</button><button type="button" id="logs-copy-filtered" class="secondary" disabled>Copy filtered</button><button type="button" id="logs-export-text" class="secondary" disabled>Export text</button><button type="button" id="logs-export-json" class="secondary" disabled>Export JSON</button></div>
-        <p class="muted">Copy filtered and export include all matching retained entries and coverage. Logs can contain private operational details despite redaction.</p>
+        <div id="logs-counts" class="logs-counts" aria-label="Recent errors and warnings"></div>
+        <div class="logs-result-heading"><h3>Entries</h3><button type="button" id="logs-source-health" class="secondary">View sources and coverage</button></div>
+        <div class="logs-live-actions"><button type="button" id="logs-latest" disabled>Latest entries shown</button><span class="muted">Recent entries only · history may be incomplete</span></div>
         <p id="logs-page-status"></p>
         <div id="logs-table-wrap" class="logs-scroll" tabindex="0" role="region" aria-label="Log entries">
           <table><caption>Retained log entries, newest verified times first</caption><thead><tr><th scope="col">Select</th><th scope="col">Time</th><th scope="col">Source</th><th scope="col">Level</th><th scope="col">Message</th></tr></thead><tbody id="logs-entries"></tbody></table>
         </div>
         <div class="component-actions"><button type="button" id="logs-prev" class="secondary" disabled>Previous page</button><button type="button" id="logs-next" class="secondary" disabled>Next page</button></div>
+        <section class="logs-output" aria-label="Copy and save logs">
+          <div><h3>Copy entries</h3><div class="logs-output-buttons"><button type="button" id="logs-copy-page" class="secondary" disabled>Copy page</button><button type="button" id="logs-copy-selected" class="secondary" disabled>Copy selected</button><button type="button" id="logs-copy-filtered" class="secondary" disabled>Copy filtered</button></div></div>
+          <div><h3>Save filtered results</h3><div class="logs-output-buttons"><button type="button" id="logs-export-text" class="secondary" disabled>Export text</button><button type="button" id="logs-export-json" class="secondary" disabled>Export JSON</button></div></div>
+          <p class="muted">Copy filtered and export include all matching retained entries and coverage. Check for private details before sharing.</p>
+        </section>
+        <details class="logs-help"><summary>How this view works</summary><p>Using the folders saved in Settings. Configured file destinations are shown; running-service overrides have not been verified. This view never shows a complete log history.</p><p>Watch for new entries checks for new files about every five seconds while visible. New entries wait until you choose Show latest. Refresh sources starts a fresh snapshot and clears file approvals.</p><p>Counts use retained entries matching source and text, with their own 24-hour and 7-day windows. Unresolved and future times are excluded. Severity and time filters apply to the entries and timeline.</p></details>
         <details id="logs-timeline"><summary>Hourly timeline (UTC)</summary><p>Uses the entry filters above. Empty hours do not imply complete coverage.</p><p id="logs-timeline-note"></p><div class="logs-timeline-scroll" tabindex="0" role="region" aria-label="Hourly log counts in UTC"><table><caption>Observed hourly counts (UTC)</caption><thead><tr><th scope="col">Hour (UTC)</th><th scope="col">Activity</th><th scope="col">Errors</th><th scope="col">Warnings</th><th scope="col">Other</th><th scope="col">Coverage</th></tr></thead><tbody id="logs-hours"></tbody></table></div></details>
         <details id="logs-coverage"><summary>Sources, files and coverage</summary><p id="logs-coverage-summary"></p><p>Missing files may not have been created yet. Disabled logging must be enabled in that server's settings. Review configuration notes for unresolved sources and file access for unreadable ones. External files require review and approval for each exact file in this session; replacements and siblings are not automatically approved.</p><div id="logs-sources"></div></details>
       </main>
@@ -153,12 +152,13 @@
 
     <div class="app narrow-app" id="parts-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Update part of XAMPP</p></div>
+        <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Components</p></div>
         <button type="button" id="parts-back" class="secondary">Back</button>
       </header>
       <main id="parts-main" class="mode-main">
         <button type="button" class="secondary servers-link">Servers</button>
-        <h2 id="parts-title" class="page-title" tabindex="-1">Which part do you want to update?</h2>
+        <h2 id="parts-title" class="page-title" tabindex="-1">Manage components</h2>
+        <p>Choose what you want to maintain. Each component has its own checks and recovery options.</p>
         <p id="parts-status" role="status">Reading installed versions…</p>
         <ul class="mode-choices">
           <li class="card mode-choice">
@@ -178,6 +178,26 @@
             <p id="parts-phpmyadmin-version">Installed version not checked.</p>
             <p>Check your configuration and PHP compatibility, and see available releases.</p>
             <button type="button" id="mode-phpmyadmin" class="secondary">Update phpMyAdmin only</button>
+          </li>
+          <li class="card mode-choice" id="mode-other-card">
+            <h3>Tomcat</h3>
+            <p id="mode-other-text">Check Java compatibility, prepare an update, and manage retained versions.</p>
+            <button type="button" id="mode-other" class="secondary">Manage Tomcat</button>
+          </li>
+          <li class="card mode-choice">
+            <h3>Test mail · Mailpit</h3>
+            <p>Catch mail from your local sites in a browser. Set up Mailpit or manage an existing setup.</p>
+            <button type="button" class="secondary" data-manage-component="mailpit">Manage test mail</button>
+          </li>
+          <li class="card mode-choice">
+            <h3>FTP · FileZilla</h3>
+            <p>Follow the migration guide for FileZilla 1.x, or disable the old bundled server.</p>
+            <button type="button" class="secondary" data-manage-component="filezilla">FileZilla guide</button>
+          </li>
+          <li class="card mode-choice">
+            <h3>Legacy mail · Mercury</h3>
+            <p>Inspect or disable Mercury. For local test mail, choose Mailpit instead.</p>
+            <button type="button" class="secondary" data-manage-component="mercury">Manage Mercury</button>
           </li>
         </ul>
       </main>
@@ -978,15 +998,15 @@
       <header class="app-header">
         <div class="brand">
           <h1 class="brand-title">XAMPP Toolbox</h1>
-          <p class="subtitle">Update other components</p>
+          <p class="subtitle">Components · Tomcat, test mail and FTP</p>
         </div>
-        <button type="button" id="other-change-mode" class="secondary">Change mode</button>
+        <button type="button" id="other-change-mode" class="secondary">Back to components</button>
       </header>
 
       <main id="other-main" class="auto-main">
         <button type="button" class="secondary servers-link">Servers</button>
         <section class="card auto-card" aria-labelledby="other-title">
-          <h2 id="other-title" class="page-title" tabindex="-1">Update other components</h2>
+          <h2 id="other-title" class="page-title" tabindex="-1">Tomcat, test mail and FTP</h2>
 
           <div id="other-error" class="error-summary" tabindex="-1" hidden>
             <h3 class="error-summary-title">There's a problem</h3>
@@ -994,8 +1014,7 @@
           </div>
 
           <p class="lead" id="other-lead">
-            Turning a component off stops it, sets its Windows service to Disabled and stops the XAMPP
-            Control Panel starting it. Nothing is deleted. Turn back on puts every setting back.
+            Choose a component below. Updates, test mail and migration guidance are separate from disabling a server.
           </p>
           <p id="other-status" class="result-line" role="status"></p>
 
@@ -1007,6 +1026,8 @@
             <button type="button" id="other-relaunch" class="secondary">Restart as administrator</button>
           </div>
 
+          <nav id="other-component-nav" class="component-picker" aria-label="Choose a component"></nav>
+          <p id="other-component-note" role="status" hidden></p>
           <div id="other-list"></div>
 
           <div id="other-job-row" class="job-row" hidden>

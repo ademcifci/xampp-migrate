@@ -19,7 +19,8 @@ export function initServers(host: { back(): void; openUpdate(id: string): void; 
   function rowNode(row: Row) {
     const section = document.createElement("section"); section.className = "card servers-row";
     const heading = document.createElement("h3"); heading.textContent = row.name; section.append(heading);
-    const details = document.createElement("p"), reason = document.createElement("p"), error = document.createElement("pre");
+    const details = document.createElement("dl"), reason = document.createElement("p"), error = document.createElement("pre");
+    details.className = "server-facts";
     error.className = "servers-error"; error.setAttribute("role", "alert");
     const errorLogs = document.createElement("button"); errorLogs.type = "button"; errorLogs.className = "secondary servers-error-logs"; errorLogs.textContent = "Open logs"; errorLogs.hidden = true;
     errorLogs.addEventListener("click", () => host.openLogs(row.id));
@@ -56,7 +57,11 @@ export function initServers(host: { back(): void; openUpdate(id: string): void; 
     for (const row of data.rows) {
       const node = nodes.get(row.id) ?? rowNode(row);
       const ports = row.ports.map(p => `${p.port}${p.holder ? ` (${p.holder})` : ""}`).join(", ") || "Unknown";
-      node.details.textContent = `Version: ${row.version || "Unknown"} | Status: ${row.status || "Unknown"} | How it runs: ${row.how || "Unknown"} | PID: ${row.pids.join(", ") || "None"} | Ports: ${ports}`;
+      node.details.replaceChildren();
+      for (const [name, value] of [["Status", row.status || "Unknown"], ["Version", row.version || "Unknown"], ["Runs as", row.how || "Unknown"], ["PID", row.pids.join(", ") || "None"], ["Ports", ports]]) {
+        const fact = document.createElement("div"), term = document.createElement("dt"), description = document.createElement("dd");
+        term.textContent = name; description.textContent = value; fact.append(term, description); node.details.append(fact);
+      }
       const adminActions = (["start", "stop", "restart"] as Action[]).filter(a => row[`can_${a}`] && row[`needs_admin_${a}`]);
       node.reason.textContent = [row.reason, !data.elevated && adminActions.length ? `Administrator rights required: ${adminActions.join(", ")}.` : ""].filter(Boolean).join(" ");
       if (row.id === "mariadb") $("servers-db-password-wrap").hidden = !row.stop_needs_password;

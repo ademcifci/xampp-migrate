@@ -78,6 +78,16 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   await withMockedTauri(page, logsMock, { opens: 0, polls: 0, queries: 0, revision: 1, closed: [], concurrent: 0, maximum: 0 });
   await page.goto(url, { waitUntil: "networkidle" });
+  await page.screenshot({ path: ".local-work/v3-home.png", fullPage: true });
+  check("home exposes Logs directly", await page.isVisible("#mode-logs"));
+  await page.click("#mode-parts");
+  check("Components groups updates, test mail, FTP and legacy mail", await page.isVisible('[data-manage-component="mailpit"]') && await page.isVisible('[data-manage-component="filezilla"]') && await page.isVisible('[data-manage-component="mercury"]'));
+  await page.screenshot({ path: ".local-work/v3-components.png", fullPage: true });
+  await page.locator('#parts-app [data-task-destination="servers"]').click();
+  await page.waitForSelector(".servers-row");
+  check("shared navigation identifies the current task", await page.getAttribute('#servers-app [data-task-destination="servers"]', 'aria-current') === 'page');
+  await page.screenshot({ path: ".local-work/v3-servers.png", fullPage: true });
+  await page.locator('#servers-app [data-task-destination="choose"]').click();
   await page.click("#mode-servers"); await page.waitForSelector(".servers-row");
   await page.locator(".servers-row .servers-logs").click();
   await page.waitForSelector("#logs-entries tr"); await page.uncheck("#logs-follow");
@@ -130,6 +140,10 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   check("busy reads retry without clearing the displayed view", await page.locator("#logs-entries tr").count() > 0);
   await page.selectOption("#logs-source", "mailpit"); await page.waitForFunction(() => document.querySelector("#logs-sources").textContent.includes("missing"));
   check("missing source has readable empty-state guidance", (await page.textContent("#logs-page-status")).includes("No matching entries") && (await page.textContent("#logs-coverage")).includes("may not have been created"));
+  check("missing sources are visible beside the results", (await page.textContent("#logs-source-health")).includes("needs attention"));
+  await page.click("#logs-source-health");
+  check("source attention opens details and moves keyboard focus", await page.locator("#logs-coverage").evaluate(el => el.open && el.querySelector('summary') === document.activeElement));
+  await page.click("#logs-coverage summary");
   await page.evaluate(() => { window.__mockState.external = true; }); await page.selectOption("#logs-source", "php-error");
   await page.waitForFunction(() => document.querySelector("#logs-sources").textContent.includes("approval required"));
   check("external paths remain unapproved and render as text", (await page.textContent("#logs-sources")).includes("<img src=x>") && await page.locator("#logs-app img").count() === 0);

@@ -209,13 +209,19 @@ export function initLogViewer(host: { back(): void }) {
     displayed = page; waiting = null;
     button("logs-latest").disabled = true; button("logs-latest").textContent = "Latest entries shown";
     const counts = page.counts;
-    $("logs-counts").textContent = `Last 24 hours: ${counts.errors_24h} errors, ${counts.warnings_24h} warnings. Last 7 days: ${counts.errors_7d} errors, ${counts.warnings_7d} warnings. Unknown or unresolved times: ${counts.unknown_times}.`;
+    $("logs-counts").replaceChildren();
+    for (const [title, text] of [["Last 24 hours", `${counts.errors_24h} errors, ${counts.warnings_24h} warnings`], ["Last 7 days", `${counts.errors_7d} errors, ${counts.warnings_7d} warnings`], ["Unknown or unresolved times", String(counts.unknown_times)]]) {
+      const metric = document.createElement("div"), heading = document.createElement("span"), value = document.createElement("strong");
+      heading.textContent = title; value.textContent = text; metric.append(heading, value); $("logs-counts").append(metric);
+    }
+    const issues = page.coverage.sources.filter(source => source.selected && source.status !== "available").length;
+    button("logs-source-health").textContent = issues ? `${issues} source${issues === 1 ? " needs" : "s need"} attention — View sources` : "View sources and coverage";
     $("logs-page-status").textContent = page.matching_entries ? `Showing ${page.filters.offset + 1}–${page.filters.offset + page.entries.length} of ${page.matching_entries} matching retained entries. Snapshot time: ${page.query_time}.` : "No matching entries. Review the source status and coverage below.";
     if (rows) {
       const scroll = $("logs-table-wrap").scrollTop; selected.clear();
       $("logs-entries").replaceChildren();
       for (const entry of page.entries) {
-        const row = document.createElement("tr"); row.dataset.entryId = entry.id;
+        const row = document.createElement("tr"); row.dataset.entryId = entry.id; row.dataset.severity = entry.severity;
         const box = document.createElement("input"); box.type = "checkbox"; box.setAttribute("aria-label", `Select ${names[entry.source] || entry.source}, ${time(entry)}`);
         box.addEventListener("change", () => { if (box.checked) selected.add(entry.id); else selected.delete(entry.id); button("logs-copy-selected").disabled = selected.size === 0; });
         cell(row, "").append(box); cell(row, time(entry)); cell(row, entry.aliases.map(alias => names[alias] || alias).join(" / ")); cell(row, label(entry.severity));
@@ -265,6 +271,10 @@ export function initLogViewer(host: { back(): void }) {
   scope.addEventListener("change", () => apply(true));
   select("logs-time").addEventListener("change", () => { $("logs-since-wrap").hidden = select("logs-time").value !== "since"; });
   button("logs-refresh").addEventListener("click", () => apply(true));
+  button("logs-source-health").addEventListener("click", () => {
+    ($("logs-coverage") as HTMLDetailsElement).open = true;
+    $("logs-coverage").querySelector("summary")?.focus();
+  });
   button("logs-back").addEventListener("click", () => host.back());
   button("logs-latest").addEventListener("click", () => { if (waiting) { offset = 0; previous = []; render(waiting, true); $("logs-table-wrap").scrollTop = 0; $("logs-table-wrap").focus({ preventScroll: true }); } });
   button("logs-copy-page").addEventListener("click", () => void copy(false));
