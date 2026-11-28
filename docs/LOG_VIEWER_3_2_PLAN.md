@@ -35,7 +35,7 @@ file boundary, `94a11fc` the registry and PHP/Mailpit/Toolbox discovery, and
 `e481ad6` Apache configuration traversal. Configured-file discovery now covers
 all ten source IDs, including MariaDB, both JULI streams, Mercury and FileZilla
 0.9. The development desktop now exposes the Logs page. No 3.2 installer is
-available yet; these increments retain source version 3.1.0.
+available yet; source is versioned 3.2.0 for the canonical release build.
 
 The completed qualification run passed 1,788 workspace tests (zero failures,
 25 ignored), including 117 log-viewer tests, and 1,261 full UI checks. Clippy,

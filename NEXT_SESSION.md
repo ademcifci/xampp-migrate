@@ -1,6 +1,6 @@
 # Pick-up notes
 
-## 3.2 Logs viewer: pre-build runtime/trust qualification complete; canonical build next
+## 3.2 Logs viewer: versioned for the canonical release build
 
 The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) is being implemented in checked, separately committed increments:
 
@@ -51,7 +51,7 @@ The latest increment completes the pre-build service/runtime and remaining trust
 
 Latest verification: `cargo test --workspace --offline` passed with normal Windows access: 1,788 aggregate tests passed, zero failed, 25 ignored. Core library: 1,656 passed/18 ignored, including all 117 log-viewer tests. Desktop library: 51 passed; all CLI/integration/doc-test suites passed. Log: `.local-work/log-viewer-final-qualification-tests.log`. The sandbox first denied the private HKCU fixture with Windows error 5; the approved normal-access run passed it and all seven earlier baseline-confirmed environment failures, so none are waived. UI typecheck/build and the full UI smoke suite passed 1,261 checks, including the configured-destination label; log: `.local-work/log-viewer-final-ui-qualification.log`. Workspace/all-targets Clippy, formatting, third-party notices/license checks and packaging/provenance/MSI/Inno regression passed. Previous stock-vendor text-config qualification remains applicable to static readers; no real XAMPP configuration/log contents or databases were needed for this pass. Temporary native registry/certificate/process/listener fixtures were used, without modifying live service registrations.
 
-Next: version for 3.2 and run the canonical release gate/build from a clean commit, then qualify the installed MSI (primary), Inno setup, native dialogs and real service cases on a disposable Windows VM. There are no further 3.2 feature/runtime/trust implementation items before the build. Source is still 3.1.0 pending release versioning; the existing installers do not contain this work. No 3.2 installer was built by the qualification work. The historical 3.1 build status is below.
+Next: run the canonical release gate/build from this clean versioned source commit, verify every artifact/hash and record the result, then qualify the installed MSI (primary), Inno setup, native dialogs and real service cases on a disposable Windows VM. Source and all version/lock metadata are 3.2.0. Pre-build runtime/trust qualification is complete; no installer has been built from the versioned source yet. Chromium debug.log is ignored as generated test output so UI smoke cannot dirty build provenance. The historical 3.1 build status is below.
 
 ## 3.1 Servers canonical release built; Windows VM qualification pending
 
