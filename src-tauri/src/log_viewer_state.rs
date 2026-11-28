@@ -15,6 +15,7 @@ use xampp_toolbox::log_viewer::{
 };
 
 const IDLE: Duration = Duration::from_secs(5 * 60);
+const DISCOVERY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SelectedRoots {
@@ -47,6 +48,7 @@ struct Session {
     budget: HandleBudget,
     dataset: LiveSnapshot,
     touched: Instant,
+    discovered: Instant,
 }
 
 #[derive(Default)]
@@ -106,6 +108,7 @@ impl Viewer {
                     budget,
                     dataset,
                     touched: Instant::now(),
+                    discovered: Instant::now(),
                 });
                 Ok(Opened {
                     session: format!("{id:016x}"),
@@ -205,10 +208,21 @@ impl Viewer {
         validate: impl Fn() -> Result<(), ViewerError>,
     ) -> Result<PollSummary, ViewerError> {
         self.request(id, selected, validate, |session| {
-            session
-                .dataset
-                .poll(&session.roots, &[])
-                .map_err(ViewerError::Query)
+            if session.discovered.elapsed() >= DISCOVERY {
+                let result = session
+                    .dataset
+                    .poll_with_discovery(&session.roots, &[])
+                    .map_err(ViewerError::Query);
+                if result.is_ok() {
+                    session.discovered = Instant::now();
+                }
+                result
+            } else {
+                session
+                    .dataset
+                    .poll(&session.roots, &[])
+                    .map_err(ViewerError::Query)
+            }
         })
     }
 

@@ -36,9 +36,20 @@ records only, without logging their contents or search terms to diagnostics.
 Hiding pauses polling, returning resumes the cursor, and leaving closes the
 session. Late opens are disposed before a replacement opens. Expiry triggers a
 fresh bounded capture with a possible-history-gap notice. Busy requests retry;
-folder changes clear the stale view and require **Refresh sources**. Refresh also
-discovers new dated files; automatic discovery is not implemented yet. Sources
-are configured destinations, with running-service overrides still unverified.
+folder changes clear the stale view and require **Refresh sources**.
+
+Visible follow checks for new files about every five seconds, including dated
+JULI/FileZilla files and new Toolbox sessions. It keeps the existing dataset and
+pending continuations. New files start at the beginning and catch up within the
+shared read budget. The current file precedes its numbered Toolbox rotations,
+and already observed rotations/hard links do not duplicate events. With 16
+cursors, newer eligible files take priority after old cursors drain; later writes
+to retired files are marked outside coverage. Retired and snapshot-only files
+stay snapshot-only until a fresh capture. Discovery history is also bounded and
+its limit is shown in coverage. Discovery errors do not silently end an existing
+cursor. **Refresh sources** remains a fresh capture, rather than an incremental
+follow update. Sources are configured destinations, with running-service overrides
+still unverified.
 External desktop files remain unapproved; CLI queries support exact-file approval.
 Full filtered copy/export and desktop approval remain pending.
 
@@ -49,7 +60,8 @@ Development IPC provides `logs_open(selection)`, `logs_query(session, query)`,
 `{"source":"php-error"}` (with any registered source ID) or
 `{"server":"apache"}` (with a registered server ID). Open returns an
 opaque session ID and the first shared page. Query requires that page's revision;
-poll returns the new revision. File paths come from the saved XAMPP and Work
+poll returns the new revision and count of newly opened discovered files. The
+host runs bounded rediscovery on polls at five-second intervals. File paths come from the saved XAMPP and Work
 Root settings, captured together; these commands accept no read path.
 
 Only one request uses the viewer at a time, on a blocking worker. Errors carry

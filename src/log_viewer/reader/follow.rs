@@ -55,12 +55,35 @@ impl Cursor {
         source: SourceId,
         formats: &[SourceId],
         budget: u64,
+        emit: impl FnMut(Delta),
+    ) -> Result<(Self, Poll), FileError> {
+        Self::start(roots, allowed, source, formats, budget, true, emit)
+    }
+
+    pub(in crate::log_viewer) fn from_start(
+        roots: &Roots,
+        allowed: &AuthorizedFile,
+        source: SourceId,
+        formats: &[SourceId],
+        budget: u64,
+        emit: impl FnMut(Delta),
+    ) -> Result<(Self, Poll), FileError> {
+        Self::start(roots, allowed, source, formats, budget, false, emit)
+    }
+
+    fn start(
+        roots: &Roots,
+        allowed: &AuthorizedFile,
+        source: SourceId,
+        formats: &[SourceId],
+        budget: u64,
+        tail: bool,
         mut emit: impl FnMut(Delta),
     ) -> Result<(Self, Poll), FileError> {
         if budget < 3 {
             return Err(FileError::Unreadable);
         }
-        let mut opened = open_stream(allowed, source, formats, budget, true, 0, &mut |entry| {
+        let mut opened = open_stream(allowed, source, formats, budget, tail, 0, &mut |entry| {
             emit(Delta::Append(entry))
         })?;
         let mut published = None;
@@ -91,6 +114,49 @@ impl Cursor {
 
     pub fn path(&self) -> &std::path::Path {
         self.allowed.path()
+    }
+
+    pub fn identity(&self) -> crate::log_viewer::files::FileIdentity {
+        self.allowed.identity()
+    }
+
+    pub(in crate::log_viewer) fn rebind(&mut self, allowed: &AuthorizedFile) {
+        if allowed.identity() == self.identity() {
+            self.allowed = allowed.clone();
+        }
+    }
+
+    pub(in crate::log_viewer) fn add_formats(&mut self, formats: &[SourceId]) {
+        for format in formats {
+            if !self.formats.contains(format) {
+                self.formats.push(*format);
+            }
+        }
+        if let Some(opened) = &mut self.opened {
+            opened.stream.formats.clone_from(&self.formats);
+        }
+    }
+
+    /// Retirement drains growth first; future writes after closure are a gap.
+    pub(in crate::log_viewer) fn finish(
+        &mut self,
+        mut emit: impl FnMut(Delta),
+    ) -> Option<FileCoverage> {
+        if let Some(opened) = &mut self.opened {
+            match opened.file.metadata() {
+                Ok(meta) if meta.len() > opened.stream.offset => return None,
+                Err(_) => opened.coverage.gap(Gap::ReadError),
+                _ => {}
+            }
+            opened.stream.finish(&mut |entry| {
+                relay(&mut opened.coverage, &mut self.published, entry, &mut emit)
+            });
+            self.last = stream_coverage(opened);
+        }
+        self.last.gap(Gap::FollowStopped);
+        self.opened = None;
+        self.published = None;
+        Some(self.last.clone())
     }
 
     /// Raw pending state is bounded per cursor; the session shares its 2 MiB cap.

@@ -37,6 +37,7 @@ pub enum Gap {
     ChangedDuringRead,
     GenerationBoundary,
     Rewritten,
+    FollowStopped,
 }
 
 #[derive(Debug, Clone, Serialize)]

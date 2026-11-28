@@ -12,9 +12,10 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] Per-file follow cursor, append, rotation and rewrite handling implemented
 - [x] Desktop session host and open/query/poll/close IPC implemented
 - [x] Desktop Logs navigation, filters, paging, timeline, copy and visibility-aware follow implemented
-- [ ] Multi-source desktop follow sessions and lifecycle implemented
+- [x] Automatic bounded discovery of new files during follow implemented
+- [x] Multi-source desktop follow sessions and lifecycle implemented
 - [x] CLI list/show implemented
-- [ ] Desktop GUI and IPC implemented
+- [ ] Desktop external-file approval and full filtered copy/export implemented
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
@@ -115,11 +116,33 @@ Expired sessions reopen with a fresh-capture/gap notice. Leaving closes the
 session, clears displayed records and disposes late opens before replacement.
 Busy requests retry; stale roots clear the old view and require Refresh sources.
 
-Automatic discovery of new dated files, external approval IPC, full filtered
-copy/export and runtime checks remain pending. Refresh sources performs a fresh
-bounded discovery/capture in the meantime. The overall desktop GUI/follow
-checkboxes remain open until the remaining 3.2 surface is connected and checked.
-CLI follow remains outside 3.2.
+The desktop checks for newly discovered files about every five seconds during
+visible follow. It merges the catalog into the existing dataset and preserves
+active cursors, pending continuations and retained entry IDs. New files read from
+the beginning within the same 16 MiB poll-input and 32-read-attempt limits as
+existing growth. Oversized new files catch up across polls. Discovery uses the
+existing bounded configuration/directory scans and shared 32-handle budget.
+
+Within the 16-cursor cap, registry order and the source's newest-first discovery
+order select active/new generations. An old cursor drains before retirement;
+future writes to a retired generation are explicitly outside coverage. Retired
+or initially snapshot-only generations are not silently restarted. Missing files
+that appear can join, and renamed identities can rebind only through exact-file
+authorization. Hard links and numbered rotations are not counted twice. Existing
+records keep their observed aliases; future records can use newly discovered
+aliases, while known Toolbox parsing restrictions remain in force. The current
+Toolbox file precedes its numbered rotations within each session family.
+
+Discovery retains at most 320 scanned-identity summaries and checks retained
+entry generations when an older summary expires. History eviction is explicit
+in coverage. Current metadata stays within the bounded catalog plus at most
+16 draining cursors. Unreadable/unsafe or handle-limited discovery is not treated
+as proof that an existing generation ended. A new external sibling still needs
+its own exact approval; approval of another file does not authorize its directory.
+Refresh sources remains an explicit fresh bounded capture, separate from follow.
+
+Desktop external approval IPC, full filtered copy/export and runtime checks
+remain pending. CLI follow remains outside 3.2.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine

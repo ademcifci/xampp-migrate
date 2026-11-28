@@ -71,9 +71,14 @@ hourly timeline and paging. Copy page/selected copies displayed redacted entries
 Follow pauses on hide, holds new rows until Show latest and closes on navigation;
 expired sessions reopen with a gap notice. Log contents and search text do not
 go through frontend diagnostic command logging.
-Automatic new dated-file discovery, desktop external approval, service/runtime
-overrides and full filtered copy/export remain pending; Refresh sources performs
-a new bounded capture. See [GUI usage](GUI.md#logs-32-development).
+Visible follow checks for new files about every five seconds, keeping the same
+dataset and cursor state. New files share the growth-read budget; retired files
+and bounded discovery history have explicit coverage gaps. Numbered rotations
+and hard links are not counted twice. Discovery errors do not silently retire a
+still-live generation, and each external sibling still requires exact approval.
+Desktop external approval, service/runtime overrides and full filtered copy/export
+remain pending; Refresh sources performs a new bounded capture.
+See [GUI usage](GUI.md#logs-32-development).
 Continue using the existing session files and bounded failure excerpts
 with the 3.1 release. See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
 

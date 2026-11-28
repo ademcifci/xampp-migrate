@@ -1,6 +1,6 @@
 //! One immutable, bounded dataset. Every page and aggregate uses its revision.
 use super::{
-    files::{AuthorizedFile, Candidate, FileError, Roots},
+    files::{AuthorizedFile, Candidate, FileError, FileIdentity, Roots},
     reader::{self, FileCoverage},
     records::{Entry, Severity},
     sources::{Source, SourceId, Status},
@@ -98,6 +98,7 @@ pub enum Limit {
     RetainedBytes,
     FollowCursors,
     PendingBytes,
+    DiscoveryHistory,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +112,10 @@ pub struct SourceCoverage {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FileReport {
+    #[serde(skip)]
+    identity: Option<FileIdentity>,
+    #[serde(skip)]
+    path: Option<PathBuf>,
     pub source: SourceId,
     pub aliases: Vec<SourceId>,
     pub path_label: String,
@@ -221,6 +226,22 @@ impl Snapshot {
         ) -> Result<FileCoverage, FileError>,
     ) -> Self {
         let mut snapshot = Self::empty(roots);
+        let (sources, files, plan) = Self::plan_catalog(catalog, selection);
+        snapshot.coverage.sources = sources;
+        snapshot.coverage.files = files;
+        snapshot.scan_plan(roots, catalog, approvals, plan, &mut scan);
+        snapshot.coverage.retained_entries = snapshot.entries.len();
+        snapshot.coverage.retained_bytes = snapshot.retained_memory();
+        snapshot.refresh_sources();
+        snapshot
+    }
+
+    fn plan_catalog(
+        catalog: &[Source],
+        selection: Selection,
+    ) -> (Vec<SourceCoverage>, Vec<FileReport>, Vec<Planned>) {
+        let mut sources = Vec::new();
+        let mut files = Vec::new();
         let selected = |id: SourceId| match selection {
             Selection::All => id.included_by_default(),
             Selection::Source(source) => source == id,
@@ -233,7 +254,7 @@ impl Snapshot {
         let mut identities = HashMap::new();
         let mut plan: Vec<Planned> = Vec::new();
         for source in ordered {
-            snapshot.coverage.sources.push(SourceCoverage {
+            sources.push(SourceCoverage {
                 source: source.id,
                 selected: selected(source.id),
                 status: source.status,
@@ -245,7 +266,9 @@ impl Snapshot {
             }
             for file in &source.files {
                 let Some(candidate) = &file.candidate else {
-                    snapshot.coverage.files.push(FileReport {
+                    files.push(FileReport {
+                        identity: None,
+                        path: None,
                         source: source.id,
                         aliases: vec![source.id],
                         path_label: file.path_label.clone(),
@@ -271,6 +294,24 @@ impl Snapshot {
                 });
             }
         }
+        (sources, files, plan)
+    }
+
+    fn scan_plan(
+        &mut self,
+        roots: &Roots,
+        catalog: &[Source],
+        approvals: &[AuthorizedFile],
+        plan: Vec<Planned>,
+        scan: &mut impl FnMut(
+            &AuthorizedFile,
+            SourceId,
+            &[SourceId],
+            u64,
+            &mut dyn FnMut(Entry),
+        ) -> Result<FileCoverage, FileError>,
+    ) {
+        let snapshot = self;
         let mut attempts = 0;
         for item in plan {
             let authorization = roots.authorize(&item.candidate).or_else(|error| {
@@ -284,6 +325,8 @@ impl Snapshot {
                     .ok_or(error)
             });
             let mut report = FileReport {
+                identity: Some(item.candidate.identity()),
+                path: Some(item.candidate.path().to_owned()),
                 source: item.source,
                 aliases: item.aliases,
                 path_label: item.label,
@@ -348,10 +391,6 @@ impl Snapshot {
             }
             snapshot.coverage.files.push(report);
         }
-        snapshot.coverage.retained_entries = snapshot.entries.len();
-        snapshot.coverage.retained_bytes = snapshot.retained_memory();
-        snapshot.refresh_sources();
-        snapshot
     }
 
     fn refresh_sources(&mut self) {

@@ -684,6 +684,35 @@ fn mailpit_uses_installed_layout_and_toolbox_includes_only_owned_sessions() {
 }
 
 #[test]
+fn toolbox_prefers_the_current_file_before_its_older_numbered_rotations() {
+    let f = Fixture::new();
+    let newest = "session-20261128T010203.000Z-123.jsonl";
+    let older = "session-20261127T010203.000Z-123.jsonl";
+    for name in [
+        format!("{newest}.2"),
+        older.into(),
+        format!("{newest}.1"),
+        newest.into(),
+    ] {
+        f.write(&format!("work/logs/{name}"), "{}");
+    }
+    let catalog = discover(&f.roots());
+    let source = catalog
+        .iter()
+        .find(|source| source.id == SourceId::Toolbox)
+        .unwrap();
+    for (file, expected) in source.files.iter().zip([
+        newest.to_owned(),
+        format!("{newest}.1"),
+        format!("{newest}.2"),
+        older.to_owned(),
+    ]) {
+        assert!(file.path_label.ends_with(&expected), "{}", file.path_label);
+    }
+    assert_eq!(source.files.len(), 4);
+}
+
+#[test]
 fn toolbox_caps_generation_count_and_reports_partial_discovery() {
     let f = Fixture::new();
     for i in 0..35 {

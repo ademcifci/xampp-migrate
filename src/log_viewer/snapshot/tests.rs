@@ -1,5 +1,6 @@
 use super::super::{files::Candidate, records::TimeBasis, sources};
 use super::*;
+mod discovery;
 
 struct Fixture(PathBuf);
 impl Fixture {

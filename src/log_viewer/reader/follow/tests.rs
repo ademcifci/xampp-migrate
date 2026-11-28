@@ -39,6 +39,49 @@ fn append(file: &AuthorizedFile, bytes: &[u8]) {
         .write_all(bytes)
         .unwrap();
 }
+
+#[test]
+fn rebinding_a_renamed_identity_does_not_follow_the_replacement_twice() {
+    let f = Fixture::new();
+    let roots = f.roots();
+    let original = f.file(b"[28-Nov-2026 12:00:00 UTC] PHP Warning: old\n", false);
+    let mut entries = Vec::new();
+    let (mut cursor, _) =
+        Cursor::open(&roots, &original, SourceId::PhpError, TAIL_BYTES, |delta| {
+            apply(&mut entries, delta)
+        })
+        .unwrap();
+    let renamed = f.0.join("install/rotated.log");
+    std::fs::rename(original.path(), &renamed).unwrap();
+    std::fs::write(
+        original.path(),
+        b"[28-Nov-2026 12:00:00 UTC] PHP Warning: replacement\n",
+    )
+    .unwrap();
+    let replacement = roots
+        .authorize(&Candidate::inspect(original.path()).unwrap())
+        .unwrap();
+    cursor.rebind(&replacement);
+    assert_eq!(cursor.identity(), original.identity());
+    let moved = roots
+        .authorize(&Candidate::inspect(&renamed).unwrap())
+        .unwrap();
+    cursor.rebind(&moved);
+    append(
+        &moved,
+        b"[28-Nov-2026 12:01:00 UTC] PHP Warning: late old write\n",
+    );
+    assert!(cursor.finish(|delta| apply(&mut entries, delta)).is_none());
+    cursor
+        .poll(&roots, &[], TAIL_BYTES, |delta| apply(&mut entries, delta))
+        .unwrap();
+    let finished = cursor.finish(|delta| apply(&mut entries, delta)).unwrap();
+    assert!(finished.gaps.contains(&Gap::FollowStopped));
+    assert_eq!(entries.len(), 2);
+    assert!(!entries
+        .iter()
+        .any(|entry| entry.message.contains("replacement")));
+}
 fn apply(entries: &mut Vec<Entry>, delta: Delta) {
     match delta {
         Delta::Append(entry) => {

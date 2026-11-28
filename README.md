@@ -21,8 +21,9 @@ Release qualification on a disposable VM, including a restore drill, is still op
 Development for **3.2** has started: configured log-source discovery, bounded
 snapshots, shared queries, `logs list`/`logs show` and bounded multi-file follow are
 implemented in the library. The development Logs page adds filters, counts,
-timeline, paging, copy and visibility-aware follow from Servers. Automatic
-dated-file rediscovery, desktop external-file approval, runtime checks and export
+timeline, paging, copy and visibility-aware follow from Servers. Follow discovers
+new log files about every five seconds without replacing the view's dataset.
+Desktop external-file approval, runtime checks and full filtered copy/export
 are pending. The 3.1 installers
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 

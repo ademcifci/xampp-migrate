@@ -17,7 +17,10 @@ failure excerpt. Filter by source, level/Problems, time and text; inspect counts
 the UTC timeline and source coverage. Follow pauses when hidden and holds new
 rows until **Show latest**, preserving the view you are reading. Paging pauses
 follow; **Copy page** and **Copy selected** copy displayed redacted entries.
-Use **Refresh sources** to discover new dated files. Desktop external-file
+While visible, Follow checks for new files about every five seconds without
+replacing the current dataset. Coverage identifies retired generations and
+capacity limits; later writes to retired files are not observed. Use **Refresh
+sources** for a fresh capture. Desktop external-file
 approval and full filtered copy/export are still pending. See [GUI usage](GUI.md#logs-32-development),
 [progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
 

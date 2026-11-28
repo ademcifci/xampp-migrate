@@ -492,7 +492,19 @@ fn toolbox(roots: &Roots, source: &mut Source) {
                 .is_some_and(crate::diagnostics::is_session_log_name)
         })
         .collect();
-    paths.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    paths.sort_by(|a, b| {
+        let a = a
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let b = b
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let (a, a_rotation) = a.split_once(".jsonl").unwrap_or((a, ""));
+        let (b, b_rotation) = b.split_once(".jsonl").unwrap_or((b, ""));
+        b.cmp(a).then_with(|| a_rotation.cmp(b_rotation))
+    });
     let files_capped = paths.len() > SOURCE_FILES;
     for path in paths.into_iter().take(SOURCE_FILES) {
         source.add(roots, &path);

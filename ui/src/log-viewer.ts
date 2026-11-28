@@ -177,7 +177,6 @@ export function initLogViewer(host: { back(): void }) {
   $("logs-filters").addEventListener("submit", event => { event.preventDefault(); apply(); });
   scope.addEventListener("change", () => apply(true));
   select("logs-time").addEventListener("change", () => { $("logs-since-wrap").hidden = select("logs-time").value !== "since"; });
-  // shortcut: new dated files need Refresh sources; add session rediscovery before 3.2 qualification.
   button("logs-refresh").addEventListener("click", () => apply(true));
   button("logs-back").addEventListener("click", () => host.back());
   button("logs-latest").addEventListener("click", () => { if (waiting) { offset = 0; previous = []; render(waiting, true); $("logs-table-wrap").scrollTop = 0; $("logs-table-wrap").focus({ preventScroll: true }); } });

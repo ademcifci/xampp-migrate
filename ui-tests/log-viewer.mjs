@@ -12,7 +12,7 @@ async function logsMock(cmd, args, state) {
     if (cmd === "logs_poll") {
       state.polls++; state.revision++;
       if (state.error) { const error = state.error; state.error = null; throw error; }
-      return { revision: state.revision, catching_up: !!state.catchingUp };
+      return { revision: state.revision, catching_up: !!state.catchingUp, discovered_files: state.newEntry ? 1 : 0 };
     }
     if (cmd === "logs_query") {
       state.queries++; state.lastQuery = args.query;
@@ -38,6 +38,7 @@ async function logsMock(cmd, args, state) {
     const hour = { utc: "2026-11-28T12:00:00Z", errors: verified.filter(entry => entry.severity === "error").length, warnings: verified.filter(entry => entry.severity === "warning").length, other: 0, coverage: "observed_only" };
     const page = { revision: state.revision, query_time: "2026-11-28T13:00:00Z", filters: query, matching_entries: entries.length, entries: entries.slice(query.offset, query.offset + 2), next_offset: entries.length > query.offset + 2 ? query.offset + 2 : null, counts, timeline: verified.length ? [hour, { ...hour, utc: "2026-11-28T11:00:00Z", errors: 0, warnings: 0, coverage: "no_verified_coverage" }] : [], timeline_clipped: false,
       coverage: { retained_entries: entries.length, evicted_entries: 0, limits: [], sources: [{ source: selected || "php-error", selected: true, status: state.external ? "approval_required" : selected === "mailpit" ? "missing" : "available", partial: true, notes: ["Configured destination; runtime overrides unverified"] }], files: [{ aliases: [selected || "php-error"], path_label: "D:\\fixture\\<img src=x>\\error.log", status: state.external ? "approval_required" : selected === "mailpit" ? "missing" : "available", following: !state.external, scan: { gaps: ["tail_limit"], windows1252_fallback: true } }] } };
+    if (state.newEntry) page.coverage.files.push({ aliases: [selected || "php-error"], path_label: "D:\\fixture\\newly-discovered.log", status: "available", following: true, scan: { gaps: [], windows1252_fallback: false } });
     return cmd === "logs_open" ? { session: `session-${state.opens}`, page } : page;
   } finally { state.concurrent--; }
 }
@@ -84,6 +85,7 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   check("follow holds new rows and preserves scroll and focus", !(await page.textContent("#logs-entries")).includes("new follow fixture") && await page.locator("#logs-table-wrap").evaluate(el => el.scrollTop === 150 && el === document.activeElement));
   await page.click("#logs-latest");
   check("Show latest displays new entries and moves only the log scroll", (await page.textContent("#logs-entries")).includes("new follow fixture") && await page.locator("#logs-table-wrap").evaluate(el => el.scrollTop === 0 && el === document.activeElement));
+  check("discovered file coverage joins follow without reopening the session", (await page.textContent("#logs-sources")).includes("newly-discovered.log") && await page.evaluate(() => window.__mockState.opens === 1));
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, value: true }); document.dispatchEvent(new Event("visibilitychange")); });
   await page.waitForTimeout(100); const polls = await page.evaluate(() => window.__mockState.polls);
   await page.waitForTimeout(1200);

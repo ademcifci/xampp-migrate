@@ -9,19 +9,23 @@ const CURSORS: usize = 16;
 const PENDING_BYTES: usize = 2 * 1024 * 1024;
 // Room for a growing logical String, decoded header, physical line and overlap.
 const CURSOR_RESERVATION: usize = 256 * 1024;
+mod discovery;
 
 struct Followed {
     cursor: Cursor,
     report: usize,
+    catching_up: bool,
 }
 
 /// The desktop host must serialize requests, expire idle instances and drop this
-/// dataset on close/root changes. Dated-file rediscovery belongs to that host.
+/// dataset on close/root changes, and periodically request bounded rediscovery.
 pub struct LiveSnapshot {
     snapshot: Snapshot,
     cursors: Vec<Followed>,
     handles: HandleBudget,
     next_cursor: usize,
+    selection: Selection,
+    seen: VecDeque<(FileIdentity, FileCoverage)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -30,6 +34,7 @@ pub struct PollSummary {
     pub bytes_read: u64,
     pub polled_files: usize,
     pub catching_up: bool,
+    pub discovered_files: usize,
 }
 
 impl LiveSnapshot {
@@ -56,7 +61,7 @@ impl LiveSnapshot {
                     }
                     let pending: usize = opened
                         .iter()
-                        .map(|(cursor, _): &(Cursor, String)| cursor.pending_bytes())
+                        .map(|(cursor, _, _): &(Cursor, String, bool)| cursor.pending_bytes())
                         .sum();
                     if pending + CURSOR_RESERVATION > PENDING_BYTES {
                         pending_limit = true;
@@ -71,7 +76,7 @@ impl LiveSnapshot {
                     if pending + cursor.pending_bytes() > PENDING_BYTES {
                         pending_limit = true;
                     } else {
-                        opened.push((cursor, poll.coverage.generation.clone()));
+                        opened.push((cursor, poll.coverage.generation.clone(), poll.catching_up));
                     }
                     Ok(poll.coverage)
                 },
@@ -79,7 +84,7 @@ impl LiveSnapshot {
         });
         let cursors: Vec<_> = opened
             .into_iter()
-            .filter_map(|(cursor, generation)| {
+            .filter_map(|(cursor, generation, catching_up)| {
                 snapshot
                     .coverage
                     .files
@@ -90,7 +95,11 @@ impl LiveSnapshot {
                             .as_ref()
                             .is_some_and(|scan| scan.generation == generation)
                     })
-                    .map(|report| Followed { cursor, report })
+                    .map(|report| Followed {
+                        cursor,
+                        report,
+                        catching_up,
+                    })
             })
             .collect();
         for followed in &cursors {
@@ -101,7 +110,14 @@ impl LiveSnapshot {
             cursors,
             handles,
             next_cursor: 0,
+            selection,
+            seen: VecDeque::new(),
         };
+        for report in result.snapshot.coverage.files.clone() {
+            if let (Some(identity), Some(scan)) = (report.identity, report.scan) {
+                result.remember(identity, scan);
+            }
+        }
         if cursor_limit {
             result.snapshot.limit(Limit::FollowCursors);
         }
@@ -131,6 +147,23 @@ impl LiveSnapshot {
         roots: &Roots,
         approvals: &[AuthorizedFile],
     ) -> Result<PollSummary, QueryError> {
+        self.poll_request(roots, approvals, false)
+    }
+
+    pub fn poll_with_discovery(
+        &mut self,
+        roots: &Roots,
+        approvals: &[AuthorizedFile],
+    ) -> Result<PollSummary, QueryError> {
+        self.poll_request(roots, approvals, true)
+    }
+
+    fn poll_request(
+        &mut self,
+        roots: &Roots,
+        approvals: &[AuthorizedFile],
+        discover: bool,
+    ) -> Result<PollSummary, QueryError> {
         if self.snapshot.install != roots.install() || self.snapshot.work != roots.work() {
             // Release old-root handles even when a caller forgets to discard us.
             self.cursors.clear();
@@ -142,19 +175,21 @@ impl LiveSnapshot {
             return Err(QueryError::StaleRoots);
         }
         let handles = self.handles.clone();
-        handles.run(|| self.poll_checked(roots, approvals))
+        handles.run(|| self.poll_checked(roots, approvals, discover))
     }
 
     fn poll_checked(
         &mut self,
         roots: &Roots,
         approvals: &[AuthorizedFile],
+        discover: bool,
     ) -> Result<PollSummary, QueryError> {
         let mut summary = PollSummary {
             revision: 0,
             bytes_read: 0,
             polled_files: 0,
             catching_up: false,
+            discovered_files: 0,
         };
         let count = self.cursors.len();
         for step in 0..count {
@@ -172,6 +207,7 @@ impl LiveSnapshot {
                 continue;
             }
             let followed = &mut self.cursors[index];
+            let previous_identity = followed.cursor.identity();
             let aliases = self.snapshot.coverage.files[followed.report]
                 .aliases
                 .clone();
@@ -185,9 +221,11 @@ impl LiveSnapshot {
                 },
             );
             summary.polled_files += 1;
+            let identity = followed.cursor.identity();
             let report = &mut self.snapshot.coverage.files[followed.report];
             match result {
                 Ok(mut poll) => {
+                    followed.catching_up = poll.catching_up;
                     summary.bytes_read += poll.bytes_read;
                     summary.catching_up |= poll.catching_up;
                     // Keep gap evidence without accumulating generation reports.
@@ -199,13 +237,22 @@ impl LiveSnapshot {
                         }
                     }
                     report.status = poll.error.map(Status::from).unwrap_or(Status::Available);
-                    report.scan = Some(poll.coverage);
+                    report.identity = Some(identity);
+                    report.scan = Some(poll.coverage.clone());
+                    if let Some(previous) = poll.previous {
+                        self.remember(previous_identity, previous);
+                    }
+                    self.remember(identity, poll.coverage);
                 }
                 Err(error) => report.status = error.into(),
             }
         }
         if count != 0 {
             self.next_cursor = (self.next_cursor + summary.polled_files) % count;
+        }
+        if discover {
+            let catalog = crate::log_viewer::sources::discover(roots);
+            self.reconcile(roots, &catalog, approvals, &mut summary);
         }
         // A cursor that cannot fit stops following; the retained snapshot remains
         // queryable and coverage explicitly records the lost follow capacity.
@@ -242,7 +289,7 @@ impl Snapshot {
                 let Some(index) = self.entries.iter().position(|old| old.id == entry.id) else {
                     return;
                 };
-                entry.aliases = aliases.to_vec();
+                entry.aliases = self.entries[index].aliases.clone();
                 self.payload_bytes -= payload_size(&self.entries[index]);
                 self.payload_bytes += payload_size(&entry);
                 self.entries[index] = entry;

@@ -41,6 +41,40 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn periodic_discovery_joins_new_files_without_replacing_the_desktop_session() {
+    let fixture = Fixture::new();
+    let viewer = Viewer::default();
+    let opened = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    let original = opened.page.entries[0].id.clone();
+    std::fs::create_dir_all(fixture.0.join("work/logs")).unwrap();
+    std::fs::write(fixture.0.join("work/logs/session-20261128T010203.000Z-1.jsonl"), "{\"time\":\"2026-11-28T12:00:00Z\",\"event\":\"job_failed\",\"message\":\"new session log\"}\n").unwrap();
+    assert_eq!(
+        viewer
+            .poll(&opened.session, fixture.selected(), || Ok(()))
+            .unwrap()
+            .discovered_files,
+        0
+    );
+    viewer.lock().unwrap().as_mut().unwrap().discovered = Instant::now() - DISCOVERY;
+    let poll = viewer
+        .poll(&opened.session, fixture.selected(), || Ok(()))
+        .unwrap();
+    assert_eq!(poll.discovered_files, 1);
+    let page = viewer
+        .query(
+            &opened.session,
+            fixture.selected(),
+            Query::new(poll.revision),
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.matching_entries, 2);
+    assert!(page.entries.iter().any(|entry| entry.id == original));
+}
+
+#[test]
 fn replacement_and_idempotent_close_cannot_close_a_newer_session() {
     let fixture = Fixture::new();
     let viewer = Viewer::default();
