@@ -122,6 +122,15 @@ struct Logger {
 
 /// Redact registered secrets and common credential patterns before presenting or saving text.
 pub fn sanitize(text: &str) -> String {
+    redact_with_secrets(text, &registered_secrets())
+}
+
+/// Log records can expand during replacement; cap every intermediate result.
+pub fn sanitize_bounded(text: &str, limit: usize) -> Option<String> {
+    redact_limited(text, &registered_secrets(), Some(limit))
+}
+
+fn registered_secrets() -> Vec<String> {
     let mut secrets = EARLY_SECRETS
         .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
@@ -135,14 +144,25 @@ pub fn sanitize(text: &str) -> String {
         }
     }
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    redact_with_secrets(text, &secrets)
+    secrets
 }
 
 fn redact_with_secrets(text: &str, secrets: &[String]) -> String {
+    redact_limited(text, secrets, None).expect("unbounded redaction always returns text")
+}
+
+fn redact_limited(text: &str, secrets: &[String], limit: Option<usize>) -> Option<String> {
+    let within_limit = |text: &str| !limit.is_some_and(|limit| text.len() > limit);
+    if !within_limit(text) {
+        return None;
+    }
     let mut text = text.to_owned();
     // Longest first, so a short password cannot expose the tail of a longer one.
     for secret in secrets {
         text = text.replace(secret, "[REDACTED]");
+        if !within_limit(&text) {
+            return None;
+        }
     }
     static ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
     static AUTH: OnceLock<Regex> = OnceLock::new();
@@ -151,13 +171,19 @@ fn redact_with_secrets(text: &str, secrets: &[String]) -> String {
         .get_or_init(|| Regex::new(r"(?i)\b(Bearer|Basic)\s+\S+").unwrap())
         .replace_all(&text, "${1} [REDACTED]")
         .into_owned();
+    if !within_limit(&text) {
+        return None;
+    }
     text = ASSIGNMENT.get_or_init(|| Regex::new(r#"(?i)((?:password|passwd|pwd|secret|token|cookie|authorization)[\w-]*\s*[=:]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)"#).unwrap())
             .replace_all(&text, "${1}[REDACTED]").into_owned();
+    if !within_limit(&text) {
+        return None;
+    }
     text = URL
         .get_or_init(|| Regex::new(r"(?i)(https?://)[^/\s@]+@").unwrap())
         .replace_all(&text, "${1}[REDACTED]@")
         .into_owned();
-    text
+    within_limit(&text).then_some(text)
 }
 
 impl Logger {

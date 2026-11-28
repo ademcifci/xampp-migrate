@@ -33,6 +33,12 @@ pub struct FileIdentity {
     index: u64,
 }
 
+impl FileIdentity {
+    pub(super) fn key(self) -> String {
+        format!("{:08x}{:016x}", self.volume, self.index)
+    }
+}
+
 /// A validated discovery result, never constructed from an IPC read request.
 #[derive(Debug, Clone)]
 pub struct Candidate {

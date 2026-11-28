@@ -7,7 +7,8 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] 3.2 plan written
 - [x] Configured-file registry and bounded discovery implemented
 - [ ] Service/runtime override checks and remaining trust qualification completed
-- [ ] Bounded reader, records, redaction and follow implemented
+- [x] Bounded single-file snapshot reader and record parsing implemented
+- [ ] Shared dataset, queries, counts and follow implemented
 - [ ] CLI and GUI implemented
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
@@ -18,6 +19,16 @@ file boundary, `94a11fc` the registry and PHP/Mailpit/Toolbox discovery, and
 all ten source IDs, including MariaDB, both JULI streams, Mercury and FileZilla
 0.9. No viewer entry point or 3.2 installer is available yet; these increments
 retain source version 3.1.0.
+
+The single-file reader now reads fixed-size chunks from authorized handles with
+a 2 MiB tail, bounded lines/records, UTF-8/UTF-16 BOM detection and recorded
+Windows-1252 fallback. It assembles confirmed stack continuations before applying
+the existing diagnostic scrubber, with bounded replacement output. Incomplete,
+oversized and damaged records produce markers. Supported headers have normalized
+severity and retain UTC/explicit offsets separately from unresolved local times.
+Legacy text remains unknown; Toolbox JSON exposes recognized fields only.
+File coverage records scanned bytes, offsets, encoding assumptions and gaps.
+Shared queries and follow are not implemented yet.
 
 ### Implemented discovery and its current limits
 

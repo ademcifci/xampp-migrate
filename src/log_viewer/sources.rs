@@ -30,6 +30,20 @@ pub enum SourceId {
 }
 
 impl SourceId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ApacheError => "apache-error",
+            Self::ApacheAccess => "apache-access",
+            Self::PhpError => "php-error",
+            Self::MariadbError => "mariadb-error",
+            Self::TomcatCatalina => "tomcat-catalina",
+            Self::TomcatLocalhost => "tomcat-localhost",
+            Self::Mailpit => "mailpit",
+            Self::Mercury => "mercury",
+            Self::Filezilla => "filezilla",
+            Self::Toolbox => "toolbox",
+        }
+    }
     pub const ALL: [Self; 10] = [
         Self::ApacheError,
         Self::ApacheAccess,
