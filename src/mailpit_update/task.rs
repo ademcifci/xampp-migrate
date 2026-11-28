@@ -176,18 +176,36 @@ pub fn is_ours(info: &TaskInfo, root: &Path) -> bool {
 /// with that name that runs something else is refused and left alone.
 /// Returns whether a task was removed.
 pub fn delete_if_ours(sched: &dyn TaskScheduler, name: &str, root: &Path) -> Result<bool> {
+    match delete_owned(sched, name, root)? {
+        DeleteOutcome::Removed => Ok(true),
+        DeleteOutcome::Absent => Ok(false),
+        DeleteOutcome::Foreign(message) => Err(MigrateError::GateBlocked(message)),
+    }
+}
+
+pub(crate) enum DeleteOutcome {
+    Removed,
+    Absent,
+    Foreign(String),
+}
+
+pub(crate) fn delete_owned(
+    sched: &dyn TaskScheduler,
+    name: &str,
+    root: &Path,
+) -> Result<DeleteOutcome> {
     let Some(info) = sched.query(name)? else {
-        return Ok(false);
+        return Ok(DeleteOutcome::Absent);
     };
     if !is_ours(&info, root) {
-        return Err(MigrateError::GateBlocked(format!(
+        return Ok(DeleteOutcome::Foreign(format!(
             "the scheduled task {name} runs {}, not this install's Mailpit, so it was left alone. \
              Remove or rename it in Task Scheduler if it isn't needed",
             info.command
         )));
     }
     sched.delete(name)?;
-    Ok(true)
+    Ok(DeleteOutcome::Removed)
 }
 
 /// Registers the task for this install. Refuses to replace a task of that

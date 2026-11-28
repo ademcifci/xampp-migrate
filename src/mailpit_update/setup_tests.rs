@@ -674,6 +674,26 @@ fn a_user_who_had_mercury_off_keeps_it_off_through_a_rollback() {
 // ---- crash recovery ----------------------------------------------------------------------
 
 #[test]
+fn setup_rollback_retries_failed_owned_task_deletion_before_restoring_mercury() {
+    let f = Fixture::new(true, true);
+    f.fail_at("task_registered");
+    let mut opts = f.opts();
+    opts.start_with_windows = true;
+    opts.auto_rollback = false;
+    f.setup(&opts).unwrap();
+    f.no_failures();
+    f.env.tasks.fail_delete.set(true);
+    assert!(f.recover().is_err());
+    assert!(journal::open_journal(&f.work).unwrap().is_some());
+    assert!(layout::json_path(&f.root).is_file());
+    assert_eq!(f.mercury_state(), (StartType::Disabled, false));
+    f.env.tasks.fail_delete.set(false);
+    f.recover().unwrap();
+    assert!(f.env.tasks.tasks.borrow().is_empty());
+    assert_eq!(f.mercury_state(), (StartType::Automatic, true));
+}
+
+#[test]
 fn a_crash_at_each_step_is_rolled_back_by_recover() {
     for step in STEPS {
         let f = Fixture::new(true, true);
@@ -897,6 +917,40 @@ fn switch_back_never_deletes_a_task_that_isnt_ours() {
     assert!(!report.task_removed);
     assert!(f.env.tasks.tasks.borrow().contains_key(task::TASK_NAME));
     assert!(report.warnings.iter().any(|w| w.contains("calc.exe")));
+}
+
+#[test]
+fn switch_back_retries_failed_owned_task_deletion_before_restoring_mercury() {
+    let f = Fixture::new(true, true);
+    set_up_with_task(&f);
+    f.env.tasks.fail_delete.set(true);
+    assert!(back::switch_back_with(&f.env, &f.common()).is_err());
+    assert!(journal::open_journal(&f.work).unwrap().is_some());
+    assert!(layout::load_json(&f.root)
+        .unwrap()
+        .unwrap()
+        .task_name
+        .is_some());
+    assert_eq!(f.mercury_state(), (StartType::Disabled, false));
+    f.env.tasks.fail_delete.set(false);
+    f.recover().unwrap();
+    assert!(f.env.tasks.tasks.borrow().is_empty());
+    assert_eq!(f.mercury_state(), (StartType::Automatic, true));
+}
+
+#[test]
+fn remove_retries_failed_owned_task_deletion_before_deleting_metadata() {
+    let f = Fixture::new(false, false);
+    set_up_with_task(&f);
+    control::stop_with(&f.env, Some(&f.root), &f.work).unwrap();
+    f.env.tasks.fail_delete.set(true);
+    assert!(back::remove_with(&f.env, &f.common()).is_err());
+    assert!(journal::open_journal(&f.work).unwrap().is_some());
+    assert!(layout::json_path(&f.root).is_file());
+    f.env.tasks.fail_delete.set(false);
+    f.recover().unwrap();
+    assert!(f.env.tasks.tasks.borrow().is_empty());
+    assert!(!layout::json_path(&f.root).exists());
 }
 
 #[test]

@@ -120,9 +120,10 @@ fn switch_back_steps(
     let mut task_removed = false;
     if j.step < Step::TaskRemoved {
         crate::jobs::report_progress("Removing the Start with Windows task");
-        match task::delete_if_ours(env.tasks(), &task_name, root) {
-            Ok(removed) => task_removed = removed,
-            Err(MigrateError::GateBlocked(m)) => warnings.push(m),
+        match task::delete_owned(env.tasks(), &task_name, root) {
+            Ok(task::DeleteOutcome::Removed) => task_removed = true,
+            Ok(task::DeleteOutcome::Absent) => {}
+            Ok(task::DeleteOutcome::Foreign(m)) => warnings.push(m),
             Err(e) => return Err(e),
         }
         j.set(work, Step::TaskRemoved)?;
@@ -327,9 +328,9 @@ fn remove_steps(
     let json = layout::load_json(root)?;
 
     // The task, when it is ours.
-    match task::delete_if_ours(env.tasks(), &j.task_name, root) {
-        Ok(_) => {}
-        Err(MigrateError::GateBlocked(m)) => kept.push(m),
+    match task::delete_owned(env.tasks(), &j.task_name, root) {
+        Ok(task::DeleteOutcome::Removed | task::DeleteOutcome::Absent) => {}
+        Ok(task::DeleteOutcome::Foreign(m)) => kept.push(m),
         Err(e) => return Err(e),
     }
     env.checkpoint("remove_task")?;

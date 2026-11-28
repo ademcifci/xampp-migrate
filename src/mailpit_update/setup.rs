@@ -677,12 +677,12 @@ fn rollback_steps(env: &dyn Env, j: &mut Journal, work: &Path) -> Result<Rollbac
 
     // 2. The task, when it is ours.
     if j.start_with_windows {
-        match task::delete_if_ours(env.tasks(), &j.task_name, &root) {
-            Ok(true) => report
+        match task::delete_owned(env.tasks(), &j.task_name, &root) {
+            Ok(task::DeleteOutcome::Removed) => report
                 .restored
                 .push("The Start with Windows task was removed.".into()),
-            Ok(false) => {}
-            Err(MigrateError::GateBlocked(m)) => report.restored.push(m),
+            Ok(task::DeleteOutcome::Absent) => {}
+            Ok(task::DeleteOutcome::Foreign(m)) => report.restored.push(m),
             Err(e) => report.problems.push(format!(
                 "The Start with Windows task couldn't be removed: {e}"
             )),
