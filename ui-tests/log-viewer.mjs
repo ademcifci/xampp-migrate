@@ -1,14 +1,26 @@
 import { mkdir } from "node:fs/promises";
 
 async function logsMock(cmd, args, state) {
+  if (cmd === "plugin:dialog|message" && args.title === "Read external log file?") {
+    (state.dialogs ||= []).push(args);
+    if (state.holdApproval) return await new Promise(resolve => { window.__releaseApproval = resolve; });
+    return state.answer || "Cancel";
+  }
   if (["cutover_wizard_list_steps", "list_known_releases", "list_phases"].includes(cmd)) return [];
   if (cmd === "get_settings") return { work_root: "D:\\work", xampp_root: "D:\\fixture", staged_version: "8.2.12", rollback_root: "" };
   if (cmd === "servers_snapshot") return { root: "D:\\fixture", elevated: false, rows: [{ id: "apache", name: "Apache", version: "2.4", status: "Running", how: "Service", pids: [7], ports: [], can_start: false, can_stop: true, can_restart: true, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null }] };
   if (cmd === "servers_action") return { outcomes: [{ id: "apache", success: false, message: "Failed fixture log tail" }] };
   if (cmd === "logs_close") { state.closed.push(args.session); return true; }
-  if (!["logs_open", "logs_query", "logs_poll"].includes(cmd)) return null;
+  if (!["logs_open", "logs_query", "logs_poll", "logs_approve"].includes(cmd)) return null;
   state.concurrent++; state.maximum = Math.max(state.maximum, state.concurrent);
   try {
+    if (cmd === "logs_approve") {
+      (state.approvalRequests ||= []).push(args);
+      if (state.approvalError) { const error = state.approvalError; state.approvalError = null; state.approvalReference = "changed-file"; throw error; }
+      if (args.session !== `session-${state.opens}` || args.approval !== (state.approvalReference || `external-${state.opens}`)) throw { code: "query", detail: "stale_approval" };
+      state.external = false; state.revision++; state.approvalSuccesses = (state.approvalSuccesses || 0) + 1;
+      return { revision: state.revision, catching_up: false, discovered_files: 1 };
+    }
     if (cmd === "logs_poll") {
       state.polls++; state.revision++;
       if (state.error) { const error = state.error; state.error = null; throw error; }
@@ -20,6 +32,7 @@ async function logsMock(cmd, args, state) {
     }
     if (cmd === "logs_open") {
       state.opens++; state.scope = args.selection;
+      if (state.externalConfigured) state.external = true;
       if (state.holdOpen) await new Promise(resolve => { window.__releaseLogOpen = resolve; });
     }
     const entry = (id, severity, message, utc = "2026-11-28T12:00:00Z", source = "php-error") => ({ id, source, aliases: [source], severity, message, utc, time_text: utc ? utc : "28-Nov-2026 12:00:00", time_basis: utc ? "utc" : "local_unresolved" });
@@ -38,6 +51,7 @@ async function logsMock(cmd, args, state) {
     const hour = { utc: "2026-11-28T12:00:00Z", errors: verified.filter(entry => entry.severity === "error").length, warnings: verified.filter(entry => entry.severity === "warning").length, other: 0, coverage: "observed_only" };
     const page = { revision: state.revision, query_time: "2026-11-28T13:00:00Z", filters: query, matching_entries: entries.length, entries: entries.slice(query.offset, query.offset + 2), next_offset: entries.length > query.offset + 2 ? query.offset + 2 : null, counts, timeline: verified.length ? [hour, { ...hour, utc: "2026-11-28T11:00:00Z", errors: 0, warnings: 0, coverage: "no_verified_coverage" }] : [], timeline_clipped: false,
       coverage: { retained_entries: entries.length, evicted_entries: 0, limits: [], sources: [{ source: selected || "php-error", selected: true, status: state.external ? "approval_required" : selected === "mailpit" ? "missing" : "available", partial: true, notes: ["Configured destination; runtime overrides unverified"] }], files: [{ aliases: [selected || "php-error"], path_label: "D:\\fixture\\<img src=x>\\error.log", status: state.external ? "approval_required" : selected === "mailpit" ? "missing" : "available", following: !state.external, scan: { gaps: ["tail_limit"], windows1252_fallback: true } }] } };
+    if (state.external) page.coverage.files[0].approval = state.approvalReference || `external-${state.opens}`;
     if (state.newEntry) page.coverage.files.push({ aliases: [selected || "php-error"], path_label: "D:\\fixture\\newly-discovered.log", status: "available", following: true, scan: { gaps: [], windows1252_fallback: false } });
     return cmd === "logs_open" ? { session: `session-${state.opens}`, page } : page;
   } finally { state.concurrent--; }
@@ -131,4 +145,57 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   await race.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("saved folders changed"));
   check("root change clears stale entries and stops follow", await race.locator("#logs-entries tr").count() === 0 && !await race.isChecked("#logs-follow"));
   await race.close();
+  await testExternalApproval(browser, url, withMockedTauri, check);
+}
+
+async function testExternalApproval(browser, url, withMockedTauri, check) {
+  console.log("Logs: exact-file approval, rejection, replacement and dialog lifecycle");
+  const page = await browser.newPage();
+  await withMockedTauri(page, logsMock, { opens: 0, polls: 0, queries: 0, revision: 1, closed: [], concurrent: 0, maximum: 0, externalConfigured: true });
+  await page.goto(url, { waitUntil: "networkidle" }); await page.click("#mode-servers"); await page.click("#servers-logs");
+  await page.click("#logs-coverage summary"); await page.waitForSelector(".logs-approve");
+  await page.locator(".logs-approve").click();
+  await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("not approved"));
+  check("denial does not read or approve the external file", await page.locator("#logs-entries tr").count() === 0 && await page.evaluate(() => !(window.__mockState.approvalRequests || []).length));
+  const beforeFocusPoll = await page.evaluate(() => { window.__focusedReview = document.activeElement; return window.__mockState.polls; });
+  await page.waitForFunction(count => window.__mockState.polls > count && window.__mockState.concurrent === 0, beforeFocusPoll);
+  check("follow preserves keyboard focus on an external-file review button", await page.evaluate(() => document.activeElement === window.__focusedReview));
+  check("confirmation identifies the source and displays the path as text", await page.evaluate(() => window.__mockState.dialogs[0].message.includes("PHP errors") && window.__mockState.dialogs[0].message.includes("<img src=x>")));
+  await page.evaluate(() => { window.__mockState.holdApproval = true; });
+  await page.locator(".logs-approve").click(); await page.waitForFunction(() => !!window.__releaseApproval);
+  const polls = await page.evaluate(() => window.__mockState.polls);
+  await page.evaluate(() => document.querySelector(".logs-approve").click());
+  await page.waitForTimeout(1200);
+  check("confirmation pauses polling and ignores duplicate approval clicks", await page.evaluate(() => window.__mockState.polls) === polls && await page.evaluate(() => window.__mockState.dialogs.length) === 2);
+  await page.evaluate(() => { window.__mockState.holdApproval = false; window.__releaseApproval("Read file"); });
+  await page.waitForFunction(() => document.querySelectorAll("#logs-entries tr").length > 0);
+  const restoredFocus = await page.locator("#logs-coverage summary").evaluate(el => el === document.activeElement);
+  await page.uncheck("#logs-follow");
+  check("approval sends only the session and opaque file reference", await page.evaluate(() => JSON.stringify(Object.keys(window.__mockState.approvalRequests[0]).sort()) === JSON.stringify(["approval", "session"]) && window.__mockState.approvalRequests[0].approval === "external-1"));
+  check("approved file joins the same view and restores keyboard focus", await page.evaluate(() => window.__mockState.opens === 1) && await page.locator(".logs-approve").count() === 0 && restoredFocus);
+  check("approval and dialog contents bypass diagnostic command logging", await page.evaluate(() => !(window.__diagnosticEvents || []).some(event => event.operation === "logs_approve" || (event.message || "").includes("<img src=x>"))));
+  await page.click("#logs-refresh"); await page.waitForSelector(".logs-approve");
+  check("refresh requires a new session approval", await page.locator("#logs-entries tr").count() === 0 && await page.evaluate(() => window.__mockState.opens === 2));
+  await page.evaluate(() => { window.__mockState.answer = "Read file"; window.__mockState.approvalError = { code: "query", detail: "stale_approval" }; });
+  await page.locator(".logs-approve").click();
+  await page.waitForFunction(() => document.querySelector("#logs-notice").textContent.includes("file changed"));
+  await page.waitForFunction(() => window.__mockState.lastQuery && !window.__mockState.approvalError);
+  check("replacement is rejected and never automatically reapproved", await page.locator("#logs-entries tr").count() === 0 && await page.evaluate(() => window.__mockState.approvalSuccesses === 1 && window.__mockState.approvalRequests.length === 2));
+  await page.evaluate(() => { window.__mockState.holdApproval = true; });
+  await page.locator(".logs-approve").click(); await page.waitForFunction(() => window.__mockState.dialogs.length === 4);
+  await page.click("#logs-back"); await page.click("#servers-logs");
+  await page.evaluate(() => { window.__mockState.holdApproval = false; window.__releaseApproval("Read file"); });
+  await page.waitForFunction(() => window.__mockState.opens === 3);
+  check("a confirmation from the old page cannot approve the replacement session", await page.evaluate(() => window.__mockState.approvalRequests.length === 2 && !window.__mockState.closed.includes("session-3")));
+  await page.waitForSelector(".logs-approve");
+  await page.evaluate(() => { window.__mockState.approvalError = { code: "expired" }; });
+  await page.locator(".logs-approve").click();
+  await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("session or view changed"));
+  check("expiry during review requires a fresh review rather than reopening approval", !await page.isChecked("#logs-follow") && await page.locator("#logs-entries tr").count() === 0 && await page.evaluate(() => window.__mockState.opens === 3 && window.__mockState.approvalSuccesses === 1));
+  await page.click("#logs-refresh"); await page.waitForSelector(".logs-approve");
+  await page.evaluate(() => { window.__mockState.approvalError = { code: "query", detail: "approval_limit" }; });
+  await page.locator(".logs-approve").click();
+  await page.waitForFunction(() => document.querySelector("#logs-notice").textContent.includes("approval limit"));
+  check("approval capacity is visible without granting or discarding the view", await page.locator(".logs-approve").count() === 1 && await page.evaluate(() => window.__mockState.approvalSuccesses === 1));
+  await page.close();
 }

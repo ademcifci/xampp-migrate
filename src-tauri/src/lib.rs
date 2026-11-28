@@ -87,6 +87,7 @@ pub fn run() {
             log_viewer_commands::logs_open,
             log_viewer_commands::logs_query,
             log_viewer_commands::logs_poll,
+            log_viewer_commands::logs_approve,
             log_viewer_commands::logs_close,
             diagnostic_commands::app_version,
             diagnostic_commands::current_stack,

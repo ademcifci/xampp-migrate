@@ -76,8 +76,16 @@ dataset and cursor state. New files share the growth-read budget; retired files
 and bounded discovery history have explicit coverage gaps. Numbered rotations
 and hard links are not counted twice. Discovery errors do not silently retire a
 still-live generation, and each external sibling still requires exact approval.
-Desktop external approval, service/runtime overrides and full filtered copy/export
-remain pending; Refresh sources performs a new bounded capture.
+Desktop Sources, files and coverage offers Review external file for a discovered
+external candidate. Its native confirmation identifies the source and path label
+and pauses polling while open. Approval applies only to that canonical path and
+file identity for this session, including later growth. Replacement files and
+siblings need a separate review. Closing, refreshing, expiry or folder/job
+invalidation clears grants; they are not saved or logged. A changed/expired
+confirmation cannot silently approve a new file or session. Read/page budgets
+continue to apply after approval. Sessions allow up to 320 approved paths.
+Service/runtime overrides and full filtered copy/export remain pending;
+Refresh sources performs a new bounded capture and requires fresh file approvals.
 See [GUI usage](GUI.md#logs-32-development).
 Continue using the existing session files and bounded failure excerpts
 with the 3.1 release. See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).

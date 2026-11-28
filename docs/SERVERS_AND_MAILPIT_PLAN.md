@@ -1,7 +1,7 @@
 # Mailpit, the Servers screen and later control-panel features: plan
 
 - **Date:** 2026-11-27
-- **Status (2026-11-28):** Part A is included in the 3.0.0 build; Part B is included in the locally gated 3.1.0 build (see `NEXT_SESSION.md`). Windows VM qualification remains pending. C1 is in development for 3.2, with CLI queries and desktop Logs filters/counts/timeline/paging/copy/follow and automatic new-file discovery implemented; desktop external approval, runtime checks and export remain pending. C2/C3 remain plans. Part A replaces the B6 step of the 3.0 build in [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) section 15. Parts B and C are after 3.0.
+- **Status (2026-11-28):** Part A is included in the 3.0.0 build; Part B is included in the locally gated 3.1.0 build (see `NEXT_SESSION.md`). Windows VM qualification remains pending. C1 is in development for 3.2, with CLI queries and desktop Logs filters/counts/timeline/paging/copy/follow, automatic discovery and exact-file session approval implemented; runtime checks and export remain pending. C2/C3 remain plans. Part A replaces the B6 step of the 3.0 build in [EXTRA_COMPONENTS_UPDATE_PLAN.md](EXTRA_COMPONENTS_UPDATE_PLAN.md) section 15. Parts B and C are after 3.0.
 - **Builds on:** B1 (Turn off / Turn back on, `component_service`, `component_power`), B4 (detached start and stop for Tomcat, root-file edits, journals), and the existing PHP update. Read those plans first; this one only describes what's new.
 
 ## Contents
@@ -368,7 +368,7 @@ These were requested by the owner on 2026-11-27, inspired by Modern XAMPP Contro
 
 ### C1. Logs in one place (3.2)
 
-The [3.2 implementation plan and progress](LOG_VIEWER_3_2_PLAN.md) supersedes the scope, design details and historical estimate in this sketch. CLI queries and desktop Logs filters/counts/timeline/paging/copy/follow are implemented, including navigation, visibility lifecycle and automatic bounded new-file discovery. Desktop external approval, service/runtime checks and full filtered copy/export are pending; no 3.2 installer is built. The plan's overall estimate is 6–10 hours for implementation and local verification.
+The [3.2 implementation plan and progress](LOG_VIEWER_3_2_PLAN.md) supersedes the scope, design details and historical estimate in this sketch. CLI queries and desktop Logs filters/counts/timeline/paging/copy/follow are implemented, including navigation, visibility lifecycle, automatic bounded discovery and exact-file session approval. Service/runtime checks and full filtered copy/export are pending; no 3.2 installer is built. The plan's overall estimate is 6–10 hours for implementation and local verification.
 
 Every server log in one window, each with a count of its recent errors. Lines are split into time, level and message, and a timeline shows when things went wrong. It opens from the Servers screen (a **Logs** button per row, and one for all) and from failure reports.
 

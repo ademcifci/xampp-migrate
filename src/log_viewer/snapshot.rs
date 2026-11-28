@@ -87,6 +87,10 @@ pub enum QueryError {
     InvalidQuery,
     #[error("The response metadata exceeds the page limit")]
     ResponseLimit,
+    #[error("The discovered file changed or no longer awaits approval; review it again")]
+    StaleApproval,
+    #[error("This session reached its external-file approval limit; start a new session")]
+    ApprovalLimit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -121,6 +125,8 @@ pub struct FileReport {
     pub path_label: String,
     pub status: Status,
     pub following: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<String>,
     pub scan: Option<FileCoverage>,
 }
 
@@ -185,6 +191,7 @@ struct Planned {
 }
 
 pub struct Snapshot {
+    approval_salt: [u8; 16],
     revision: u64,
     query_time: DateTime<Utc>,
     install: PathBuf,
@@ -274,6 +281,7 @@ impl Snapshot {
                         path_label: file.path_label.clone(),
                         status: file.status,
                         following: false,
+                        approval: None,
                         scan: None,
                     });
                     continue;
@@ -332,6 +340,7 @@ impl Snapshot {
                 path_label: item.label,
                 status: Status::Available,
                 following: false,
+                approval: None,
                 scan: None,
             };
             match authorization {
@@ -418,6 +427,7 @@ impl Snapshot {
 
     fn empty(roots: &Roots) -> Self {
         Self {
+            approval_salt: rand::random(),
             revision: REVISION.fetch_add(1, Ordering::Relaxed),
             query_time: Utc::now(),
             install: roots.install().to_owned(),
@@ -448,6 +458,62 @@ impl Snapshot {
     }
     pub fn coverage(&self) -> &Coverage {
         &self.coverage
+    }
+
+    fn approval_reference(&self, file: &FileReport) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        if file.status != Status::ApprovalRequired {
+            return None;
+        }
+        let (identity, path) = (file.identity?, file.path.as_ref()?);
+        if self
+            .coverage
+            .files
+            .iter()
+            .find(|current| current.path.as_ref() == Some(path))
+            .and_then(|current| current.identity)
+            != Some(identity)
+        {
+            return None;
+        }
+        let mut hash = Sha256::new();
+        hash.update(self.approval_salt);
+        hash.update(identity.key());
+        hash.update(path.to_string_lossy().as_bytes());
+        Some(hex::encode(hash.finalize()))
+    }
+
+    /// Resolve only a reference emitted by this dataset, then check the exact
+    /// canonical file again. No caller-supplied read path crosses this boundary.
+    pub fn approve_external(
+        &self,
+        roots: &Roots,
+        reference: &str,
+    ) -> Result<AuthorizedFile, QueryError> {
+        if self.install != roots.install() || self.work != roots.work() {
+            return Err(QueryError::StaleRoots);
+        }
+        if reference.len() != 64 || !reference.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(QueryError::StaleApproval);
+        }
+        let file = self
+            .coverage
+            .files
+            .iter()
+            .find(|file| self.approval_reference(file).as_deref() == Some(reference))
+            .ok_or(QueryError::StaleApproval)?;
+        let path = file.path.as_ref().ok_or(QueryError::StaleApproval)?;
+        let candidate = Candidate::inspect(path).map_err(|_| QueryError::StaleApproval)?;
+        if Some(candidate.identity()) != file.identity
+            || candidate.path() != path
+            || !matches!(
+                roots.authorize(&candidate),
+                Err(FileError::ApprovalRequired)
+            )
+        {
+            return Err(QueryError::StaleApproval);
+        }
+        Ok(AuthorizedFile::approve_external(&candidate))
     }
 
     fn limit(&mut self, limit: Limit) {
@@ -551,6 +617,9 @@ impl Snapshot {
             timeline_clipped,
             coverage: self.coverage.clone(),
         };
+        for file in &mut page.coverage.files {
+            file.approval = self.approval_reference(file);
+        }
         let mut response_bytes = serde_json::to_vec(&page)
             .map_err(|_| QueryError::ResponseLimit)?
             .len()

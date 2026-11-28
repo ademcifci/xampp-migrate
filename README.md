@@ -23,8 +23,8 @@ snapshots, shared queries, `logs list`/`logs show` and bounded multi-file follow
 implemented in the library. The development Logs page adds filters, counts,
 timeline, paging, copy and visibility-aware follow from Servers. Follow discovers
 new log files about every five seconds without replacing the view's dataset.
-Desktop external-file approval, runtime checks and full filtered copy/export
-are pending. The 3.1 installers
+External files support exact-file approval for the current viewer session.
+Runtime checks and full filtered copy/export are pending. The 3.1 installers
 do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 
 ## Requirements

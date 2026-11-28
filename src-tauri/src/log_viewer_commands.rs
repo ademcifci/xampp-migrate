@@ -73,6 +73,23 @@ pub async fn logs_poll(app: AppHandle, session: String) -> Result<PollSummary, V
 }
 
 #[tauri::command]
+pub async fn logs_approve(
+    app: AppHandle,
+    session: String,
+    approval: String,
+) -> Result<PollSummary, ViewerError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let roots = selected(&state)?;
+        state.logs.approve(&session, roots.clone(), &approval, || {
+            validate(&state, &roots)
+        })
+    })
+    .await
+    .map_err(|_| ViewerError::StaleSession)?
+}
+
+#[tauri::command]
 pub async fn logs_close(app: AppHandle, session: String) -> Result<bool, ViewerError> {
     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().logs.close(&session))
         .await

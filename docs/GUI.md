@@ -50,19 +50,44 @@ its limit is shown in coverage. Discovery errors do not silently end an existing
 cursor. **Refresh sources** remains a fresh capture, rather than an incremental
 follow update. Sources are configured destinations, with running-service overrides
 still unverified.
-External desktop files remain unapproved; CLI queries support exact-file approval.
-Full filtered copy/export and desktop approval remain pending.
+
+For a discovered external file, expand **Sources, files and coverage** and choose
+**Review external file**. The native dialog shows its source and path label.
+**Read file** approves that exact canonical file and identity for the current
+viewer session; **Cancel** leaves it unread. Polling pauses during confirmation,
+duplicate clicks are ignored, and focus returns to the coverage summary when
+the file joins the current view. Read limits can defer entries after approval.
+Approving one file does not approve its directory, siblings or replacements.
+
+Grants stay in memory and cover later growth of that file. Closing or refreshing
+the viewer, idle expiry, changing folders or starting a reserved job clears them.
+A file changed during review must be reviewed again. An old confirmation cannot
+approve a replacement session. Sessions allow up to 320 approved paths; Refresh
+sources starts a new session when that limit is reached. Approval labels and log
+contents do not pass through diagnostic command logging. CLI queries continue
+to support exact-file approval. Runtime checks and full filtered copy/export
+remain pending.
 
 ### Development IPC
 
 Development IPC provides `logs_open(selection)`, `logs_query(session, query)`,
-`logs_poll(session)` and `logs_close(session)`. Selection is `"all"`,
+`logs_poll(session)`, `logs_approve(session, approval)` and `logs_close(session)`.
+Selection is `"all"`,
 `{"source":"php-error"}` (with any registered source ID) or
 `{"server":"apache"}` (with a registered server ID). Open returns an
 opaque session ID and the first shared page. Query requires that page's revision;
 poll returns the new revision and count of newly opened discovered files. The
 host runs bounded rediscovery on polls at five-second intervals. File paths come from the saved XAMPP and Work
 Root settings, captured together; these commands accept no read path.
+
+An unapproved file's page coverage can include an opaque `approval` reference.
+It is scoped to the dataset, canonical path and identity and remains stable
+across revisions for an unchanged candidate. `logs_approve` accepts only that
+reference and session ID, rechecks the candidate, records its grant in memory
+and returns a poll summary for querying the updated dataset. It uses the same
+blocking worker, session mutex, root/job checks and byte/handle limits as reads.
+`stale_approval` and `approval_limit` query details are retryable review errors;
+they do not discard existing records or silently approve another candidate.
 
 Only one request uses the viewer at a time, on a blocking worker. Errors carry
 `code` and optional `detail`, including busy, stale session, expired, stale roots,

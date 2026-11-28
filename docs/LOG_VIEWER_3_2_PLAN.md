@@ -15,7 +15,8 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] Automatic bounded discovery of new files during follow implemented
 - [x] Multi-source desktop follow sessions and lifecycle implemented
 - [x] CLI list/show implemented
-- [ ] Desktop external-file approval and full filtered copy/export implemented
+- [x] Desktop exact-file session approval implemented
+- [ ] Full filtered copy/export implemented
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
@@ -36,8 +37,8 @@ Legacy text remains unknown; Toolbox JSON exposes recognized fields only.
 File coverage records scanned bytes, offsets, encoding assumptions and gaps.
 The development CLI exposes `logs list` and `logs show`, using the shared snapshot
 and query implementation. JSON streams every matching retained entry with one
-copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). File export,
-desktop external-file approval and runtime override checks remain pending.
+copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). Full filtered
+copy/export and runtime override checks remain pending.
 Shared snapshots now deduplicate file identities and retain at most 8,000 entries
 or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
 budget and expose per-source/file status, aliases and gaps. Once retention fills,
@@ -141,8 +142,27 @@ as proof that an existing generation ended. A new external sibling still needs
 its own exact approval; approval of another file does not authorize its directory.
 Refresh sources remains an explicit fresh bounded capture, separate from follow.
 
-Desktop external approval IPC, full filtered copy/export and runtime checks
-remain pending. CLI follow remains outside 3.2.
+Desktop external files now expose Review external file in Sources, files and
+coverage. The native confirmation shows the source and scrubbed path label,
+temporarily pauses polling and grants only the exact canonical path/file identity
+for that viewer session. The browser sends an opaque per-dataset reference,
+never a read path. References remain valid across dataset revisions while the
+discovered file is unchanged. The backend rechecks current metadata before
+approval and repeats its opened-handle checks before reading.
+
+Approval updates the existing dataset through bounded discovery; approved
+continuations and growth use the same session grants. Grants are memory-only,
+bounded to 320 paths and replaced when the same path gets a newly approved
+identity. A replacement or sibling needs its own approval. Leaving, Refresh
+sources, expiry, settings changes or a reserved job dispose the grants with the
+session. Stale/unknown references, expired sessions and changes during confirmation
+do not trigger a fresh automatic approval. A changed file must be reviewed again.
+Duplicate clicks are ignored, review-button focus survives follow, and completion
+returns focus to the coverage summary. Approval contents bypass diagnostic
+command logging.
+
+Full filtered copy/export and runtime checks remain pending. CLI follow remains
+outside 3.2.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine

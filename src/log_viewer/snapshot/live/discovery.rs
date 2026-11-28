@@ -133,17 +133,20 @@ impl LiveSnapshot {
         let old = std::mem::take(&mut self.snapshot.coverage.files);
         for item in &plan {
             let identity = item.candidate.identity();
-            let existing = old.iter().find(|report| report.identity == Some(identity));
+            let current = self.cursors.iter().find(|followed| {
+                followed.cursor.identity() == identity
+                    && followed.cursor.path() == item.candidate.path()
+            });
+            let existing = current
+                .map(|followed| &old[followed.report])
+                .or_else(|| old.iter().find(|report| report.identity == Some(identity)));
             let scan = existing.and_then(|report| report.scan.clone()).or_else(|| {
                 self.seen
                     .iter()
                     .find(|(known, _)| *known == identity)
                     .map(|(_, scan)| scan.clone())
             });
-            let active = self.cursors.iter().any(|followed| {
-                followed.cursor.identity() == identity
-                    && followed.cursor.path() == item.candidate.path()
-            });
+            let active = current.is_some();
             let status = if active {
                 existing.map_or(Status::Available, |report| report.status)
             } else if let Err(error) = authorization(roots, &item.candidate, approvals) {
@@ -161,6 +164,7 @@ impl LiveSnapshot {
                 path_label: item.label.clone(),
                 status,
                 following: false,
+                approval: None,
                 scan,
             });
         }

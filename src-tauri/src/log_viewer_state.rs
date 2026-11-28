@@ -9,13 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 use xampp_toolbox::log_viewer::{
-    files::{FileError, HandleBudget, Roots},
+    files::{AuthorizedFile, FileError, HandleBudget, Roots},
     snapshot::{LiveSnapshot, Page, PollSummary, Query, QueryError, Selection},
     sources,
 };
 
 const IDLE: Duration = Duration::from_secs(5 * 60);
 const DISCOVERY: Duration = Duration::from_secs(5);
+const APPROVALS: usize = 320;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SelectedRoots {
@@ -49,6 +50,7 @@ struct Session {
     dataset: LiveSnapshot,
     touched: Instant,
     discovered: Instant,
+    approvals: Vec<AuthorizedFile>,
 }
 
 #[derive(Default)]
@@ -109,6 +111,7 @@ impl Viewer {
                     dataset,
                     touched: Instant::now(),
                     discovered: Instant::now(),
+                    approvals: Vec::new(),
                 });
                 Ok(Opened {
                     session: format!("{id:016x}"),
@@ -175,7 +178,7 @@ impl Viewer {
             }
             result
         })();
-        // Invalid filters/revisions can be retried against the existing dataset.
+        // Invalid queries and stale approvals can be reviewed without losing the dataset.
         if result.is_err() && !matches!(&result, Err(ViewerError::Query(_))) {
             guard.take();
             self.active
@@ -211,7 +214,7 @@ impl Viewer {
             if session.discovered.elapsed() >= DISCOVERY {
                 let result = session
                     .dataset
-                    .poll_with_discovery(&session.roots, &[])
+                    .poll_with_discovery(&session.roots, &session.approvals)
                     .map_err(ViewerError::Query);
                 if result.is_ok() {
                     session.discovered = Instant::now();
@@ -220,9 +223,49 @@ impl Viewer {
             } else {
                 session
                     .dataset
-                    .poll(&session.roots, &[])
+                    .poll(&session.roots, &session.approvals)
                     .map_err(ViewerError::Query)
             }
+        })
+    }
+
+    pub fn approve(
+        &self,
+        id: &str,
+        selected: SelectedRoots,
+        reference: &str,
+        validate: impl Fn() -> Result<(), ViewerError>,
+    ) -> Result<PollSummary, ViewerError> {
+        self.request(id, selected, validate, |session| {
+            let allowed = match session
+                .dataset
+                .snapshot()
+                .approve_external(&session.roots, reference)
+            {
+                Ok(allowed) => allowed,
+                Err(error) => {
+                    session.discovered = Instant::now() - DISCOVERY;
+                    return Err(ViewerError::Query(error));
+                }
+            };
+            if !session
+                .approvals
+                .iter()
+                .any(|old| old.path() == allowed.path())
+                && session.approvals.len() >= APPROVALS
+            {
+                return Err(ViewerError::Query(QueryError::ApprovalLimit));
+            }
+            session.approvals.retain(|old| old.path() != allowed.path());
+            session.approvals.push(allowed);
+            let result = session
+                .dataset
+                .poll_with_discovery(&session.roots, &session.approvals)
+                .map_err(ViewerError::Query);
+            if result.is_ok() {
+                session.discovered = Instant::now();
+            }
+            result
         })
     }
 

@@ -20,8 +20,12 @@ follow; **Copy page** and **Copy selected** copy displayed redacted entries.
 While visible, Follow checks for new files about every five seconds without
 replacing the current dataset. Coverage identifies retired generations and
 capacity limits; later writes to retired files are not observed. Use **Refresh
-sources** for a fresh capture. Desktop external-file
-approval and full filtered copy/export are still pending. See [GUI usage](GUI.md#logs-32-development),
+sources** for a fresh capture. For an external candidate, expand **Sources, files
+and coverage**, choose **Review external file** and confirm **Read file** after
+reviewing its source and path label. This approves only that exact file for the
+current session; replacements and siblings need their own approval. Closing,
+refreshing, expiry or a folder/job change clears grants. Runtime checks and full
+filtered copy/export remain pending. See [GUI usage](GUI.md#logs-32-development),
 [progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
 
 ## Supported installs

@@ -1,16 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
 
 type Entry = { id: string; source: string; aliases: string[]; severity: string; message: string; utc: string | null; time_text: string | null; time_basis: string };
 type Filters = { level: string | { level: string }; time: string | { since: string }; text: string };
 type Query = Filters & { revision: number; source: null; offset: number };
-type FileReport = { aliases: string[]; path_label: string; status: string; following: boolean; scan: null | { gaps: string[]; windows1252_fallback: boolean } };
+type FileReport = { aliases: string[]; path_label: string; status: string; following: boolean; approval?: string; scan: null | { gaps: string[]; windows1252_fallback: boolean } };
 type Page = {
   revision: number; query_time: string; filters: Query; matching_entries: number; next_offset: number | null; entries: Entry[];
   counts: { errors_24h: number; warnings_24h: number; errors_7d: number; warnings_7d: number; unknown_times: number };
   timeline: { utc: string; errors: number; warnings: number; other: number; coverage: string }[]; timeline_clipped: boolean;
   coverage: { sources: { source: string; selected: boolean; status: string; partial: boolean; notes: string[] }[]; files: FileReport[]; retained_entries: number; evicted_entries: number; limits: string[] };
 };
-type Task = "open" | "query" | "poll";
+type Task = "open" | "query" | "poll" | "approve";
 const $ = (id: string) => document.getElementById(id)!;
 const button = (id: string) => $(id) as HTMLButtonElement;
 const field = (id: string) => $(id) as HTMLInputElement;
@@ -26,6 +27,9 @@ export function initLogViewer(host: { back(): void }) {
   let session: string | null = null, queued: Task | null = null;
   let capturedScope = "";
   let displayed: Page | null = null, waiting: Page | null = null;
+  let approvalRequest: FileReport | null = null;
+  let reviewing = false;
+  let approvalNotice = false;
   let applied: Filters = { level: "all", time: "all", text: "" };
   let previous: number[] = [];
   const selected = new Set<string>();
@@ -41,7 +45,7 @@ export function initLogViewer(host: { back(): void }) {
     button("logs-latest").textContent = "Latest entries shown";
   }
   function enqueue(task: Task) {
-    const priority = { poll: 0, query: 1, open: 2 };
+    const priority = { poll: 0, query: 1, approve: 2, open: 3 };
     if (!queued || priority[task] > priority[queued]) queued = task;
     void pump();
   }
@@ -60,17 +64,31 @@ export function initLogViewer(host: { back(): void }) {
     try { applied = readFilters(); }
     catch (error) { generation++; field("logs-follow").checked = false; if (queued === "poll") queued = null; $("logs-status").textContent = `Filters were not applied. ${(error as Error).message}`; return; }
     generation++; offset = 0; previous = []; waiting = null;
+    if (reopen || scope.value !== capturedScope) { approvalRequest = null; approvalNotice = false; $("logs-notice").textContent = ""; }
     enqueue(reopen || scope.value !== capturedScope ? "open" : "query");
   }
   async function pump() {
     if (!active || document.hidden || busy || !queued) return;
     busy = true;
     const task = queued; queued = null;
-    const token = generation, filters = applied, requestedOffset = offset, requestedScope = scope.value;
+    const token = generation, filters = applied, requestedScope = scope.value;
+    let requestedOffset = offset;
     const current = () => active && token === generation;
     let id = session;
     let initial: Page | undefined;
     try {
+      if (task === "approve") {
+        const file = approvalRequest; approvalRequest = null;
+        if (!file?.approval || !id) return;
+        reviewing = true;
+        const accepted = await ask(`Read this external log file for this session?\n\n${file.aliases.map(alias => names[alias] || alias).join(" / ")}\n${file.path_label}\n\nApproval ends when this viewer closes. Replacement files and other files need separate approval.`, { title: "Read external log file?", kind: "info", okLabel: "Read file", cancelLabel: "Cancel" });
+        if (!current() || session !== id) return;
+        if (!accepted) { $("logs-status").textContent = "The external file was not approved."; return; }
+        const approved = await invoke<{ revision: number; catching_up: boolean }>("logs_approve", { session: id, approval: file.approval });
+        if (!current() || session !== id) return;
+        revision = approved.revision; needsPoll = false; requestedOffset = offset = 0; previous = [];
+        if (approvalNotice) { $("logs-notice").textContent = ""; approvalNotice = false; }
+      }
       if (task === "open" || !id) {
         if (id) { session = null; await close(id); }
         if (!current()) return;
@@ -97,18 +115,36 @@ export function initLogViewer(host: { back(): void }) {
         const old = new Map(displayed.entries.map(entry => [entry.id, entry]));
         const changes = page.entries.filter(entry => old.get(entry.id)?.message !== entry.message || old.get(entry.id)?.severity !== entry.severity).length;
         const selection = window.getSelection();
-        const reading = selected.size > 0 || !!(selection?.toString() && selection.anchorNode?.parentElement?.closest("#logs-table-wrap"));
+        const reading = selected.size > 0 || $("logs-sources").contains(document.activeElement) || !!(selection?.toString() && selection.anchorNode?.parentElement?.closest("#logs-table-wrap"));
         if (changes || reading || page.entries.length !== displayed.entries.length) {
           waiting = page;
           button("logs-latest").disabled = false;
           button("logs-latest").textContent = changes ? `${changes}${changes === page.entries.length && page.next_offset !== null ? "+" : ""} new or updated entries — Show latest` : "Updated view available — Show latest";
         } else { render(page, false); }
       } else { render(page, true); }
-      const status = catchingUp ? "Catching up within the read limit. History may have gaps." : field("logs-follow").checked ? "Following. New entries wait until you choose Show latest." : "Follow paused.";
+      if (task === "approve") $("logs-coverage").querySelector("summary")?.focus({ preventScroll: true });
+      const status = task === "approve" ? "File approved for this session. Read limits may defer its entries." : catchingUp ? "Catching up within the read limit. History may have gaps." : field("logs-follow").checked ? "Following. New entries wait until you choose Show latest." : "Follow paused.";
       if ($("logs-status").textContent !== status) $("logs-status").textContent = status;
     } catch (error) {
       if (!current()) return;
       const failure = error as { code?: string; detail?: string };
+      if (task === "approve") {
+        if (failure.code === "query" && failure.detail === "stale_approval") {
+          $("logs-notice").textContent = "The file changed or is no longer available for approval. It was not approved. Review the current file again.";
+          approvalNotice = true;
+          $("logs-coverage").querySelector("summary")?.focus({ preventScroll: true });
+          needsPoll = true; enqueue("query");
+        } else if (failure.code === "query" && failure.detail === "approval_limit") {
+          $("logs-notice").textContent = "This session reached its file approval limit. Refresh sources to start a new session and review the needed files again.";
+          approvalNotice = true;
+        } else if (failure.code === "busy") {
+          $("logs-status").textContent = "Another request or operation is running. Try approving the file again when it finishes.";
+        } else {
+          if (id) void close(id); session = null; clearView(); field("logs-follow").checked = false;
+          $("logs-status").textContent = "The session or view changed during approval. Refresh sources and review the external file again.";
+        }
+        return;
+      }
       if (failure.code === "busy") {
         $("logs-status").textContent = "Another request or operation is running. Retrying shortly; displayed entries may be out of date.";
         window.setTimeout(() => { if (current()) enqueue(task); }, 1000);
@@ -117,13 +153,14 @@ export function initLogViewer(host: { back(): void }) {
       } else if (failure.code === "expired") {
         session = null; offset = 0; previous = [];
         $("logs-notice").textContent = "The idle session expired. This is a fresh bounded snapshot; history during the pause may be missing.";
+        approvalNotice = false;
         enqueue("open");
       } else {
         if (id) void close(id); session = null; clearView(); field("logs-follow").checked = false;
         const messages: Record<string, string> = { stale_roots: "The saved folders changed. Refresh sources to open their logs.", stale_session: "This log session ended. Refresh sources to open a new snapshot.", no_root: "Choose and save an XAMPP folder in Settings first.", file: "The saved folders could not be checked safely. Check their paths and access, then refresh.", query: "The requested view could not be read within its limits. Change the filters or refresh sources." };
         $("logs-status").textContent = messages[failure.code || ""] || "Could not read logs. Refresh sources to try again.";
       }
-    } finally { busy = false; if (active && queued) void pump(); }
+    } finally { if (task === "approve") reviewing = false; busy = false; if (active && queued) void pump(); }
   }
   function render(page: Page, rows: boolean) {
     displayed = page; waiting = null;
@@ -162,7 +199,13 @@ export function initLogViewer(host: { back(): void }) {
       for (const text of source.notes) { const p = document.createElement("p"); p.textContent = text; section.append(p); }
       const list = document.createElement("ul");
       for (const file of page.coverage.files.filter(file => file.aliases.includes(source.source))) {
-        const item = document.createElement("li"); item.textContent = `${file.path_label}: ${label(file.status)}; ${file.following ? "follow active" : "snapshot only"}${file.scan?.gaps.length ? `; gaps: ${file.scan.gaps.map(label).join(", ")}` : ""}${file.scan?.windows1252_fallback ? "; Windows-1252 fallback used" : ""}`; list.append(item);
+        const item = document.createElement("li"); item.textContent = `${file.path_label}: ${label(file.status)}; ${file.following ? "follow active" : "snapshot only"}${file.scan?.gaps.length ? `; gaps: ${file.scan.gaps.map(label).join(", ")}` : ""}${file.scan?.windows1252_fallback ? "; Windows-1252 fallback used" : ""}`;
+        if (file.status === "approval_required" && file.approval) {
+          const approve = document.createElement("button"); approve.type = "button"; approve.className = "secondary logs-approve"; approve.textContent = "Review external file";
+          approve.setAttribute("aria-label", `Review external file: ${file.path_label}`);
+          approve.addEventListener("click", () => { if (reviewing || queued === "approve") return; approvalRequest = file; enqueue("approve"); }); item.append(" ", approve);
+        }
+        list.append(item);
       }
       section.append(list); $("logs-sources").append(section);
     }
@@ -192,8 +235,8 @@ export function initLogViewer(host: { back(): void }) {
       active = true; generation++; scope.value = server && servers[server] ? `server:${server}` : "all";
       select("logs-level").value = "all"; select("logs-time").value = "all"; field("logs-text").value = ""; field("logs-since").value = ""; $("logs-since-wrap").hidden = true;
       applied = { level: "all", time: "all", text: "" }; offset = 0; previous = []; needsPoll = false; field("logs-follow").checked = true;
-      clearView(); $("logs-notice").textContent = ""; document.title = "Logs — XAMPP Toolbox"; $("logs-title").focus(); enqueue("open");
+      clearView(); approvalNotice = false; $("logs-notice").textContent = ""; document.title = "Logs — XAMPP Toolbox"; $("logs-title").focus(); enqueue("open");
     },
-    leave() { active = false; generation++; queued = null; if (session) void close(session); session = null; clearView(); },
+    leave() { active = false; generation++; queued = null; approvalRequest = null; if (session) void close(session); session = null; clearView(); },
   };
 }

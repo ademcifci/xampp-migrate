@@ -41,6 +41,286 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn approving_a_discovered_file_preserves_the_session_and_expires_on_replacement() {
+    use std::io::Write;
+    let fixture = Fixture::new();
+    let viewer = Viewer::default();
+    let path = fixture.0.join("external.log");
+    std::fs::write(
+        &path,
+        "[28-Nov-2026 12:00:00 UTC] PHP Warning: approved original\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.0.join("install/php/php.ini"),
+        format!("log_errors=On\nerror_log=\"{}\"\n", path.display()),
+    )
+    .unwrap();
+    let opened = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    assert!(opened.page.entries.is_empty());
+    let reference = opened
+        .page
+        .coverage
+        .files
+        .iter()
+        .find_map(|file| file.approval.clone())
+        .unwrap();
+    let approved = viewer
+        .approve(&opened.session, fixture.selected(), &reference, || Ok(()))
+        .unwrap();
+    assert_eq!(approved.discovered_files, 1);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"[28-Nov-2026 12:01:00 UTC] PHP Warning: later approved growth\n")
+        .unwrap();
+    let poll = viewer
+        .poll(&opened.session, fixture.selected(), || Ok(()))
+        .unwrap();
+    let page = viewer
+        .query(
+            &opened.session,
+            fixture.selected(),
+            Query::new(poll.revision),
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.matching_entries, 2);
+    std::fs::rename(&path, path.with_extension("old")).unwrap();
+    std::fs::write(
+        &path,
+        "[28-Nov-2026 12:00:00 UTC] PHP Warning: replacement private\n",
+    )
+    .unwrap();
+    viewer.lock().unwrap().as_mut().unwrap().discovered = Instant::now() - DISCOVERY;
+    let poll = viewer
+        .poll(&opened.session, fixture.selected(), || Ok(()))
+        .unwrap();
+    let page = viewer
+        .query(
+            &opened.session,
+            fixture.selected(),
+            Query::new(poll.revision),
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.matching_entries, 2);
+    let references: Vec<_> = page
+        .coverage
+        .files
+        .iter()
+        .filter_map(|file| file.approval.as_ref())
+        .collect();
+    assert_eq!(references.len(), 1);
+    assert_ne!(references[0], &reference);
+    assert_eq!(
+        viewer
+            .approve(&opened.session, fixture.selected(), &reference, || Ok(()))
+            .unwrap_err(),
+        ViewerError::Query(QueryError::StaleApproval)
+    );
+    let poll = viewer
+        .approve(
+            &opened.session,
+            fixture.selected(),
+            references[0],
+            || Ok(()),
+        )
+        .unwrap();
+    let page = viewer
+        .query(
+            &opened.session,
+            fixture.selected(),
+            Query::new(poll.revision),
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page.matching_entries, 3);
+    assert!(page
+        .coverage
+        .files
+        .iter()
+        .all(|file| file.approval.is_none()));
+    assert_eq!(viewer.lock().unwrap().as_ref().unwrap().approvals.len(), 1);
+    viewer.close(&opened.session);
+    let fresh = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    assert_eq!(fresh.page.matching_entries, 0);
+    assert!(fresh
+        .page
+        .coverage
+        .files
+        .iter()
+        .any(|file| file.approval.is_some()));
+}
+
+#[test]
+fn replacement_while_reviewing_an_unapproved_file_is_rejected_without_reading() {
+    let fixture = Fixture::new();
+    let viewer = Viewer::default();
+    let path = fixture.0.join("external.log");
+    std::fs::write(&path, "[28-Nov-2026 12:00:00 UTC] PHP Warning: first\n").unwrap();
+    std::fs::write(
+        fixture.0.join("install/php/php.ini"),
+        format!("log_errors=On\nerror_log=\"{}\"\n", path.display()),
+    )
+    .unwrap();
+    let opened = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    let reference = opened
+        .page
+        .coverage
+        .files
+        .iter()
+        .find_map(|file| file.approval.clone())
+        .unwrap();
+    std::fs::rename(&path, path.with_extension("old")).unwrap();
+    std::fs::write(&path, "[28-Nov-2026 12:00:00 UTC] PHP Warning: changed\n").unwrap();
+    assert_eq!(
+        viewer
+            .approve(&opened.session, fixture.selected(), &reference, || Ok(()))
+            .unwrap_err(),
+        ViewerError::Query(QueryError::StaleApproval)
+    );
+    assert!(viewer
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .approvals
+        .is_empty());
+    let poll = viewer
+        .poll(&opened.session, fixture.selected(), || Ok(()))
+        .unwrap();
+    let page = viewer
+        .query(
+            &opened.session,
+            fixture.selected(),
+            Query::new(poll.revision),
+            || Ok(()),
+        )
+        .unwrap();
+    assert!(page.entries.is_empty());
+    assert_ne!(
+        page.coverage
+            .files
+            .iter()
+            .find_map(|file| file.approval.as_ref())
+            .unwrap(),
+        &reference
+    );
+}
+
+#[test]
+fn approval_limits_and_expired_or_changed_sessions_do_not_read_a_pending_file() {
+    use xampp_toolbox::log_viewer::files::Candidate;
+    let fixture = Fixture::new();
+    let viewer = Viewer::default();
+    let path = fixture.0.join("external.log");
+    std::fs::write(
+        &path,
+        "[28-Nov-2026 12:00:00 UTC] PHP Warning: pending private\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.0.join("install/php/php.ini"),
+        format!("log_errors=On\nerror_log=\"{}\"\n", path.display()),
+    )
+    .unwrap();
+    let opened = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    let reference = opened
+        .page
+        .coverage
+        .files
+        .iter()
+        .find_map(|file| file.approval.clone())
+        .unwrap();
+    {
+        let mut guard = viewer.lock().unwrap();
+        let session = guard.as_mut().unwrap();
+        for index in 0..APPROVALS {
+            let dummy = fixture.0.join(format!("allowed-{index}.log"));
+            std::fs::write(&dummy, "").unwrap();
+            session.approvals.push(AuthorizedFile::approve_external(
+                &Candidate::inspect(&dummy).unwrap(),
+            ));
+        }
+    }
+    assert_eq!(
+        viewer
+            .approve(&opened.session, fixture.selected(), &reference, || Ok(()))
+            .unwrap_err(),
+        ViewerError::Query(QueryError::ApprovalLimit)
+    );
+    assert_eq!(
+        viewer.lock().unwrap().as_ref().unwrap().approvals.len(),
+        APPROVALS
+    );
+    assert_eq!(
+        viewer
+            .query(
+                &opened.session,
+                fixture.selected(),
+                Query::new(opened.page.revision),
+                || Ok(())
+            )
+            .unwrap()
+            .matching_entries,
+        0
+    );
+    viewer.close(&opened.session);
+    let fresh = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    assert_eq!(
+        viewer
+            .approve(&fresh.session, fixture.selected(), &reference, || Ok(()))
+            .unwrap_err(),
+        ViewerError::Query(QueryError::StaleApproval)
+    );
+    let fresh_ref = fresh
+        .page
+        .coverage
+        .files
+        .iter()
+        .find_map(|file| file.approval.as_ref())
+        .unwrap();
+    let mut changed = fixture.selected();
+    changed.work.push("different");
+    assert_eq!(
+        viewer
+            .approve(&fresh.session, changed, fresh_ref, || Ok(()))
+            .unwrap_err(),
+        ViewerError::StaleRoots
+    );
+    let fresh = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    let fresh_ref = fresh
+        .page
+        .coverage
+        .files
+        .iter()
+        .find_map(|file| file.approval.as_ref())
+        .unwrap();
+    viewer.lock().unwrap().as_mut().unwrap().touched = Instant::now() - IDLE;
+    assert_eq!(
+        viewer
+            .approve(&fresh.session, fixture.selected(), fresh_ref, || Ok(()))
+            .unwrap_err(),
+        ViewerError::Expired
+    );
+    assert!(viewer.lock().unwrap().is_none());
+}
+
+#[test]
 fn periodic_discovery_joins_new_files_without_replacing_the_desktop_session() {
     let fixture = Fixture::new();
     let viewer = Viewer::default();
