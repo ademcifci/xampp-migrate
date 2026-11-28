@@ -274,11 +274,26 @@ impl Snapshot {
                         report.status = Status::Unresolved;
                     } else {
                         attempts += 1;
-                        match reader::scan_file(
+                        let formats: Vec<_> = catalog
+                            .iter()
+                            .filter(|source| {
+                                source.files.iter().any(|file| {
+                                    file.candidate.as_ref().is_some_and(|candidate| {
+                                        candidate.identity() == allowed.identity()
+                                    })
+                                })
+                            })
+                            .map(|source| source.id)
+                            .collect();
+                        match reader::scan_sources(
                             &allowed,
                             item.source,
+                            &formats,
                             INPUT_BYTES - snapshot.coverage.input_bytes,
-                            |entry| snapshot.retain(entry),
+                            |mut entry| {
+                                entry.aliases = report.aliases.clone();
+                                snapshot.retain(entry);
+                            },
                         ) {
                             Ok(scan) => {
                                 snapshot.coverage.scanned_files += 1;
@@ -408,16 +423,9 @@ impl Snapshot {
         }
         let text = request.text.to_lowercase();
         let scope = |entry: &&Entry| {
-            let source_matches = request.source.is_none_or(|source| {
-                entry.source == source
-                    || self.coverage.files.iter().any(|file| {
-                        file.aliases.contains(&source)
-                            && file
-                                .scan
-                                .as_ref()
-                                .is_some_and(|scan| scan.generation == entry.generation)
-                    })
-            });
+            let source_matches = request
+                .source
+                .is_none_or(|source| entry.aliases.contains(&source));
             source_matches && entry.message.to_lowercase().contains(&text)
         };
         let scoped: Vec<_> = self.entries.iter().filter(scope).collect();
@@ -518,7 +526,8 @@ impl Snapshot {
 }
 
 fn payload_size(entry: &Entry) -> usize {
-    entry.id.capacity()
+    entry.aliases.capacity() * std::mem::size_of::<SourceId>()
+        + entry.id.capacity()
         + entry.generation.capacity()
         + entry.message.capacity()
         + entry.time_text.as_ref().map_or(0, String::capacity)

@@ -102,6 +102,15 @@ fn only_explicit_offsets_and_utc_labels_produce_instants() {
     assert_eq!(named.time_basis, TimeBasis::LocalUnresolved);
     assert!(named.time_text.unwrap().contains("Australia/Sydney"));
     assert!(named.utc.is_none());
+    let numeric = header(
+        SourceId::PhpError,
+        "[28-Nov-2026 12:00:00 +1100] PHP Warning: example",
+    )
+    .unwrap();
+    assert_eq!(
+        numeric.utc.unwrap().to_rfc3339(),
+        "2026-11-28T01:00:00+00:00"
+    );
 }
 
 #[test]

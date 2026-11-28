@@ -111,6 +111,7 @@ fn entry(index: usize, utc: Option<DateTime<Utc>>, severity: Severity, message: 
     Entry {
         id: format!("entry-{index:05}"),
         source: SourceId::Toolbox,
+        aliases: vec![SourceId::Toolbox],
         generation: "generation".into(),
         byte_offset: index as u64,
         severity,
@@ -391,4 +392,41 @@ fn aggregate_input_budget_is_shared_across_files() {
         .files
         .iter()
         .any(|file| file.scan.is_none()));
+}
+
+#[test]
+fn shared_files_use_known_alias_formats_without_exposing_raw_toolbox_fields() {
+    let f = Fixture::new();
+    let raw = "[28-Nov-2026 12:00:00 UTC] PHP Warning: shared PHP fixture\n{\"time\":\"2026-11-28T12:00:00Z\",\"event\":\"job_failed\",\"message\":\"safe JSON message\",\"unknown\":\"private-unknown-field\"}\n{\"unknown\":\"private-malformed-record\"}\n";
+    let _ = f.apache(raw, "", true);
+    std::fs::create_dir_all(f.0.join("work/logs")).unwrap();
+    std::fs::hard_link(
+        f.0.join("install/apache/logs/error.log"),
+        f.0.join("work/logs/session-20261128T010203.000Z-12.jsonl"),
+    )
+    .unwrap();
+    let roots = f.roots();
+    let catalog = sources::discover(&roots);
+    for selection in [Selection::All, Selection::Source(SourceId::PhpError)] {
+        let snapshot = Snapshot::capture(&roots, &catalog, selection, &[]);
+        let page = snapshot
+            .query(&roots, &Query::new(snapshot.revision()))
+            .unwrap();
+        assert_eq!(snapshot.coverage.scanned_files, 1);
+        assert_eq!(page.entries.len(), 3);
+        assert!(page
+            .entries
+            .iter()
+            .any(|entry| entry.severity == Severity::Warning
+                && entry.message.contains("shared PHP fixture")));
+        assert!(
+            page.entries
+                .iter()
+                .any(|entry| entry.severity == Severity::Error
+                    && entry.message == "safe JSON message")
+        );
+        let json = serde_json::to_string(&page).unwrap();
+        assert!(!json.contains("private-unknown-field"));
+        assert!(!json.contains("private-malformed-record"));
+    }
 }

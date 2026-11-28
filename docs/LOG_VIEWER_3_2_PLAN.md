@@ -9,7 +9,8 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [ ] Service/runtime override checks and remaining trust qualification completed
 - [x] Bounded single-file snapshot reader and record parsing implemented
 - [x] Shared snapshot dataset, queries, counts and timeline implemented
-- [ ] Follow sessions and rotation/rewrite handling implemented
+- [x] Per-file follow cursor, append, rotation and rewrite handling implemented
+- [ ] Multi-source desktop follow sessions and lifecycle implemented
 - [x] CLI list/show implemented
 - [ ] Desktop GUI and IPC implemented
 - [ ] Local gate and release build completed
@@ -45,7 +46,24 @@ text filters. Pages carry a revision and fixed backend query time and stay below
 Counts use retained records, source/text filters and their own 24-hour/seven-day
 windows; future and unresolved times are excluded. The UTC timeline uses active
 entry filters, distinguishes unobserved hours and clips spans to 168 hours with
-an explicit flag. Historical completeness is never inferred. Follow is pending.
+an explicit flag. Historical completeness is never inferred.
+
+The per-file follow cursor now retains decoder and logical-record state across
+polls, reads append growth by offset, and emits Append/Replace deltas so late
+stack continuations update the same entry. A bounded overlap sample detects
+copy-truncate/same-size rewrites; rotated handles drain before the replacement
+opens from the beginning with a new generation ID. Missing/reappearing paths,
+split BOMs, catch-up budgets, closed-generation gaps and external approval expiry
+are covered by fixtures. Shared files use their known alias formats for parsing
+while retaining one primary identity; Toolbox fields stay whitelisted even when
+the same file is also an Apache/PHP source. Entries retain their aliases across
+generation changes.
+
+This is a library cursor, not a desktop follow session. The session layer still
+needs one active viewer, discovery of new dated files, 16-cursor/32-total-handle
+limits (including transient path checks), shared 2 MiB pending-state accounting,
+idle expiry, serialized polls and root/page/visibility lifecycle. Cursor dropping
+closes its handle; no automatic polling or CLI follow has been introduced.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine

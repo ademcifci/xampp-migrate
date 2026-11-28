@@ -30,6 +30,7 @@ pub enum TimeBasis {
 pub struct Entry {
     pub id: String,
     pub source: SourceId,
+    pub aliases: Vec<SourceId>,
     pub generation: String,
     pub byte_offset: u64,
     pub severity: Severity,
@@ -41,6 +42,7 @@ pub struct Entry {
     pub incomplete: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Header {
     pub severity: Severity,
     pub time_text: Option<String>,
@@ -68,7 +70,8 @@ impl Header {
         }
         let fixed = DateTime::parse_from_rfc3339(stamp)
             .ok()
-            .or_else(|| DateTime::parse_from_str(stamp, "%d/%b/%Y:%H:%M:%S %z").ok());
+            .or_else(|| DateTime::parse_from_str(stamp, "%d/%b/%Y:%H:%M:%S %z").ok())
+            .or_else(|| DateTime::parse_from_str(stamp, "%d-%b-%Y %H:%M:%S %z").ok());
         if let Some(time) = fixed {
             header.utc = Some(time.with_timezone(&Utc));
             header.time_basis = if stamp.ends_with('Z') {
@@ -89,7 +92,7 @@ impl Header {
                     let (date, zone) = stamp.rsplit_once(' ')?;
                     if !zone
                         .chars()
-                        .all(|ch| ch.is_ascii_alphabetic() || matches!(ch, '/' | '_' | '+' | '-'))
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '_' | '+' | '-'))
                     {
                         return None;
                     }
@@ -128,6 +131,7 @@ impl Header {
         Entry {
             id: format!("{}:{generation}:{byte_offset}", source.as_str()),
             source,
+            aliases: vec![source],
             generation: generation.to_owned(),
             byte_offset,
             severity: self.severity,

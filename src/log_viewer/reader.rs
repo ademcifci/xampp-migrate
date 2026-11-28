@@ -7,6 +7,9 @@ use super::{
 use serde::Serialize;
 use std::io::{Read, Seek, SeekFrom};
 
+mod follow;
+pub use follow::{Cursor, Delta, Poll};
+
 pub const TAIL_BYTES: u64 = 2 * 1024 * 1024;
 const CHUNK_BYTES: usize = 16 * 1024;
 const LINE_BYTES: usize = 16 * 1024;
@@ -32,6 +35,8 @@ pub enum Gap {
     DecodeError,
     ReadError,
     ChangedDuringRead,
+    GenerationBoundary,
+    Rewritten,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +71,49 @@ pub fn scan_file(
     input_budget: u64,
     mut emit: impl FnMut(Entry),
 ) -> Result<FileCoverage, FileError> {
+    scan_sources(authorized, source, &[source], input_budget, &mut emit)
+}
+
+pub fn scan_sources(
+    authorized: &AuthorizedFile,
+    source: SourceId,
+    formats: &[SourceId],
+    input_budget: u64,
+    mut emit: impl FnMut(Entry),
+) -> Result<FileCoverage, FileError> {
+    let mut opened = open_stream(
+        authorized,
+        source,
+        formats,
+        input_budget,
+        true,
+        0,
+        &mut emit,
+    )?;
+    opened
+        .stream
+        .finish(&mut |entry| count_entry(&mut opened.coverage, entry, &mut emit));
+    Ok(opened.coverage)
+}
+
+struct Opened {
+    file: std::fs::File,
+    stream: Stream,
+    coverage: FileCoverage,
+}
+
+fn open_stream(
+    authorized: &AuthorizedFile,
+    source: SourceId,
+    formats: &[SourceId],
+    input_budget: u64,
+    tail: bool,
+    epoch: u64,
+    emit: &mut impl FnMut(Entry),
+) -> Result<Opened, FileError> {
+    if formats.len() > SourceId::ALL.len() {
+        return Err(FileError::Unsupported);
+    }
     let mut file = authorized.open()?;
     let meta = file.metadata().map_err(|_| FileError::Unreadable)?;
     let size = meta.len();
@@ -83,13 +131,21 @@ pub fn scan_file(
         (Encoding::Utf8OrWindows1252, 0)
     };
     let allowance = input_budget.saturating_sub(probe as u64).min(TAIL_BYTES);
-    let mut start = size.saturating_sub(allowance).max(bom);
+    let mut start = if tail {
+        size.saturating_sub(allowance).max(bom)
+    } else {
+        bom
+    };
     if matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be) && start % 2 != 0 {
         start += 1;
     }
     let mut coverage = FileCoverage {
         source,
-        generation: authorized.identity().key(),
+        generation: if epoch == 0 {
+            authorized.identity().key()
+        } else {
+            format!("{}-{epoch}", authorized.identity().key())
+        },
         size_at_open: size,
         start_offset: start,
         bytes_scanned: probe as u64,
@@ -101,7 +157,7 @@ pub fn scan_file(
         windows1252_fallback: false,
         gaps: Vec::new(),
     };
-    if size.saturating_sub(bom) > TAIL_BYTES {
+    if tail && size.saturating_sub(bom) > TAIL_BYTES {
         coverage.gap(Gap::TailLimit);
     }
     if input_budget.saturating_sub(probe as u64) < size.saturating_sub(bom).min(TAIL_BYTES) {
@@ -119,8 +175,14 @@ pub fn scan_file(
         start,
         start > bom,
     );
+    for format in formats {
+        if !stream.formats.contains(format) {
+            stream.formats.push(*format);
+        }
+    }
+    stream.seek_header = start > bom && stream.formats.iter().any(|source| structured(*source));
     let mut buffer = [0u8; CHUNK_BYTES];
-    let mut remaining = size.saturating_sub(start);
+    let mut remaining = size.saturating_sub(start).min(allowance);
     while remaining > 0 {
         let wanted = remaining.min(CHUNK_BYTES as u64) as usize;
         match file.read(&mut buffer[..wanted]) {
@@ -132,7 +194,7 @@ pub fn scan_file(
                 coverage.bytes_scanned += count as u64;
                 remaining -= count as u64;
                 stream.feed(&buffer[..count], &mut |entry| {
-                    count_entry(&mut coverage, entry, &mut emit)
+                    count_entry(&mut coverage, entry, emit)
                 });
             }
             Err(_) => {
@@ -141,7 +203,6 @@ pub fn scan_file(
             }
         }
     }
-    stream.finish(&mut |entry| count_entry(&mut coverage, entry, &mut emit));
     coverage.windows1252_fallback = stream.windows1252;
     if stream.decode_error {
         coverage.gap(Gap::DecodeError);
@@ -153,7 +214,11 @@ pub fn scan_file(
         Err(_) => coverage.gap(Gap::ReadError),
         _ => {}
     }
-    Ok(coverage)
+    Ok(Opened {
+        file,
+        stream,
+        coverage,
+    })
 }
 
 fn count_entry(coverage: &mut FileCoverage, entry: Entry, emit: &mut impl FnMut(Entry)) {
@@ -173,6 +238,7 @@ fn count_entry(coverage: &mut FileCoverage, entry: Entry, emit: &mut impl FnMut(
 }
 
 struct Pending {
+    format: SourceId,
     header: Header,
     offset: u64,
     raw: String,
@@ -182,6 +248,7 @@ struct Pending {
 
 struct Stream {
     source: SourceId,
+    formats: Vec<SourceId>,
     generation: String,
     encoding: Encoding,
     offset: u64,
@@ -194,6 +261,7 @@ struct Stream {
     pending: Option<Pending>,
     windows1252: bool,
     decode_error: bool,
+    overlap: Vec<u8>,
 }
 
 impl Stream {
@@ -206,6 +274,7 @@ impl Stream {
     ) -> Self {
         Self {
             source,
+            formats: vec![source],
             generation,
             encoding,
             offset,
@@ -218,10 +287,19 @@ impl Stream {
             pending: None,
             windows1252: false,
             decode_error: false,
+            overlap: Vec::new(),
         }
     }
 
     fn feed(&mut self, bytes: &[u8], emit: &mut impl FnMut(Entry)) {
+        if bytes.len() >= 256 {
+            self.overlap.clear();
+            self.overlap.extend_from_slice(&bytes[bytes.len() - 256..]);
+        } else {
+            let discard = (self.overlap.len() + bytes.len()).saturating_sub(256);
+            self.overlap.drain(..discard);
+            self.overlap.extend_from_slice(bytes);
+        }
         for byte in bytes {
             self.offset += 1;
             if !self.oversized && !self.discard_line {
@@ -311,14 +389,23 @@ impl Stream {
             return;
         }
         let plain = records::plain_text(raw);
-        let header = records::header(self.source, &plain);
-        if self.seek_header && header.is_none() {
+        let parsed = self
+            .formats
+            .iter()
+            .find_map(|format| records::header(*format, &plain).map(|header| (*format, header)));
+        let recognized = parsed.is_some();
+        if self.seek_header && !recognized {
             return;
         }
-        if header.is_some() {
+        if recognized {
             self.seek_header = false;
         }
-        if header.is_none() && records::continuation(self.source, &plain) {
+        if !recognized
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| records::continuation(pending.format, &plain))
+        {
             if let Some(pending) = &mut self.pending {
                 pending.continuations += 1;
                 if pending.continuations > CONTINUATIONS
@@ -335,12 +422,13 @@ impl Stream {
             }
         }
         self.flush(false, emit);
-        let mut header = header.unwrap_or_else(Header::unknown);
-        let unsupported_json = self.source == SourceId::Toolbox && header.display.is_none();
+        let (format, mut header) = parsed.unwrap_or_else(|| (self.source, Header::unknown()));
+        let unsupported_json = !recognized && self.formats.contains(&SourceId::Toolbox);
         if unsupported_json {
             header.display = Some("[Unrecognized Toolbox record omitted]".into());
         }
         self.pending = Some(Pending {
+            format,
             header,
             offset: self.line_start,
             raw: if unsupported_json {
@@ -359,6 +447,7 @@ impl Stream {
             pending.raw.clear();
         } else {
             self.pending = Some(Pending {
+                format: self.source,
                 header: Header::unknown(),
                 offset: self.line_start,
                 raw: String::new(),
@@ -366,19 +455,21 @@ impl Stream {
                 omitted: true,
             });
         }
-        self.seek_header = structured(self.source);
+        self.seek_header = self.formats.iter().any(|source| structured(*source));
     }
 
     fn flush(&mut self, incomplete: bool, emit: &mut impl FnMut(Entry)) {
         if let Some(pending) = self.pending.take() {
-            emit(pending.header.entry(
+            let mut entry = pending.header.entry(
                 self.source,
                 &self.generation,
                 pending.offset,
                 &pending.raw,
                 pending.omitted,
                 incomplete,
-            ));
+            );
+            entry.aliases = self.formats.clone();
+            emit(entry);
         }
     }
 
@@ -388,6 +479,24 @@ impl Stream {
             self.omit_line();
         }
         self.flush(incomplete, emit);
+    }
+
+    fn preview(&self) -> Option<Entry> {
+        if !self.line.is_empty() || self.oversized || self.wide_first.is_some() || self.discard_line
+        {
+            return None;
+        }
+        let pending = self.pending.as_ref()?;
+        let mut entry = pending.header.clone().entry(
+            self.source,
+            &self.generation,
+            pending.offset,
+            &pending.raw,
+            pending.omitted,
+            false,
+        );
+        entry.aliases = self.formats.clone();
+        Some(entry)
     }
 }
 
