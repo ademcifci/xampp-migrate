@@ -1,6 +1,6 @@
 # Production readiness audit, pass 42
 
-**Status: source reviewed, canonical gate and Windows VM qualification pending.**
+**Status: source reviewed and canonical release gate passed; Windows VM qualification pending.**
 
 The review covers XAMPP Toolbox 3.1.0 on `feature/v3-components` after `9e36f39`, which recorded the 3.0.0 release built from `ed6a00c`. It covers the Servers inventory, single and batch controls, desktop job and refresh behavior, CLI results, and the shared Windows inventory, process and install registry changes. The review applied the repository's accepted risks. No reviewer started or stopped a service or wrote to `D:\xampp`. [Repository instructions](../AGENTS.md) · [Accepted risks](ACCEPTED-RISKS.md) · [Servers plan](SERVERS_AND_MAILPIT_PLAN.md)
 
@@ -28,6 +28,8 @@ Related source and focused regression cases. [Windows TCP inventory](../src/modu
 
 ## Verification and release qualification
 
-The implementation teams reported passing fake action, detached Tomcat, Windows TCP inventory and focused UI checks during development. A native smoke run on a scratch, vendor-only Tomcat installation verified an owned HTTP 200 response, a new PID after Restart, and clean Stop with the test PIDs and ports gone. The full gate and installer hashes must be recorded against the clean commit used for the canonical release build. The 3.0.0 Windows VM qualification also remains outstanding.
+The canonical release script completed with exit 0 from clean source commit `83f4b643315f4476b92cae8d3cadfc2a1e63f74c`. It passed 1,539 library tests (17 ignored), workspace integration and GUI tests, Clippy, the UI build, dependency checks, packaging regression and the full Playwright smoke. The first attempt stopped on an obsolete chooser-count assertion; the reviewed correction preceded the successful full retry. Logs are `.local-work/servers31-release.log` and `.local-work/servers31-release-retry.log`.
+
+The build regenerated `release-hashes.json` with `dirty: false` and `msi_payload_matches_exe: true`. All five recorded release artifact hashes were independently recomputed and matched; the release GUI hash also matched `target/release/xampp-toolbox-gui.exe`. The build records its setup's embedded MSI input hash as equal to the standalone MSI; this verification did not independently extract the setup. Release status was CURRENT before this documentation update. A native smoke run on a scratch, vendor-only Tomcat installation verified an owned HTTP 200 response, a new PID after Restart, and clean Stop with the test PIDs and ports gone. The 3.0.0 Windows VM qualification also remains outstanding.
 
 On a clean Windows VM, install the canonical MSI and exercise standard-user and elevated views, real Apache and MariaDB service transitions, custom local ports, standalone MariaDB shutdown with authentication, Mailpit's real Task Scheduler path and Local Service permissions, and Tomcat detached start, clean restart, exit and rediscovery after closing Toolbox. Confirm that external service changes appear on refresh and that foreign listeners and manually launched JVMs do not become controls for a different install. [Release build procedure](../README.md#release-build-procedure-required)
