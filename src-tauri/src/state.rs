@@ -131,6 +131,7 @@ impl Default for AppSettings {
 }
 
 pub struct AppState {
+    pub logs: Arc<crate::log_viewer_state::Viewer>,
     pub settings: Mutex<AppSettings>,
     /// In-memory only: never written to disk, gone when the app closes.
     pub authorization: Mutex<Option<xampp_toolbox::cutover_wizard::ProductionAuthorization>>,

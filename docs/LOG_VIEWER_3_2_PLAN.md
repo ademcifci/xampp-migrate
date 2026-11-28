@@ -10,6 +10,7 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] Bounded single-file snapshot reader and record parsing implemented
 - [x] Shared snapshot dataset, queries, counts and timeline implemented
 - [x] Per-file follow cursor, append, rotation and rewrite handling implemented
+- [x] Desktop session host and open/query/poll/close IPC implemented
 - [ ] Multi-source desktop follow sessions and lifecycle implemented
 - [x] CLI list/show implemented
 - [ ] Desktop GUI and IPC implemented
@@ -78,10 +79,28 @@ pages, counts and timeline still agree. Rotation gaps survive in bounded file
 reports. A poll with different roots releases the retained handles and rejects
 the request.
 
-This is a library dataset, not a desktop follow session. The desktop host still
-needs one active viewer, discovery of new dated files, idle expiry, serialized
-blocking requests and root/page/visibility lifecycle. Dropping the dataset closes
-its handles; no automatic polling or CLI follow has been introduced.
+The desktop now owns one active dataset behind a dedicated request mutex.
+`logs_open`, `logs_query`, `logs_poll` and `logs_close` run on blocking workers;
+overlapping requests return typed Busy errors. Sessions bind both selected
+folders, captured together from settings, and use opaque IDs. Requests validate
+the current job and settings before and after work. A stale close cannot dispose
+a newer session. Closing cancels the session and waits for the bounded request
+to return before releasing its handles; canceled results are discarded. Reserved
+jobs cancel and drain the viewer before running their prelude or mutation, with
+the job mutex released before waiting. Reads never reserve the mutation job slot.
+Folder changes also invalidate the viewer. Poisoned viewer state is discarded.
+
+Sessions expire after five minutes without a successful request. Every request
+checks expiry, and a weak-reference cleanup worker releases unused sessions
+within the next five-second sweep even when no more requests arrive. Expired
+requests return a typed error and require a fresh bounded capture. Error details
+contain static codes rather than log contents or raw paths. Directory rechecks,
+discovery and capture use the same handle budget as the retained cursors.
+
+The Logs screen, page/visibility lifecycle, new dated-file discovery, external
+approval IPC and file export remain pending. No automatic frontend polling or
+CLI follow has been introduced. The overall desktop-follow checkbox remains
+open until those pieces are connected and checked.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning
 and other recognized statuses to info. Known Toolbox event classes determine

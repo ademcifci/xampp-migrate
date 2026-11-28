@@ -10,6 +10,29 @@ Choose **Servers** from the mode chooser or a component page. It shows the selec
 
 Service and scheduled-task actions require administrator rights; the screen offers **Restart as administrator** when needed. A Control Panel MariaDB can be stopped cleanly with its root password when required; the password is held only for the action and is not saved. Control Panel Apache must be stopped there if it is not a service. A manually started Tomcat that cannot be verified must also be stopped in its own controls. Mercury and FileZilla have no Start action here; use the other-components page for their existing controls and FileZilla guide. Update links open the relevant component page. The later log viewer and PHP settings are not part of 3.1. See [operator notes](OPERATOR.md#servers).
 
+## Logs backend (3.2 development)
+
+The desktop session host is implemented; the Logs screen is not exposed yet.
+Development IPC provides `logs_open(selection)`, `logs_query(session, query)`,
+`logs_poll(session)` and `logs_close(session)`. Selection is `"all"` or
+`{"source":"php-error"}` (with any registered source ID). Open returns an
+opaque session ID and the first shared page. Query requires that page's revision;
+poll returns the new revision. File paths come from the saved XAMPP and Work
+Root settings, captured together; these commands accept no read path.
+
+Only one request uses the viewer at a time, on a blocking worker. Errors carry
+`code` and optional `detail`, including busy, stale session, expired, stale roots,
+file status and query errors. Stale revisions can be retried without reopening
+the session. Replacing or closing a viewer releases its handles; a stale close
+cannot close its replacement. Sessions expire after five idle minutes (with a
+five-second cleanup sweep). Reserved jobs and folder changes invalidate the
+viewer, and reads do not occupy the mutation job slot.
+
+Frontend navigation, visibility/pause handling, new dated-file discovery,
+external-file approval IPC and export are still pending. The existing 3.1
+installers do not include this development work. See [the implementation
+plan](LOG_VIEWER_3_2_PLAN.md) for remaining work and limits.
+
 ## Prerequisites
 
 - Windows 10/11

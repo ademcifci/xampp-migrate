@@ -5,6 +5,8 @@ mod elevated_launch;
 mod extra_components_commands;
 mod filezilla_commands;
 mod https_commands;
+mod log_viewer_commands;
+mod log_viewer_state;
 mod mailpit_commands;
 mod mariadb_update_commands;
 mod php_update_commands;
@@ -44,6 +46,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
+            logs: Default::default(),
             settings: std::sync::Mutex::new(initial),
             authorization: std::sync::Mutex::new(None),
             validated_autopilot_production: std::sync::Mutex::new(None),
@@ -51,6 +54,7 @@ pub fn run() {
         })
         .setup(|app| {
             use tauri::Manager;
+            log_viewer_state::Viewer::start_idle_cleanup(&app.state::<AppState>().logs)?;
             if let Some(window) = app.get_webview_window("main") {
                 power::install(&window);
             }
@@ -80,6 +84,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            log_viewer_commands::logs_open,
+            log_viewer_commands::logs_query,
+            log_viewer_commands::logs_poll,
+            log_viewer_commands::logs_close,
             diagnostic_commands::app_version,
             diagnostic_commands::current_stack,
             diagnostic_commands::diagnostic_status,

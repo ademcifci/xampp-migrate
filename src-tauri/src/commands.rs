@@ -138,6 +138,7 @@ pub(crate) async fn run_job_after<T: Send + 'static>(
         }
         *current = Some(flag.clone());
     }
+    state.logs.invalidate_and_wait();
     if let Err(e) = prelude() {
         release_job(state, &flag);
         return Err(e);
@@ -209,6 +210,7 @@ pub(crate) fn with_job_reserved<T>(
         }
         *current = Some(flag.clone());
     }
+    state.logs.invalidate_and_wait();
     let result = f();
     release_job(state, &flag);
     result
@@ -370,6 +372,11 @@ pub(crate) fn apply_settings(state: &AppState, settings: AppSettings) -> Result<
     // go live or cost the session its authorization.
     settings_store::save(&settings.work_root, &settings)?;
     settings_store::save_last_work_root(&settings.work_root)?;
+    if xampp_root_setting_changed(&previous, &settings)
+        || work_root_setting_changed(&previous, &settings)
+    {
+        state.logs.invalidate_and_wait();
+    }
     *state.lock_settings() = settings.clone();
     crate::state::sync_operator_settings_from_settings(&settings);
     *state.lock_validated_autopilot() = None;
@@ -1947,6 +1954,7 @@ mod tests {
     #[test]
     fn a_reserved_job_slot_blocks_other_work_and_is_released_after() {
         let state = AppState {
+            logs: Default::default(),
             settings: std::sync::Mutex::new(AppSettings::default()),
             authorization: std::sync::Mutex::new(None),
             validated_autopilot_production: std::sync::Mutex::new(None),

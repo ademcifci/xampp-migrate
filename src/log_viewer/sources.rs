@@ -1,6 +1,6 @@
 //! Bounded source discovery. No log contents are read by this module.
 use super::files::{self, Candidate, FileError, Roots};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ const CONFIG_FILES: usize = 32;
 const DIRECTORY_ENTRIES: usize = 1024;
 const SOURCE_FILES: usize = 32;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourceId {
     ApacheError,

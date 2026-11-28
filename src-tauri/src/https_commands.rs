@@ -173,6 +173,7 @@ mod tests {
 
     fn app_state(work: &std::path::Path, xampp: &std::path::Path) -> AppState {
         AppState {
+            logs: Default::default(),
             settings: std::sync::Mutex::new(AppSettings {
                 work_root: work.display().to_string(),
                 xampp_root: Some(xampp.display().to_string()),

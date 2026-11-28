@@ -12,6 +12,10 @@ Windows service and scheduled-task actions require administrator rights. The app
 
 The CLI offers `servers [--json]` and `servers start|stop|restart <module>`. Use `XAMPP_TOOLBOX_DB_PASSWORD` when a clean MariaDB shutdown needs a password; no password is passed on the command line. Servers started independently continue running after the app closes. The 3.1 screen does not include the planned log viewer or PHP settings.
 
+The 3.2 development branch has CLI log queries and the desktop session backend;
+the Logs screen is still pending. See [log-viewer progress and remaining
+work](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
+
 ## Supported installs
 
 **Standard Windows XAMPP only** — Apache and MariaDB must be registered as Windows services whose binaries live under your production folder (service names may differ from `Apache2.4` / `mysql`). The XAMPP installer doesn't register these services by itself. To add them, open the XAMPP Control Panel as administrator (right-click › Run as administrator), stop Apache and MySQL, tick the box in the **Service** column next to each, and start them again. The PHP-only update needs only the Apache service. **Portable XAMPP is not supported** (on a USB stick, or unpacked from the `.zip` or `.7z`); there is no manual service workaround in this tool.

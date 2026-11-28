@@ -6,7 +6,7 @@ use super::{
     sources::{Source, SourceId, Status},
 };
 use chrono::{DateTime, Duration, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     path::PathBuf,
@@ -25,13 +25,14 @@ static REVISION: AtomicU64 = AtomicU64::new(1);
 mod live;
 pub use live::{LiveSnapshot, PollSummary};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Selection {
     All,
     Source(SourceId),
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LevelFilter {
     All,
@@ -39,7 +40,7 @@ pub enum LevelFilter {
     Level(Severity),
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeFilter {
     All,
@@ -49,7 +50,7 @@ pub enum TimeFilter {
     Unknown,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Query {
     pub revision: u64,
     pub source: Option<SourceId>,
@@ -72,7 +73,8 @@ impl Query {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum QueryError {
     #[error("This snapshot revision expired; capture the logs again")]
     StaleRevision,
