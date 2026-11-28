@@ -1,0 +1,281 @@
+//! Validate discovered files without reading their contents. Approval is bound to
+//! a canonical path and file identity; every subsequent open checks both again.
+use std::fs::File;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FileError {
+    #[error("The log file is missing")]
+    Missing,
+    #[error("The log file cannot be read")]
+    Unreadable,
+    #[error("Only local regular files without redirected paths are supported")]
+    UnsafePath,
+    #[error("The discovered file changed; discover it again")]
+    Changed,
+    #[error("This external log file requires approval for this session")]
+    ApprovalRequired,
+    #[error("Log file identity checks require Windows")]
+    Unsupported,
+}
+
+fn io_error(error: std::io::Error) -> FileError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        FileError::Missing
+    } else {
+        FileError::Unreadable
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FileIdentity {
+    volume: u32,
+    index: u64,
+}
+
+/// A validated discovery result, never constructed from an IPC read request.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    path: PathBuf,
+    identity: FileIdentity,
+}
+
+impl Candidate {
+    pub fn inspect(path: &Path) -> Result<Self, FileError> {
+        let opened = open_checked(path, false)?;
+        Ok(Self {
+            path: opened.path,
+            identity: opened.identity,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn identity(&self) -> FileIdentity {
+        self.identity
+    }
+}
+
+/// Session roots are checked without following junctions or symbolic links.
+#[derive(Debug)]
+pub struct Roots {
+    install: PathBuf,
+    work: PathBuf,
+}
+
+impl Roots {
+    pub fn new(install: &Path, work: &Path) -> Result<Self, FileError> {
+        Ok(Self {
+            install: checked_directory(install)?,
+            work: checked_directory(work)?,
+        })
+    }
+
+    pub fn install(&self) -> &Path {
+        &self.install
+    }
+
+    pub fn work(&self) -> &Path {
+        &self.work
+    }
+
+    /// External approvals must refer to an already discovered candidate. Keep
+    /// these objects only in the viewer session, never in persisted settings.
+    pub fn authorize(&self, candidate: &Candidate) -> Result<AuthorizedFile, FileError> {
+        if candidate.path.starts_with(&self.install) || candidate.path.starts_with(&self.work) {
+            Ok(AuthorizedFile(candidate.clone()))
+        } else {
+            Err(FileError::ApprovalRequired)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthorizedFile(Candidate);
+
+impl AuthorizedFile {
+    /// Call only after the operator approves this exact discovered candidate.
+    pub fn approve_external(candidate: &Candidate) -> Self {
+        Self(candidate.clone())
+    }
+
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    pub fn identity(&self) -> FileIdentity {
+        self.0.identity()
+    }
+
+    pub fn open(&self) -> Result<File, FileError> {
+        let opened = open_checked(&self.0.path, true)?;
+        if opened.identity != self.0.identity || opened.path != self.0.path {
+            return Err(FileError::Changed);
+        }
+        Ok(opened.file)
+    }
+}
+
+struct Opened {
+    file: File,
+    path: PathBuf,
+    identity: FileIdentity,
+}
+
+fn validate_path(path: &Path) -> Result<(), FileError> {
+    let text = path.to_str().ok_or(FileError::UnsafePath)?;
+    if !path.is_absolute()
+        || text.starts_with(['\\', '/'])
+        || text.chars().any(char::is_control)
+        || path.components().count() > 24
+    {
+        return Err(FileError::UnsafePath);
+    }
+    for part in path.components() {
+        match part {
+            Component::ParentDir => return Err(FileError::UnsafePath),
+            Component::Normal(name) => {
+                let name = name.to_str().ok_or(FileError::UnsafePath)?;
+                let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+                if name.contains([':', '*', '?', '"', '<', '>', '|'])
+                    || name.ends_with([' ', '.'])
+                    || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                    || (stem.len() == 4
+                        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                        && stem.as_bytes()[3].is_ascii_digit())
+                {
+                    return Err(FileError::UnsafePath);
+                }
+            }
+            #[cfg(windows)]
+            Component::Prefix(prefix) if !matches!(prefix.kind(), std::path::Prefix::Disk(_)) => {
+                return Err(FileError::UnsafePath);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.components().count() == b.components().count()
+        && a.components().zip(b.components()).all(|(a, b)| {
+            a.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+        })
+}
+
+#[cfg(windows)]
+fn handle_path(file: &File) -> Result<PathBuf, FileError> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
+    // Bounded by Windows' maximum extended path length.
+    let mut buffer = vec![0u16; 32768];
+    let len = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            VOLUME_NAME_DOS,
+        )
+    } as usize;
+    if len == 0 || len >= buffer.len() {
+        return Err(FileError::Unreadable);
+    }
+    let value = std::ffi::OsString::from_wide(&buffer[..len]);
+    let text = value.to_str().ok_or(FileError::UnsafePath)?;
+    let path = PathBuf::from(text.strip_prefix(r"\\?\").ok_or(FileError::UnsafePath)?);
+    validate_path(&path)?;
+    Ok(path)
+}
+
+#[cfg(windows)]
+fn open_path(path: &Path, directory: bool, read: bool) -> Result<Opened, FileError> {
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Foundation::GENERIC_READ;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    validate_path(path)?;
+    let root = path.ancestors().last().ok_or(FileError::UnsafePath)?;
+    let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
+    if !matches!(unsafe { GetDriveTypeW(wide.as_ptr()) }, 2 | 3) {
+        return Err(FileError::UnsafePath);
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .access_mode(if read {
+            GENERIC_READ
+        } else {
+            FILE_READ_ATTRIBUTES
+        })
+        // Hold directory names fixed while checking descendants. Log files
+        // retain delete sharing so a writer can rotate an open generation.
+        .share_mode(
+            FILE_SHARE_READ | FILE_SHARE_WRITE | if directory { 0 } else { FILE_SHARE_DELETE },
+        )
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .map_err(io_error)?;
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(FileError::Unreadable);
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) != directory
+        || unsafe { GetFileType(file.as_raw_handle()) } != FILE_TYPE_DISK
+    {
+        return Err(FileError::UnsafePath);
+    }
+    let final_path = handle_path(&file)?;
+    if !same_path(path, &final_path) {
+        return Err(FileError::Changed);
+    }
+    Ok(Opened {
+        file,
+        path: final_path,
+        identity: FileIdentity {
+            volume: info.dwVolumeSerialNumber,
+            index: ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
+        },
+    })
+}
+
+#[cfg(windows)]
+fn checked(path: &Path, directory: bool, read: bool) -> Result<Opened, FileError> {
+    validate_path(path)?;
+    let mut ancestors: Vec<_> = path.ancestors().skip(1).collect();
+    ancestors.reverse();
+    let mut guards = Vec::with_capacity(ancestors.len());
+    for ancestor in ancestors {
+        guards.push(open_path(ancestor, true, false)?);
+    }
+    let result = open_path(path, directory, read);
+    drop(guards);
+    result
+}
+
+#[cfg(windows)]
+fn checked_directory(path: &Path) -> Result<PathBuf, FileError> {
+    checked(path, true, false).map(|opened| opened.path)
+}
+
+#[cfg(windows)]
+fn open_checked(path: &Path, read: bool) -> Result<Opened, FileError> {
+    checked(path, false, read)
+}
+
+#[cfg(not(windows))]
+fn checked_directory(_path: &Path) -> Result<PathBuf, FileError> {
+    Err(FileError::Unsupported)
+}
+
+#[cfg(not(windows))]
+fn open_checked(_path: &Path, _read: bool) -> Result<Opened, FileError> {
+    Err(FileError::Unsupported)
+}
+
+#[cfg(all(test, windows))]
+mod tests;

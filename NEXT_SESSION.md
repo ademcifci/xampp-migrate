@@ -1,8 +1,8 @@
 # Pick-up notes
 
-## 3.2 Logs viewer plan
+## 3.2 Logs viewer implementation started
 
-The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) is ready. The 3.2 work is planning only. The 3.1 build and qualification status is below.
+The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) is being implemented in checked, separately committed increments. The first increment adds `log_viewer::files`: local file and ancestor checks, opened-handle path/identity validation, session-scoped exact-file approval and replacement detection. Six scratch-fixture tests cover authorization, replacement, hard links, writer sharing, invalid paths and junctions. No CLI or GUI entry points are exposed yet. Discovery and bounded reading are next. Keep the source version at 3.1.0 until implementation and focused checks are complete, as the plan specifies; the existing 3.1 installers do not contain these changes. The 3.1 build and qualification status is below.
 
 ## 3.1 Servers canonical release built; Windows VM qualification pending
 

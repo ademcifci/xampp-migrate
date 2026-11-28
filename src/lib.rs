@@ -34,6 +34,7 @@ pub mod local_config;
 pub mod local_http;
 pub mod local_https;
 pub mod local_sites;
+pub mod log_viewer;
 pub mod mailpit_update;
 pub mod manifest;
 pub mod mariadb_update;
