@@ -1,0 +1,390 @@
+//! Bounded source discovery. No log contents are read by this module.
+use super::files::{self, Candidate, FileError, Roots};
+use serde::Serialize;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const CONFIG_BYTES: u64 = 1024 * 1024;
+const CONFIG_FILES: usize = 32;
+const DIRECTORY_ENTRIES: usize = 1024;
+const SOURCE_FILES: usize = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SourceId {
+    ApacheError,
+    ApacheAccess,
+    PhpError,
+    MariadbError,
+    TomcatCatalina,
+    TomcatLocalhost,
+    Mailpit,
+    Mercury,
+    Filezilla,
+    Toolbox,
+}
+
+impl SourceId {
+    pub const ALL: [Self; 10] = [
+        Self::ApacheError,
+        Self::ApacheAccess,
+        Self::PhpError,
+        Self::MariadbError,
+        Self::TomcatCatalina,
+        Self::TomcatLocalhost,
+        Self::Mailpit,
+        Self::Mercury,
+        Self::Filezilla,
+        Self::Toolbox,
+    ];
+
+    /// PHP shares the Apache row, while remaining an independently selected source.
+    pub fn server_id(self) -> Option<&'static str> {
+        match self {
+            Self::ApacheError | Self::ApacheAccess | Self::PhpError => {
+                Some(crate::modules::MODULES[0].id)
+            }
+            Self::MariadbError => Some(crate::modules::MODULES[1].id),
+            Self::TomcatCatalina | Self::TomcatLocalhost => Some(crate::modules::MODULES[2].id),
+            Self::Mailpit => Some(crate::modules::MODULES[3].id),
+            Self::Mercury => Some(crate::modules::MODULES[4].id),
+            Self::Filezilla => Some(crate::modules::MODULES[5].id),
+            Self::Toolbox => None,
+        }
+    }
+
+    pub fn included_by_default(self) -> bool {
+        self != Self::ApacheAccess
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Available,
+    Missing,
+    Disabled,
+    Unreadable,
+    Unresolved,
+    ApprovalRequired,
+    Unsupported,
+}
+
+impl From<FileError> for Status {
+    fn from(error: FileError) -> Self {
+        match error {
+            FileError::Missing => Self::Missing,
+            FileError::Unreadable => Self::Unreadable,
+            FileError::UnsafePath | FileError::Unsupported => Self::Unsupported,
+            FileError::Changed => Self::Unresolved,
+            FileError::ApprovalRequired => Self::ApprovalRequired,
+        }
+    }
+}
+
+/// Public labels are redacted; the validated candidate stays in Rust. Later IPC
+/// commands select a catalog entry, never a client-supplied filesystem path.
+#[derive(Debug, Serialize)]
+pub struct SourceFile {
+    pub path_label: String,
+    pub status: Status,
+    #[serde(skip)]
+    pub candidate: Option<Candidate>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Source {
+    pub id: SourceId,
+    pub server_id: Option<&'static str>,
+    pub included_by_default: bool,
+    pub status: Status,
+    pub files: Vec<SourceFile>,
+    pub notes: Vec<String>,
+}
+
+impl Source {
+    fn new(id: SourceId) -> Self {
+        Self {
+            id,
+            server_id: id.server_id(),
+            included_by_default: id.included_by_default(),
+            status: Status::Unresolved,
+            files: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+
+    fn note(&mut self, status: Status, message: &str) {
+        self.status = status;
+        self.notes.push(crate::diagnostics::sanitize(message));
+    }
+
+    fn add(&mut self, roots: &Roots, path: &Path) {
+        let (candidate, status) = match Candidate::inspect(path) {
+            Ok(candidate) => {
+                let status = match roots.authorize(&candidate) {
+                    Ok(authorized) => match authorized.open() {
+                        Ok(_) => Status::Available,
+                        Err(error) => error.into(),
+                    },
+                    Err(error) => error.into(),
+                };
+                (Some(candidate), status)
+            }
+            Err(error) => (None, error.into()),
+        };
+        let label = candidate.as_ref().map_or(path, Candidate::path);
+        let path_label = crate::diagnostics::sanitize(&label.display().to_string())
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(2048)
+            .collect();
+        if !self.files.iter().any(|file| {
+            file.candidate
+                .as_ref()
+                .zip(candidate.as_ref())
+                .is_some_and(|(a, b)| a.path() == b.path())
+        }) {
+            self.files.push(SourceFile {
+                path_label,
+                status,
+                candidate,
+            });
+        }
+        // A readable generation stays useful even if another generation failed.
+        self.status = if self
+            .files
+            .iter()
+            .any(|file| file.status == Status::Available)
+        {
+            Status::Available
+        } else {
+            status
+        };
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ConfigError {
+    #[error(transparent)]
+    File(#[from] FileError),
+    #[error("Configuration discovery limit reached")]
+    Limit,
+}
+
+#[derive(Default)]
+struct ConfigBudget {
+    files: usize,
+}
+
+impl ConfigBudget {
+    /// External configuration includes are never approved as log files.
+    fn read(&mut self, roots: &Roots, path: &Path) -> Result<String, ConfigError> {
+        if self.files == CONFIG_FILES {
+            return Err(ConfigError::Limit);
+        }
+        self.files += 1;
+        let candidate = Candidate::inspect(path)?;
+        if !candidate.path().starts_with(roots.install()) {
+            return Err(FileError::ApprovalRequired.into());
+        }
+        let file = roots.authorize(&candidate)?.open()?;
+        if file.metadata().map_err(|_| FileError::Unreadable)?.len() > CONFIG_BYTES {
+            return Err(ConfigError::Limit);
+        }
+        let mut bytes = Vec::new();
+        file.take(CONFIG_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| FileError::Unreadable)?;
+        if bytes.len() as u64 > CONFIG_BYTES {
+            return Err(ConfigError::Limit);
+        }
+        if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+            if bytes.len() % 2 != 0 {
+                return Err(FileError::Unsupported.into());
+            }
+            let little_endian = bytes[0] == 0xff;
+            let units: Vec<u16> = bytes[2..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    if little_endian {
+                        u16::from_le_bytes([pair[0], pair[1]])
+                    } else {
+                        u16::from_be_bytes([pair[0], pair[1]])
+                    }
+                })
+                .collect();
+            return String::from_utf16(&units).map_err(|_| FileError::Unsupported.into());
+        }
+        Ok(crate::error::TextEncoding::decode(
+            bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes),
+        )
+        .0)
+    }
+}
+
+/// This first catalog increment supports PHP, Mailpit and Toolbox. Configuration
+/// discovery for the other registry IDs is added in subsequent 3.2 increments.
+pub fn discover(roots: &Roots) -> Vec<Source> {
+    let mut budget = ConfigBudget::default();
+    SourceId::ALL.into_iter().map(|id| {
+        let mut source = Source::new(id);
+        match id {
+            SourceId::PhpError => php(roots, &mut budget, &mut source),
+            SourceId::Mailpit => source.add(roots, &crate::mailpit_update::layout::log_path(roots.install())),
+            SourceId::Toolbox => toolbox(roots, &mut source),
+            _ => source.note(Status::Unresolved, "Source configuration discovery is pending in the current 3.2 implementation increment"),
+        }
+        source
+    }).collect()
+}
+
+fn php(roots: &Roots, budget: &mut ConfigBudget, source: &mut Source) {
+    let text = match budget.read(roots, &roots.install().join("php/php.ini")) {
+        Ok(text) => text,
+        Err(error) => {
+            let status = match &error {
+                ConfigError::File(error) => (*error).into(),
+                ConfigError::Limit => Status::Unresolved,
+            };
+            source.note(status, &error.to_string());
+            return;
+        }
+    };
+    let mut section = String::new();
+    let mut error_log = None;
+    let mut log_errors = None;
+    let mut override_found = false;
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with([';', '#']))
+    {
+        if let Some(rest) = line.strip_prefix('[') {
+            let Some((name, _)) = rest.split_once(']') else {
+                source.note(Status::Unresolved, "The PHP INI section cannot be resolved");
+                return;
+            };
+            section = name.trim().to_ascii_lowercase();
+            continue;
+        }
+        let Some((key, raw)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !key.eq_ignore_ascii_case("error_log") && !key.eq_ignore_ascii_case("log_errors") {
+            continue;
+        }
+        if section
+            .split_once('=')
+            .is_some_and(|(kind, _)| matches!(kind.trim(), "path" | "host"))
+        {
+            override_found = true;
+            continue;
+        }
+        // Ordinary INI sections group directives; only PATH/HOST are per-site.
+        let Some(value) = ini_value(raw) else {
+            source.note(
+                Status::Unresolved,
+                "The PHP logging directive cannot be parsed",
+            );
+            return;
+        };
+        if key.eq_ignore_ascii_case("error_log") {
+            error_log = Some(value);
+        } else {
+            log_errors = Some(value);
+        }
+    }
+    if override_found {
+        source.note(
+            Status::Unresolved,
+            "Per-site PHP logging settings require runtime resolution",
+        );
+        return;
+    }
+    if log_errors.as_deref().is_some_and(|value| {
+        matches!(
+            value.to_ascii_lowercase().as_str(),
+            "0" | "off" | "false" | "no" | "none" | ""
+        )
+    }) {
+        source.note(Status::Disabled, "PHP log_errors is disabled");
+        return;
+    }
+    let Some(value) = error_log.filter(|value| !value.is_empty()) else {
+        source.note(
+            Status::Unresolved,
+            "PHP has no explicit error_log file destination",
+        );
+        return;
+    };
+    if value.eq_ignore_ascii_case("syslog") {
+        source.note(
+            Status::Unsupported,
+            "PHP syslog output is outside the file viewer",
+        );
+    } else if value.contains(['$', '%']) || !Path::new(&value).is_absolute() {
+        source.note(
+            Status::Unresolved,
+            "PHP error_log is relative or environment-dependent; no runtime base is assumed",
+        );
+    } else {
+        source.add(roots, Path::new(&value));
+        source.notes.push(
+            "Configured PHP destination; runtime and per-site overrides are not verified".into(),
+        );
+    }
+}
+
+fn ini_value(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.starts_with(['"', '\'']) {
+        let quote = raw.chars().next()?;
+        let end = raw[1..].find(quote)? + 1;
+        let rest = raw[end + 1..].trim();
+        if !rest.is_empty() && !rest.starts_with(';') {
+            return None;
+        }
+        Some(raw[1..end].to_owned())
+    } else {
+        Some(raw.split(';').next()?.trim().to_owned())
+    }
+}
+
+fn toolbox(roots: &Roots, source: &mut Source) {
+    let (entries, capped) =
+        match files::directory_entries(&roots.work().join("logs"), DIRECTORY_ENTRIES) {
+            Ok(entries) => entries,
+            Err(error) => {
+                source.note(error.into(), &error.to_string());
+                return;
+            }
+        };
+    let mut paths: Vec<PathBuf> = entries
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(crate::diagnostics::is_session_log_name)
+        })
+        .collect();
+    paths.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    let files_capped = paths.len() > SOURCE_FILES;
+    for path in paths.into_iter().take(SOURCE_FILES) {
+        source.add(roots, &path);
+    }
+    if source.files.is_empty() {
+        source.status = Status::Missing;
+    }
+    if capped || files_capped {
+        source
+            .notes
+            .push("Discovery limit reached; older session logs may be omitted".into());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests;

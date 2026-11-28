@@ -2,7 +2,14 @@
 
 ## 3.2 Logs viewer implementation started
 
-The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) is being implemented in checked, separately committed increments. The first increment adds `log_viewer::files`: local file and ancestor checks, opened-handle path/identity validation, session-scoped exact-file approval and replacement detection. Six scratch-fixture tests cover authorization, replacement, hard links, writer sharing, invalid paths and junctions. No CLI or GUI entry points are exposed yet. Discovery and bounded reading are next. Keep the source version at 3.1.0 until implementation and focused checks are complete, as the plan specifies; the existing 3.1 installers do not contain these changes. The 3.1 build and qualification status is below.
+The detailed [3.2 implementation plan](docs/LOG_VIEWER_3_2_PLAN.md) is being implemented in checked, separately committed increments:
+
+- `17f33cc`: `log_viewer::files` local file and ancestor checks, opened-handle path/identity validation, session-scoped exact-file approval and replacement detection. Six scratch-fixture tests cover authorization, replacement, hard links, writer sharing, invalid paths and junctions.
+- The catalog increment adds the stable source catalog, bounded configuration and directory reads, and discovery for PHP, Mailpit and Toolbox. PHP relative/environment-dependent and per-site settings remain explicitly unresolved; disabled logging, missing files and external approvals have distinct statuses. Directory scans hold ancestor guards, and serialized catalog labels redact secrets. Ten further tests cover discovery, limits, encodings and redaction.
+
+Validation: all 16 log-viewer tests passed, and library/tests Clippy with warnings denied passed. A full library run passed 1,548 tests, failed seven and ignored 17. The same seven failures reproduce on the untouched starting commit `6a230f8` (1,532 passed, seven failed, 17 ignored): Windows process/service and listener lookup is unavailable in the sandbox, and the private test certificate store is denied. Logs: `.local-work/log-viewer-increment-tests.log` and `.local-work/log-viewer-baseline-tests.log`. The baseline worktree was temporary; no real XAMPP services or files were changed.
+
+Next: complete Apache, MariaDB, Tomcat and legacy-source discovery, then implement bounded reading/parsing, CLI and GUI. No viewer entry points are exposed yet. The source stays at 3.1.0 until implementation and focused checks are complete, as the plan specifies; the existing 3.1 installers do not contain these changes. No release build or VM qualification was performed for these increments. The 3.1 build and qualification status is below.
 
 ## 3.1 Servers canonical release built; Windows VM qualification pending
 

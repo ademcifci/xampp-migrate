@@ -122,6 +122,32 @@ struct Opened {
     file: File,
     path: PathBuf,
     identity: FileIdentity,
+    // Keep every ancestor fixed until path-based directory enumeration ends.
+    ancestors: Vec<File>,
+}
+
+/// Enumerate names only while the directory and its ancestors cannot be moved.
+/// The bound counts all entries, including names the caller will reject.
+pub fn directory_entries(path: &Path, limit: usize) -> Result<(Vec<PathBuf>, bool), FileError> {
+    #[cfg(windows)]
+    {
+        let opened = checked(path, true, false)?;
+        let mut entries = std::fs::read_dir(&opened.path).map_err(io_error)?;
+        let mut result = Vec::new();
+        for _ in 0..limit {
+            match entries.next() {
+                Some(entry) => result.push(entry.map_err(io_error)?.path()),
+                None => return Ok((result, false)),
+            }
+        }
+        let capped = entries.next().transpose().map_err(io_error)?.is_some();
+        Ok((result, capped))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, limit);
+        Err(FileError::Unsupported)
+    }
 }
 
 fn validate_path(path: &Path) -> Result<(), FileError> {
@@ -240,6 +266,7 @@ fn open_path(path: &Path, directory: bool, read: bool) -> Result<Opened, FileErr
             volume: info.dwVolumeSerialNumber,
             index: ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
         },
+        ancestors: Vec::new(),
     })
 }
 
@@ -250,11 +277,11 @@ fn checked(path: &Path, directory: bool, read: bool) -> Result<Opened, FileError
     ancestors.reverse();
     let mut guards = Vec::with_capacity(ancestors.len());
     for ancestor in ancestors {
-        guards.push(open_path(ancestor, true, false)?);
+        guards.push(open_path(ancestor, true, false)?.file);
     }
-    let result = open_path(path, directory, read);
-    drop(guards);
-    result
+    let mut opened = open_path(path, directory, read)?;
+    opened.ancestors = guards;
+    Ok(opened)
 }
 
 #[cfg(windows)]

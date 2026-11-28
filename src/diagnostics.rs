@@ -262,16 +262,22 @@ pub fn set_work_root(work: &Path, application: &str) {
     register_env_secrets();
 }
 
+/// Recognized session filenames shared by pruning and read-only log discovery.
+pub fn is_session_log_name(name: &str) -> bool {
+    static NAME: OnceLock<Regex> = OnceLock::new();
+    NAME.get_or_init(|| Regex::new(r"^session-\d{8}T\d{6}\.\d{3}Z-\d+\.jsonl(?:\.[12])?$").unwrap())
+        .is_match(name)
+}
+
 // Only our regular session files older than 30 days. Never follow directory
 // links or remove reports, journals, credentials or other user files.
 fn prune_logs(dir: &Path, now: std::time::SystemTime) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let name = Regex::new(r"^session-\d{8}T\d{6}\.\d{3}Z-\d+\.jsonl(?:\.[12])?$").unwrap();
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_file())
-            || !name.is_match(&entry.file_name().to_string_lossy())
+            || !is_session_log_name(&entry.file_name().to_string_lossy())
         {
             continue;
         }

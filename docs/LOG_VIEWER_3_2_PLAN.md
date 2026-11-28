@@ -10,6 +10,13 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
+Implementation has started in separate commits. `17f33cc` adds the opened-handle
+file boundary and exact-candidate authorization. The catalog increment adds the
+source registry, bounded configuration/directory reads, and discovery for PHP,
+Mailpit and Toolbox. Apache, MariaDB, Tomcat and legacy-source discovery remain
+pending, followed by the reader and operator surfaces. No viewer entry point or
+3.2 installer is available yet; these increments retain source version 3.1.0.
+
 3.2 delivers a read-only **Logs** page from Servers, a per-server **Logs** link, and an **Open logs** action beside applicable failure excerpts. The page displays discovered sources, recent entries, severity and time filters, counts for the last 24 hours and seven days, an hourly timeline, follow, copy and export. The CLI shares discovery, parsing, filtering, coverage and redaction. Apache access logs are available by explicit selection and excluded from the aggregate view by default. A standalone source without a recognized text format can still show raw-style, redacted lines with unknown severity and time.
 
 Scope excludes log configuration changes, retention or rotation management, event log and syslog feeds, network log collection, archive decompression, cloud upload, clipboard automation, arbitrary file browsing, and automatic elevation. Modern XAMPP Control Panel compatibility, PHP settings/Xdebug, side-by-side PHP versions and startup update notices remain outside this work. Keep the existing bounded failure excerpt behavior available independently of the viewer.
