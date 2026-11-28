@@ -52,6 +52,17 @@ When reporting a problem, include:
 Keep the original update journal intact: recovery uses it. Logs can be copied
 for diagnosis but cannot authorize or replace a recovery journal.
 
+## Central log viewer (3.2 development)
+
+Configured-file discovery is implemented for Apache, PHP, MariaDB, Catalina and
+localhost JULI streams, Mailpit, Mercury, FileZilla 0.9 and Toolbox sessions.
+Discovery is bounded and read-only, reports partial or unresolved sources, and
+requires exact-file session approval for external log files. These are library
+capabilities under development; no Logs page or `logs` CLI command is exposed yet.
+Service/runtime overrides, record reading, filtering, follow and export remain
+pending. Continue using the existing session files and bounded failure excerpts
+with the 3.1 release. See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
+
 ## Existing previous-PHP blocker
 
 In 0.10.1 and earlier, an error such as `C:\xampp\php-previous-8.2.12 is still

@@ -337,6 +337,28 @@ fn user(node: &Node) -> User {
     }
 }
 
+/// Read the 0.9 logging flags without keeping user or password fields.
+pub(crate) fn logging_enabled(text: &str) -> Result<bool, String> {
+    let root = parse_xml(text)?;
+    if root.name != "FileZillaServer" {
+        return Err("Not a FileZilla Server 0.9 configuration".into());
+    }
+    let item = |name: &str| -> Option<&str> {
+        root.child("Settings")?
+            .children_named("Item")
+            .find(|item| item.attr("name") == Some(name))
+            .map(|item| item.text.trim())
+    };
+    if !matches!(item("Logfile type"), None | Some("0" | "1")) {
+        return Err("Unsupported FileZilla 0.9 logfile type".into());
+    }
+    match item("Enable logging") {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        _ => Err("Unresolved FileZilla 0.9 logging flag".into()),
+    }
+}
+
 /// Parses the text of a `FileZilla Server.xml`. Missing items take 0.9's
 /// defaults: FTP port 21, admin port 14147, custom passive ports off, TLS off.
 pub fn parse(text: &str) -> Result<Settings09, String> {

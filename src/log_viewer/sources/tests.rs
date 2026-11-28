@@ -1,7 +1,118 @@
 use super::*;
 
+#[test]
+#[ignore = "needs XAMPP_TOOLBOX_LOG_VENDOR_ROOT; copies vendor text configuration only"]
+fn stock_vendor_configs_are_discovered_on_a_text_only_copy() {
+    let vendor = PathBuf::from(
+        std::env::var_os("XAMPP_TOOLBOX_LOG_VENDOR_ROOT").expect("set a vendor-only XAMPP copy"),
+    );
+    let f = Fixture::new();
+    let install = f.0.join("install");
+    let retarget = |text: &str| {
+        text.replace("/xampp", &install.display().to_string().replace('\\', "/"))
+            .replace(r"\xampp", &install.display().to_string())
+    };
+    for relative in ["apache/conf", "apache/conf/extra"] {
+        for entry in std::fs::read_dir(vendor.join(relative)).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file()
+                && entry.path().extension().is_some_and(|ext| ext == "conf")
+            {
+                let target = Path::new("install").join(relative).join(entry.file_name());
+                f.write(
+                    target.to_str().unwrap(),
+                    &retarget(&std::fs::read_to_string(entry.path()).unwrap()),
+                );
+            }
+        }
+    }
+    for relative in [
+        "php/php.ini",
+        "mysql/bin/my.ini",
+        "tomcat/conf/logging.properties",
+        "MercuryMail/MERCURY.INI",
+        "FileZillaFTP/FileZilla Server.xml",
+    ] {
+        f.write(
+            &format!("install/{relative}"),
+            &retarget(&std::fs::read_to_string(vendor.join(relative)).unwrap()),
+        );
+    }
+    for relative in [
+        "apache/logs/error.log",
+        "apache/logs/access.log",
+        "php/logs/php_error_log",
+        "mysql/data/mysql_error.log",
+        "tomcat/logs/catalina.2026-11-28.log",
+        "tomcat/logs/localhost.2026-11-28.log",
+        "MercuryMail/LOGS/MERCURYS.LOG",
+        "MercuryMail/LOGS/MERCURYH.LOG",
+        "MercuryMail/LOGS/MAISER.LOG",
+        "mailpit/logs/mailpit.log",
+    ] {
+        f.write(
+            &format!("install/{relative}"),
+            "synthetic fixture log; never vendor log contents",
+        );
+    }
+    f.write("work/logs/session-20261128T010203.000Z-123.jsonl", "{}");
+    let sources = discover(&f.roots());
+    for source in &sources {
+        let expected = if source.id == SourceId::Filezilla {
+            Status::Disabled
+        } else {
+            Status::Available
+        };
+        assert_eq!(source.status, expected, "{source:?}");
+        assert!(source
+            .files
+            .iter()
+            .filter_map(|file| file.candidate.as_ref())
+            .all(|candidate| candidate.path().starts_with(&f.0)));
+    }
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
+    fn filezilla(&self, xml: &str) -> Source {
+        self.write("install/FileZillaFTP/FileZilla Server.xml", xml);
+        discover(&self.roots())
+            .into_iter()
+            .find(|source| source.id == SourceId::Filezilla)
+            .unwrap()
+    }
+
+    fn mercury(&self, ini: &str) -> Source {
+        self.write("install/MercuryMail/MERCURY.INI", ini);
+        discover(&self.roots())
+            .into_iter()
+            .find(|source| source.id == SourceId::Mercury)
+            .unwrap()
+    }
+    fn maria(&self, options: &str) -> Source {
+        self.write("install/mysql/bin/my.ini", &format!("[mysqld]\n{options}"));
+        discover(&self.roots())
+            .into_iter()
+            .find(|source| source.id == SourceId::MariadbError)
+            .unwrap()
+    }
+
+    fn juli(&self, extra: &str) -> Vec<Source> {
+        let stock = "handlers = 1catalina.org.apache.juli.AsyncFileHandler, 2localhost.org.apache.juli.AsyncFileHandler, java.util.logging.ConsoleHandler\n1catalina.org.apache.juli.AsyncFileHandler.directory = ${catalina.base}/logs\n1catalina.org.apache.juli.AsyncFileHandler.prefix = catalina.\n2localhost.org.apache.juli.AsyncFileHandler.directory = ${catalina.base}/logs\n2localhost.org.apache.juli.AsyncFileHandler.prefix = localhost.\n";
+        self.write(
+            "install/tomcat/conf/logging.properties",
+            &format!("{stock}{extra}"),
+        );
+        discover(&self.roots())
+            .into_iter()
+            .filter(|source| {
+                matches!(
+                    source.id,
+                    SourceId::TomcatCatalina | SourceId::TomcatLocalhost
+                )
+            })
+            .collect()
+    }
     fn apache(&self, text: &str) -> Vec<Source> {
         let root = self.0.join("install/apache");
         self.write(
@@ -37,6 +148,268 @@ impl Fixture {
             .into_iter()
             .find(|source| source.id == SourceId::PhpError)
             .unwrap()
+    }
+}
+
+#[test]
+fn filezilla_stock_logging_is_disabled_and_custom_unknown_settings_are_unresolved() {
+    let f = Fixture::new();
+    assert_eq!(f.filezilla("<FileZillaServer><Settings><Item name=\"Admin port\">14147</Item></Settings></FileZillaServer>").status, Status::Disabled);
+    assert_eq!(f.filezilla("<FileZillaServer><Settings><Item name=\"Enable logging\">0</Item></Settings></FileZillaServer>").status, Status::Disabled);
+    for xml in ["<filezilla/>", "<broken", "<FileZillaServer><Settings><Item name=\"Enable logging\">true</Item></Settings></FileZillaServer>", "<FileZillaServer><Settings><Item name=\"Enable logging\">1</Item><Item name=\"Logfile type\">9</Item></Settings></FileZillaServer>"] {
+        assert_eq!(f.filezilla(xml).status, Status::Unresolved);
+    }
+}
+
+#[test]
+fn filezilla_enumerates_only_confirmed_single_and_dated_log_names() {
+    let f = Fixture::new();
+    for name in [
+        "FileZilla Server.log",
+        "fzs-2026-11-28.log",
+        "fzs-2026-02-30.log",
+        "fzs-2026-1-2.log",
+        "other.log",
+        "fzs-2026-11-28.log.gz",
+    ] {
+        f.write(&format!("install/FileZillaFTP/Logs/{name}"), "not read");
+    }
+    let source = f.filezilla("<FileZillaServer><Settings><Item name=\"Enable logging\">1</Item><Item name=\"Logfile type\">1</Item></Settings></FileZillaServer>");
+    assert_eq!(source.status, Status::Available);
+    assert_eq!(source.files.len(), 2);
+}
+
+#[test]
+fn mercury_discovers_explicit_module_logs_and_preserves_unresolved_branches() {
+    let f = Fixture::new();
+    let log = f.write("install/MercuryMail/LOGS/MERCURYS.LOG", "not read");
+    let source = f.mercury(&format!("[MercuryS]\nlogfile: {} # comment\n[Maiser]\nLogfile: {}\n[MercuryH]\nLogfile: relative.log\n", log.display(), log.display()));
+    assert_eq!(source.status, Status::Available);
+    assert_eq!(source.files.len(), 1);
+    assert!(source.partial);
+    assert_eq!(
+        f.mercury("[MercuryS]\n# logfile: disabled.log").status,
+        Status::Disabled
+    );
+    let source = f.mercury("[MercuryS]\nSession_logging: G:/transcripts\nlogfile: /xampp/MercuryMail/LOGS/MERCURYS.LOG");
+    assert_eq!(source.status, Status::Unresolved);
+    assert!(source.files.is_empty());
+}
+
+#[test]
+fn mercury_external_files_require_approval_and_arbitrary_extensions_are_not_logs() {
+    let f = Fixture::new();
+    let log = f.write("external-mercury.log", "not read");
+    assert_eq!(
+        f.mercury(&format!("[MercuryS]\nlogfile: {}", log.display()))
+            .status,
+        Status::ApprovalRequired
+    );
+    let source = f.mercury(&format!(
+        "[MercuryS]\nlogfile: {}",
+        f.0.join("private.ini").display()
+    ));
+    assert_eq!(source.status, Status::Unresolved);
+    assert!(source.files.is_empty());
+}
+
+#[test]
+fn mariadb_last_bare_or_skip_directives_do_not_reuse_old_destinations() {
+    let f = Fixture::new();
+    let log = f
+        .write("install/mysql/server.log", "not read")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    assert_eq!(
+        f.maria(&format!(
+            "log_error={log}\nlog_error # default hostname now"
+        ))
+        .status,
+        Status::Unresolved
+    );
+    assert_eq!(
+        f.maria(&format!("log_error={log}\nskip-log-error # disabled now"))
+            .status,
+        Status::Disabled
+    );
+    assert_eq!(
+        f.maria(&format!("skip-log-error\nloose-enable-log-error={log}"))
+            .status,
+        Status::Available
+    );
+    assert_eq!(f.maria("skip-log-error=0").status, Status::Unresolved);
+}
+
+#[test]
+fn generation_and_descriptor_caps_are_reported_as_partial() {
+    let f = Fixture::new();
+    for day in 1..=31 {
+        f.write(
+            &format!("install/tomcat/logs/catalina.2026-10-{day:02}.log"),
+            "entry",
+        );
+    }
+    for day in 1..=3 {
+        f.write(
+            &format!("install/tomcat/logs/catalina.2026-11-{day:02}.log"),
+            "entry",
+        );
+    }
+    let sources = f.juli("");
+    assert_eq!(sources[0].files.len(), SOURCE_FILES);
+    assert!(sources[0].partial);
+    assert!(sources[0].files[0].path_label.contains("2026-11-03"));
+    let mut source = Source::new(SourceId::Mailpit);
+    for i in 0..40 {
+        source.add(&f.roots(), &f.0.join(format!("install/missing-{i}.log")));
+    }
+    assert_eq!(source.files.len(), SOURCE_FILES);
+    assert!(source.partial);
+}
+
+#[test]
+fn mariadb_resolves_relative_logs_against_explicit_datadir_and_reads_server_groups() {
+    let f = Fixture::new();
+    f.write("install/mysql/custom data/server.log", "not read");
+    let data =
+        f.0.join("install/mysql/custom data")
+            .display()
+            .to_string()
+            .replace('\\', "/");
+    let source = f.maria(&format!("datadir=\"{data}\"\nlog_error=wrong.log\n[mariadb]\nlog-error=server.log\n[client]\nlog_error=client-only.log\n"));
+    assert_eq!(source.status, Status::Available);
+    assert_eq!(source.files.len(), 1);
+    assert!(source.files[0].path_label.ends_with("server.log"));
+}
+
+#[test]
+fn mariadb_does_not_assume_runtime_base_hostname_or_option_includes() {
+    let f = Fixture::new();
+    for options in [
+        "datadir=data\nlog_error=server.log",
+        "log_error",
+        "log_error=",
+        "!include other.ini\nlog_error=server.log",
+        "log-basename=renamed\nlog_error=server.log",
+        "console\nlog_error=server.log",
+        "[mariadb-11.8]\nlog_error=server.log",
+    ] {
+        let source = f.maria(options);
+        assert_eq!(source.status, Status::Unresolved, "{options}");
+        assert!(source.files.is_empty());
+    }
+    assert_eq!(f.maria("skip-log-error").status, Status::Disabled);
+}
+
+#[test]
+fn mariadb_absolute_destinations_need_no_datadir_and_require_external_approval() {
+    let f = Fixture::new();
+    let log = f.write("external-maria.log", "not read");
+    let path = log.display().to_string().replace('\\', "/");
+    let source = f.maria(&format!("log_error=\"{path}\""));
+    assert_eq!(source.status, Status::ApprovalRequired);
+    assert_eq!(
+        source.files[0].candidate.as_ref().unwrap().identity(),
+        Candidate::inspect(&log).unwrap().identity()
+    );
+}
+
+#[test]
+fn mariadb_stock_fallback_is_labelled_and_rotations_are_numbered_only() {
+    let f = Fixture::new();
+    for name in [
+        "mysql_error.log",
+        "mysql_error.log.1",
+        "mysql_error.log.2",
+        "mysql_error.log.10",
+        "mysql_error.log.3.gz",
+        "mysql_error.log.backup",
+        "another.log.1",
+    ] {
+        f.write(&format!("install/mysql/data/{name}"), "entry");
+    }
+    let data =
+        f.0.join("install/mysql/data")
+            .display()
+            .to_string()
+            .replace('\\', "/");
+    let source = f.maria(&format!("datadir=\"{data}\""));
+    assert_eq!(source.status, Status::Available);
+    assert!(source.partial);
+    assert_eq!(source.files.len(), 4);
+    assert!(source.files[1].path_label.ends_with(".1"));
+    assert!(source.files[3].path_label.ends_with(".10"));
+}
+
+#[test]
+fn mariadb_rejects_quoted_path_escapes_instead_of_using_a_truncated_helper_value() {
+    let f = Fixture::new();
+    for path in [
+        "C:/data/has;semicolon.log",
+        "C:/data/has#hash.log",
+        r"C:\data\escaped.log",
+    ] {
+        assert_eq!(
+            f.maria(&format!("log_error=\"{path}\"")).status,
+            Status::Unresolved
+        );
+    }
+}
+
+#[test]
+fn juli_streams_are_separate_and_only_calendar_dates_are_accepted() {
+    let f = Fixture::new();
+    for name in [
+        "catalina.2026-11-28.log",
+        "catalina.2026-11-27.log",
+        "localhost.2026-11-28.log",
+        "catalina.2026-02-30.log",
+        "catalina.2026-1-2.log",
+        "catalina.2026-11-28.log.gz",
+        "localhost_access_log.2026-11-28.txt",
+    ] {
+        f.write(&format!("install/tomcat/logs/{name}"), "entry");
+    }
+    let sources = f.juli("");
+    assert_eq!(sources[0].status, Status::Available);
+    assert_eq!(sources[0].files.len(), 2);
+    assert!(sources[0].files[0].path_label.contains("2026-11-28"));
+    assert_eq!(sources[1].files.len(), 1);
+}
+
+#[test]
+fn juli_literal_custom_destinations_are_mapped_and_nonrotating_files_are_explicit() {
+    let f = Fixture::new();
+    let dir =
+        f.0.join("custom logs")
+            .display()
+            .to_string()
+            .replace('\\', "/");
+    f.write("custom logs/custom.2026-11-28.txt", "entry");
+    let sources = f.juli(&format!("1catalina.org.apache.juli.AsyncFileHandler.directory={dir}\n1catalina.org.apache.juli.AsyncFileHandler.prefix=custom.\n1catalina.org.apache.juli.AsyncFileHandler.suffix=.txt\n"));
+    assert_eq!(sources[0].status, Status::ApprovalRequired);
+    f.write("install/tomcat/logs/catalina..log", "entry");
+    let sources = f.juli("1catalina.org.apache.juli.AsyncFileHandler.rotatable=false\n");
+    assert_eq!(sources[0].status, Status::Available);
+    assert_eq!(sources[0].files.len(), 1);
+    f.write("install/tomcat/logs/=custom.2026-11-28.log", "entry");
+    let sources = f.juli("1catalina.org.apache.juli.AsyncFileHandler.prefix ==custom.\n");
+    assert_eq!(sources[0].status, Status::Available);
+    assert!(sources[0].files[0].path_label.contains("=custom."));
+}
+
+#[test]
+fn juli_disabled_and_unresolved_handlers_do_not_guess_files() {
+    let f = Fixture::new();
+    let sources = f.juli("handlers=java.util.logging.ConsoleHandler\n");
+    assert!(sources
+        .iter()
+        .all(|source| source.status == Status::Disabled));
+    for extra in ["1catalina.org.apache.juli.AsyncFileHandler.directory=logs\n", "1catalina.org.apache.juli.AsyncFileHandler.directory=${user.home}/logs\n", "1catalina.org.apache.juli.AsyncFileHandler.prefix=../escape\n", "handlers=custom.org.apache.juli.FileHandler\n", "handlers=1catalina.org.apache.juli.AsyncFileHandler,\\\njava.util.logging.ConsoleHandler\n"] {
+        let sources = f.juli(extra);
+        assert_eq!(sources[0].status, Status::Unresolved, "{extra}");
+        assert!(sources[0].files.is_empty());
     }
 }
 
@@ -116,6 +489,11 @@ fn apache_cycles_depth_and_config_limits_are_explicit_and_bounded() {
     }
     let sources = f.apache("Include conf/many/*.conf");
     assert!(sources[0].notes.iter().any(|note| note.contains("limit")));
+    let sources = f.apache(&"IncludeOptional conf/not-created/*.conf\n".repeat(40));
+    assert!(sources[0]
+        .notes
+        .iter()
+        .any(|note| note.contains("expansion limit")));
 }
 
 #[test]

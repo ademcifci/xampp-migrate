@@ -5,6 +5,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 mod apache;
+mod legacy;
+mod mariadb;
+mod tomcat;
 
 const CONFIG_BYTES: u64 = 1024 * 1024;
 const CONFIG_FILES: usize = 32;
@@ -263,17 +266,28 @@ impl ConfigBudget {
 pub fn discover(roots: &Roots) -> Vec<Source> {
     let mut budget = ConfigBudget::default();
     // Keep room for the other sources before traversing Apache's include tree.
-    let mut sources: Vec<_> = SourceId::ALL.into_iter().map(|id| {
-        let mut source = Source::new(id);
-        match id {
-            SourceId::PhpError => php(roots, &mut budget, &mut source),
-            SourceId::Mailpit => source.add(roots, &crate::mailpit_update::layout::log_path(roots.install())),
-            SourceId::Toolbox => toolbox(roots, &mut source),
-            _ => source.note(Status::Unresolved, "Source configuration discovery is pending in the current 3.2 implementation increment"),
-        }
-        source
-    }).collect()
-    ;
+    let mut sources: Vec<_> = SourceId::ALL
+        .into_iter()
+        .map(|id| {
+            let mut source = Source::new(id);
+            match id {
+                SourceId::PhpError => php(roots, &mut budget, &mut source),
+                SourceId::MariadbError => mariadb::discover(roots, &mut budget, &mut source),
+                SourceId::TomcatCatalina | SourceId::TomcatLocalhost => {
+                    tomcat::discover(roots, &mut budget, &mut source)
+                }
+                SourceId::Mailpit => source.add(
+                    roots,
+                    &crate::mailpit_update::layout::log_path(roots.install()),
+                ),
+                SourceId::Toolbox => toolbox(roots, &mut source),
+                SourceId::Mercury => legacy::mercury(roots, &mut budget, &mut source),
+                SourceId::Filezilla => legacy::filezilla(roots, &mut budget, &mut source),
+                SourceId::ApacheError | SourceId::ApacheAccess => {}
+            }
+            source
+        })
+        .collect();
     let [error, access] = apache::discover(roots, &mut budget);
     sources[0] = error;
     sources[1] = access;
@@ -449,9 +463,7 @@ fn toolbox(roots: &Roots, source: &mut Source) {
         source.status = Status::Missing;
     }
     if capped || files_capped {
-        source
-            .notes
-            .push("Discovery limit reached; older session logs may be omitted".into());
+        source.uncertain("Discovery limit reached; older session logs may be omitted");
     }
 }
 

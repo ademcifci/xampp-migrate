@@ -22,6 +22,8 @@ struct Config<'a> {
     errors: BTreeMap<usize, PathBuf>,
     access: Vec<PathBuf>,
     next_host: usize,
+    include_expansions: usize,
+    directory_entries: usize,
 }
 
 pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget) -> [Source; 2] {
@@ -40,6 +42,8 @@ pub(super) fn discover(roots: &Roots, budget: &mut ConfigBudget) -> [Source; 2] 
         errors: BTreeMap::new(),
         access: Vec::new(),
         next_host: 0,
+        include_expansions: 0,
+        directory_entries: 0,
     };
     config.read(&roots.install().join("apache/conf/httpd.conf"), 0, false);
     if !config.stack.is_empty() {
@@ -71,14 +75,22 @@ impl Config<'_> {
     }
 
     fn read(&mut self, path: &Path, depth: usize, optional: bool) {
+        if self.budget.files >= CONFIG_FILES {
+            self.uncertain("Configuration discovery limit reached");
+            return;
+        }
         if depth > DEPTH {
             self.uncertain("Apache include depth limit reached");
             return;
         }
         let candidate = match Candidate::inspect(path) {
             Ok(candidate) => candidate,
-            Err(FileError::Missing) if optional => return,
+            Err(FileError::Missing) if optional => {
+                self.budget.files += 1;
+                return;
+            }
             Err(error) => {
+                self.budget.files += 1;
                 if depth == 0 {
                     for source in &mut self.sources {
                         source.note(error.into(), &error.to_string());
@@ -90,6 +102,7 @@ impl Config<'_> {
             }
         };
         if self.chain.contains(&candidate.identity()) {
+            self.budget.files += 1;
             self.uncertain("Apache include cycle detected");
             return;
         }
@@ -200,6 +213,10 @@ impl Config<'_> {
         if !relevant {
             return;
         }
+        if key == "errorlog" {
+            self.errors
+                .remove(&self.stack.last().map_or(0, |block| block.host));
+        }
         let Some(value) = words.get(1) else {
             self.uncertain("An Apache logging or include directive has no value");
             return;
@@ -247,6 +264,7 @@ impl Config<'_> {
                     let index = usize::from(key != "errorlog");
                     self.sources[index]
                         .uncertain("A piped or provider Apache log destination is unsupported");
+                    self.sources[index].status = Status::Unsupported;
                     return;
                 }
                 let path = match literal_path(&value, self.server_root.as_deref()) {
@@ -300,6 +318,11 @@ impl Config<'_> {
     }
 
     fn include(&mut self, path: &Path, depth: usize, optional: bool) {
+        if self.include_expansions >= CONFIG_FILES || self.budget.files >= CONFIG_FILES {
+            self.uncertain("Apache include expansion limit reached");
+            return;
+        }
+        self.include_expansions += 1;
         if !path.starts_with(self.roots.install()) {
             self.uncertain("External Apache configuration includes are not read");
             return;
@@ -324,7 +347,14 @@ impl Config<'_> {
                 self.uncertain("This Apache include wildcard is unsupported");
                 return;
             };
-            let (entries, capped) = match files::directory_entries(parent, DIRECTORY_ENTRIES) {
+            if self.directory_entries >= DIRECTORY_ENTRIES {
+                self.uncertain("Apache include directory scan limit reached");
+                return;
+            }
+            let (entries, capped) = match files::directory_entries(
+                parent,
+                DIRECTORY_ENTRIES - self.directory_entries,
+            ) {
                 Ok(entries) => entries,
                 Err(FileError::Missing) if optional => return,
                 Err(_) => {
@@ -332,6 +362,7 @@ impl Config<'_> {
                     return;
                 }
             };
+            self.directory_entries += entries.len();
             if capped {
                 self.uncertain("Apache include directory scan limit reached");
             }

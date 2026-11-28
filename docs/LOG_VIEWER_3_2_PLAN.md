@@ -5,19 +5,65 @@
 This is an implementation plan. The baseline is `2f876bc` on `feature/v3-components`. Toolbox 3.1.0 was built from `83f4b64`. Its canonical local gate passed with 1,539 library tests and 17 ignored. Windows VM qualification remains pending. The viewer belongs to the standalone Toolbox and uses its selected XAMPP installation and Work Root. [Current handoff](../NEXT_SESSION.md) · [3.1 audit](PRODUCTION-READINESS-AUDIT-2026-11-28-pass42.md)
 
 - [x] 3.2 plan written
-- [ ] Discovery and reader implemented
+- [x] Configured-file registry and bounded discovery implemented
+- [ ] Service/runtime override checks and remaining trust qualification completed
+- [ ] Bounded reader, records, redaction and follow implemented
 - [ ] CLI and GUI implemented
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
-Implementation has started in separate commits. `17f33cc` adds the opened-handle
-file boundary and exact-candidate authorization. The catalog increment adds the
-source registry, bounded configuration/directory reads, and discovery for PHP,
-Mailpit and Toolbox. Apache discovery now supports bounded local includes,
-literal definitions, known conditional branches and virtual hosts; unresolved
-branches are marked as partial discovery. MariaDB, Tomcat and legacy-source
-discovery remain pending, followed by the reader and operator surfaces. No viewer entry point or
-3.2 installer is available yet; these increments retain source version 3.1.0.
+Implementation has started in separate commits: `17f33cc` adds the opened-handle
+file boundary, `94a11fc` the registry and PHP/Mailpit/Toolbox discovery, and
+`e481ad6` Apache configuration traversal. Configured-file discovery now covers
+all ten source IDs, including MariaDB, both JULI streams, Mercury and FileZilla
+0.9. No viewer entry point or 3.2 installer is available yet; these increments
+retain source version 3.1.0.
+
+### Implemented discovery and its current limits
+
+The library reports configured destinations. It does not yet establish the
+effective configuration of a running service: Apache service/registry arguments,
+MariaDB service option files, and Tomcat procrun/JVM overrides still need session
+integration. Do not present these results as a verified active-server inventory.
+Each source returns individual file statuses and a `partial` flag with reasons;
+a readable file does not hide unresolved branches, unsafe generations or caps.
+
+| Source | Implemented configuration discovery |
+| --- | --- |
+| Apache error/access | Explicit ServerRoot, literal Define values, known IfModule/IfDefine branches, virtual hosts, local Include/IncludeOptional and a single `*` in the filename. Last ErrorLog per server context wins; shared paths and identities are deduplicated. Unknown conditions, dynamic paths, directory globs, continued directives and external includes are reported as unresolved. Piped/provider logs are unsupported. Access remains opt-in. |
+| PHP | Explicit absolute error_log, disabled log_errors, per-site and environment-dependent settings. Relative runtime paths remain unresolved. |
+| MariaDB | Existing server_option semantics, absolute error paths or paths relative to an explicitly absolute datadir, and numbered uncompressed rotations. A stock mysql_error.log fallback is labelled partial. Includes, version-specific groups, console/log-basename overrides, hostname-derived names, relative datadir and paths needing option-file escape resolution remain unresolved. |
+| Tomcat | Separate Catalina/localhost streams from the stock named JULI FileHandler/AsyncFileHandler settings. Literal custom directories, prefixes/suffixes and nonrotating files are supported. Date names must be valid yyyy-mm-dd dates. Relative directories, custom handler names, other variable expansion and complex properties syntax remain unresolved. catalina.base is mapped to the selected Tomcat layout, pending runtime verification. |
+| Mercury | Explicit .log destinations in MercuryS, MercuryH, Maiser and MercuryB sections. Missing settings, disabled logging and unresolved paths are distinct. Session transcripts are outside the supported family. Module activity is not yet verified. |
+| FileZilla 0.9 | Read-only logging flags through the existing XML parser. Disabled stock logging is explicit. Enabled logging scans the fixed Logs directory for FileZilla Server.log and valid fzs-yyyy-mm-dd.log names, including retained history. Both stock XML filename spellings are recognized; 1.x and unknown flag/type values remain unresolved. |
+| Mailpit / Toolbox | Existing Mailpit layout; recognized current and prior Toolbox session JSONL names only. |
+
+Configuration reads are limited to 1 MiB per file and 32 attempts across a
+discovery. Apache also bounds include depth to four, expansion to 32 and wildcard
+directory entries to 1,024. Other directory scans examine at most 1,024 entries;
+each source retains at most 32 file descriptors. Limits are explicit in notes
+and partial coverage. No server program is executed and no database is queried.
+
+Focused fixtures cover supported paths, includes, dates, rotation patterns,
+disabled/unknown settings, external approval, bounds and serialization redaction.
+An opt-in test copies only text configs from a vendor XAMPP tree, retargets them
+into scratch folders, and creates synthetic log files; it never copies database
+or vendor log contents. Run it with `XAMPP_TOOLBOX_LOG_VENDOR_ROOT` set to a
+vendor-only copy:
+
+```powershell
+cargo test -p xampp-toolbox --lib stock_vendor_configs_are_discovered_on_a_text_only_copy -- --ignored
+```
+
+See [the handoff](../NEXT_SESSION.md) for validation results.
+
+The supported shapes were checked against the workspace vendor copy and the
+primary references for [Apache configuration](https://httpd.apache.org/docs/2.4/mod/core.html),
+[MariaDB error logs](https://mariadb.com/docs/server/server-management/server-monitoring-logs/error-log)
+and [JULI file handlers](https://tomcat.apache.org/tomcat-9.0-doc/api/org/apache/juli/FileHandler.html).
+FileZilla 0.9 option and filename strings were checked in the vendor binary;
+that binary was not executed. Reader-format parsing and live service/task
+qualification remain separate work.
 
 3.2 delivers a read-only **Logs** page from Servers, a per-server **Logs** link, and an **Open logs** action beside applicable failure excerpts. The page displays discovered sources, recent entries, severity and time filters, counts for the last 24 hours and seven days, an hourly timeline, follow, copy and export. The CLI shares discovery, parsing, filtering, coverage and redaction. Apache access logs are available by explicit selection and excluded from the aggregate view by default. A standalone source without a recognized text format can still show raw-style, redacted lines with unknown severity and time.
 
