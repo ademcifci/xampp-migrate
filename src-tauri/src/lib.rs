@@ -86,6 +86,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             log_viewer_commands::logs_open,
             log_viewer_commands::logs_query,
+            log_viewer_commands::logs_copy,
             log_viewer_commands::logs_poll,
             log_viewer_commands::logs_approve,
             log_viewer_commands::logs_close,

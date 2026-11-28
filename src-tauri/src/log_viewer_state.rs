@@ -10,7 +10,7 @@ use std::{
 };
 use xampp_toolbox::log_viewer::{
     files::{AuthorizedFile, FileError, HandleBudget, Roots},
-    snapshot::{LiveSnapshot, Page, PollSummary, Query, QueryError, Selection},
+    snapshot::{Copied, LiveSnapshot, Page, PollSummary, Query, QueryError, Selection},
     sources,
 };
 
@@ -200,6 +200,22 @@ impl Viewer {
                 .dataset
                 .snapshot()
                 .query(&session.roots, &query)
+                .map_err(ViewerError::Query)
+        })
+    }
+
+    pub fn copy_filtered(
+        &self,
+        id: &str,
+        selected: SelectedRoots,
+        query: Query,
+        validate: impl Fn() -> Result<(), ViewerError>,
+    ) -> Result<Copied, ViewerError> {
+        self.request(id, selected, validate, |session| {
+            session
+                .dataset
+                .snapshot()
+                .copy_filtered(&session.roots, &query)
                 .map_err(ViewerError::Query)
         })
     }

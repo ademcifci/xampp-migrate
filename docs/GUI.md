@@ -33,6 +33,15 @@ preserves focus and scroll; Show latest moves the log table to its newest page.
 Paging pauses follow. **Copy page** and **Copy selected** copy displayed redacted
 records only, without logging their contents or search terms to diagnostics.
 
+**Copy filtered** copies all matching retained entries across pages, with filters,
+revision, query time, counts, timeline and coverage in a metadata block. It pauses
+Follow and uses the displayed revision. If that revision has changed, choose
+Show latest or apply the filters before requesting the copy again. It does not
+silently copy a different revision. Results over 16 MiB fail without changing the
+clipboard; narrow the filters and retry. Empty results still copy their coverage.
+Session approval references are omitted. Logs may contain private operational
+details despite redaction; history remains incomplete. File export is pending.
+
 Hiding pauses polling, returning resumes the cursor, and leaving closes the
 session. Late opens are disposed before a replacement opens. Expiry triggers a
 fresh bounded capture with a possible-history-gap notice. Busy requests retry;
@@ -65,13 +74,14 @@ A file changed during review must be reviewed again. An old confirmation cannot
 approve a replacement session. Sessions allow up to 320 approved paths; Refresh
 sources starts a new session when that limit is reached. Approval labels and log
 contents do not pass through diagnostic command logging. CLI queries continue
-to support exact-file approval. Runtime checks and full filtered copy/export
+to support exact-file approval. Runtime checks and UTF-8 text/JSON file export
 remain pending.
 
 ### Development IPC
 
 Development IPC provides `logs_open(selection)`, `logs_query(session, query)`,
-`logs_poll(session)`, `logs_approve(session, approval)` and `logs_close(session)`.
+`logs_poll(session)`, `logs_approve(session, approval)`, `logs_copy(session, query)`
+and `logs_close(session)`.
 Selection is `"all"`,
 `{"source":"php-error"}` (with any registered source ID) or
 `{"server":"apache"}` (with a registered server ID). Open returns an
@@ -88,6 +98,13 @@ and returns a poll summary for querying the updated dataset. It uses the same
 blocking worker, session mutex, root/job checks and byte/handle limits as reads.
 `stale_approval` and `approval_limit` query details are retryable review errors;
 they do not discard existing records or silently approve another candidate.
+
+`logs_copy` returns `{text, entries}` for all matching retained entries, ignoring
+the page offset but validating the revision, filters, roots and session. It runs
+under the same request mutex, without advancing the dataset, and strips approval
+references from metadata. `copy_limit` rejects the complete result above 16 MiB;
+no partial text is returned. The UI serializes the request with follow, discards
+results after navigation/filter changes and never automatically retries a copy.
 
 Only one request uses the viewer at a time, on a blocking worker. Errors carry
 `code` and optional `detail`, including busy, stale session, expired, stale roots,

@@ -68,6 +68,11 @@ now provides one session, serialized open/query/poll/close IPC, root/job
 invalidation and five-minute idle expiry. Reads run on blocking workers and do
 not reserve the mutation job slot. The screen uses shared filters, counts, a UTC
 hourly timeline and paging. Copy page/selected copies displayed redacted entries.
+Copy filtered pauses follow and copies every matching retained entry with filters,
+revision, query time, counts, timeline and coverage. It has a separate 16 MiB
+output cap and requires an explicit updated view if the displayed revision has
+expired; no partial copy or automatic retry occurs. Session approval references
+are omitted. Redaction is best effort; copied logs may contain private details.
 Follow pauses on hide, holds new rows until Show latest and closes on navigation;
 expired sessions reopen with a gap notice. Log contents and search text do not
 go through frontend diagnostic command logging.
@@ -84,7 +89,7 @@ siblings need a separate review. Closing, refreshing, expiry or folder/job
 invalidation clears grants; they are not saved or logged. A changed/expired
 confirmation cannot silently approve a new file or session. Read/page budgets
 continue to apply after approval. Sessions allow up to 320 approved paths.
-Service/runtime overrides and full filtered copy/export remain pending;
+Service/runtime overrides and UTF-8 text/JSON file export remain pending;
 Refresh sources performs a new bounded capture and requires fresh file approvals.
 See [GUI usage](GUI.md#logs-32-development).
 Continue using the existing session files and bounded failure excerpts

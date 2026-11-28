@@ -1,6 +1,7 @@
 use super::super::{files::Candidate, records::TimeBasis, sources};
 use super::*;
 mod approvals;
+mod copy;
 mod discovery;
 
 struct Fixture(PathBuf);

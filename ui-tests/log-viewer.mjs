@@ -11,9 +11,15 @@ async function logsMock(cmd, args, state) {
   if (cmd === "servers_snapshot") return { root: "D:\\fixture", elevated: false, rows: [{ id: "apache", name: "Apache", version: "2.4", status: "Running", how: "Service", pids: [7], ports: [], can_start: false, can_stop: true, can_restart: true, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null }] };
   if (cmd === "servers_action") return { outcomes: [{ id: "apache", success: false, message: "Failed fixture log tail" }] };
   if (cmd === "logs_close") { state.closed.push(args.session); return true; }
-  if (!["logs_open", "logs_query", "logs_poll", "logs_approve"].includes(cmd)) return null;
+  if (!["logs_open", "logs_query", "logs_poll", "logs_approve", "logs_copy"].includes(cmd)) return null;
   state.concurrent++; state.maximum = Math.max(state.maximum, state.concurrent);
   try {
+    if (cmd === "logs_copy") {
+      (state.copyRequests ||= []).push(args);
+      if (state.holdCopy) await new Promise(resolve => { window.__releaseLogCopy = resolve; });
+      if (state.copyError) { const error = state.copyError; state.copyError = null; throw error; }
+      return { text: "filtered-copy-fixture: private-log-fixture [REDACTED]\nApache fixture\nunknown time fixture\nHistory is incomplete.\nCoverage and filters: " + JSON.stringify(args.query), entries: 3 };
+    }
     if (cmd === "logs_approve") {
       (state.approvalRequests ||= []).push(args);
       if (state.approvalError) { const error = state.approvalError; state.approvalError = null; state.approvalReference = "changed-file"; throw error; }
@@ -52,6 +58,7 @@ async function logsMock(cmd, args, state) {
     const page = { revision: state.revision, query_time: "2026-11-28T13:00:00Z", filters: query, matching_entries: entries.length, entries: entries.slice(query.offset, query.offset + 2), next_offset: entries.length > query.offset + 2 ? query.offset + 2 : null, counts, timeline: verified.length ? [hour, { ...hour, utc: "2026-11-28T11:00:00Z", errors: 0, warnings: 0, coverage: "no_verified_coverage" }] : [], timeline_clipped: false,
       coverage: { retained_entries: entries.length, evicted_entries: 0, limits: [], sources: [{ source: selected || "php-error", selected: true, status: state.external ? "approval_required" : selected === "mailpit" ? "missing" : "available", partial: true, notes: ["Configured destination; runtime overrides unverified"] }], files: [{ aliases: [selected || "php-error"], path_label: "D:\\fixture\\<img src=x>\\error.log", status: state.external ? "approval_required" : selected === "mailpit" ? "missing" : "available", following: !state.external, scan: { gaps: ["tail_limit"], windows1252_fallback: true } }] } };
     if (state.external) page.coverage.files[0].approval = state.approvalReference || `external-${state.opens}`;
+    if (state.scrubFilter) page.filters = { ...query, text: "[REDACTED]" };
     if (state.newEntry) page.coverage.files.push({ aliases: [selected || "php-error"], path_label: "D:\\fixture\\newly-discovered.log", status: "available", following: true, scan: { gaps: [], windows1252_fallback: false } });
     return cmd === "logs_open" ? { session: `session-${state.opens}`, page } : page;
   } finally { state.concurrent--; }
@@ -146,6 +153,53 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   check("root change clears stale entries and stops follow", await race.locator("#logs-entries tr").count() === 0 && !await race.isChecked("#logs-follow"));
   await race.close();
   await testExternalApproval(browser, url, withMockedTauri, check);
+  await testFilteredCopy(browser, url, withMockedTauri, check);
+}
+
+async function testFilteredCopy(browser, url, withMockedTauri, check) {
+  console.log("Logs: full filtered copy, revision boundaries and clipboard failures");
+  const page = await browser.newPage();
+  await withMockedTauri(page, logsMock, { opens: 0, polls: 0, queries: 0, revision: 1, closed: [], concurrent: 0, maximum: 0 });
+  await page.goto(url, { waitUntil: "networkidle" }); await page.click("#mode-servers"); await page.click("#servers-logs");
+  await page.waitForSelector("#logs-entries tr");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.__copiedLogs = text; window.__copyWrites = (window.__copyWrites || 0) + 1; } } }));
+  await page.click("#logs-copy-filtered");
+  await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("3 matching retained entries copied"));
+  check("filtered copy spans the result and carries coverage beyond the displayed page", await page.evaluate(() => window.__copiedLogs.includes("unknown time fixture") && window.__copiedLogs.includes("History is incomplete") && window.__copiedLogs.includes("[REDACTED]")) && await page.locator("#logs-entries tr").count() === 2);
+  check("copy pauses follow and sends the displayed revision and filters", !await page.isChecked("#logs-follow") && await page.evaluate(() => { const query = window.__mockState.copyRequests[0].query; return query.revision === 1 && query.offset === 0 && query.level === "all" && query.source === null; }));
+  await page.click("#logs-next"); await page.waitForFunction(() => document.querySelector("#logs-entries").textContent.includes("unknown time fixture"));
+  await page.click("#logs-copy-filtered"); await page.waitForFunction(() => window.__copyWrites === 2);
+  check("copy from a later page still requests the entire result", await page.evaluate(() => window.__mockState.copyRequests[1].query.offset === 0));
+  for (const detail of ["stale_revision", "copy_limit"]) {
+    await page.evaluate(detail => { window.__mockState.copyError = { code: "query", detail }; }, detail);
+    await page.click("#logs-copy-filtered");
+    await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("Nothing was copied"));
+    check(`${detail} leaves the clipboard and visible rows unchanged`, await page.evaluate(() => window.__copyWrites === 2) && (await page.textContent("#logs-entries")).includes("unknown time fixture"));
+  }
+  await page.evaluate(() => { window.__mockState.holdCopy = true; });
+  await page.click("#logs-copy-filtered"); await page.waitForFunction(() => !!window.__releaseLogCopy);
+  const before = await page.evaluate(() => window.__mockState.copyRequests.length);
+  await page.evaluate(() => document.querySelector("#logs-copy-filtered").click());
+  await page.click("#logs-back"); await page.click("#servers-logs");
+  await page.evaluate(() => { window.__mockState.holdCopy = false; window.__releaseLogCopy(); });
+  await page.waitForFunction(() => window.__mockState.opens === 2);
+  check("duplicate clicks and results from a closed viewer cannot write the clipboard", await page.evaluate(count => window.__mockState.copyRequests.length === count && window.__copyWrites === 2, before));
+  await page.waitForSelector("#logs-entries tr"); await page.uncheck("#logs-follow");
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("fixture denied"); }; });
+  await page.click("#logs-copy-filtered"); await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("Could not write to the clipboard"));
+  check("clipboard denial has a retryable message without reopening the session", await page.evaluate(() => window.__mockState.opens === 2));
+  await page.evaluate(() => { window.__mockState.scrubFilter = true; navigator.clipboard.writeText = async text => { window.__copiedLogs = text; }; });
+  await page.fill("#logs-text", "private-log-fixture"); await page.locator("#logs-filters button[type=submit]").click();
+  await page.waitForFunction(() => document.querySelectorAll("#logs-entries tr").length === 1);
+  await page.click("#logs-copy-filtered");
+  await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("matching retained entries copied"));
+  check("copy reuses the original applied search when returned metadata is scrubbed", await page.evaluate(() => window.__mockState.copyRequests.at(-1).query.text === "private-log-fixture"));
+  check("filtered copy contents and search never enter diagnostic logging", await page.evaluate(() => !JSON.stringify(window.__diagnosticEvents || []).includes("filtered-copy-fixture")));
+  check("filtered copy remains serialized with other log requests", await page.evaluate(() => window.__mockState.maximum === 1));
+  await page.evaluate(() => { window.__mockState.copyError = { code: "stale_roots" }; window.__copiedLogs = "unchanged clipboard"; });
+  await page.click("#logs-copy-filtered"); await page.waitForFunction(() => document.querySelector("#logs-status").textContent.includes("Nothing was copied"));
+  check("folder changes during copy clear the stale view without writing the clipboard", await page.locator("#logs-entries tr").count() === 0 && await page.evaluate(() => window.__copiedLogs === "unchanged clipboard"));
+  await page.close();
 }
 
 async function testExternalApproval(browser, url, withMockedTauri, check) {

@@ -16,7 +16,8 @@ This is an implementation plan. The baseline is `2f876bc` on `feature/v3-compone
 - [x] Multi-source desktop follow sessions and lifecycle implemented
 - [x] CLI list/show implemented
 - [x] Desktop exact-file session approval implemented
-- [ ] Full filtered copy/export implemented
+- [x] Full filtered clipboard copy with coverage implemented
+- [ ] UTF-8 text/JSON file export implemented
 - [ ] Local gate and release build completed
 - [ ] Windows VM qualification completed
 
@@ -37,8 +38,9 @@ Legacy text remains unknown; Toolbox JSON exposes recognized fields only.
 File coverage records scanned bytes, offsets, encoding assumptions and gaps.
 The development CLI exposes `logs list` and `logs show`, using the shared snapshot
 and query implementation. JSON streams every matching retained entry with one
-copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). Full filtered
-copy/export and runtime override checks remain pending.
+copy of metadata. See [CLI usage](DIAGNOSTICS.md#development-cli). UTF-8 text/JSON
+file export and runtime override checks remain pending. Full filtered clipboard
+copy is implemented.
 Shared snapshots now deduplicate file identities and retain at most 8,000 entries
 or 16 MiB including entry metadata. They share a 16 MiB input/32-read-attempt
 budget and expose per-source/file status, aliases and gaps. Once retention fills,
@@ -161,7 +163,20 @@ Duplicate clicks are ignored, review-button focus survives follow, and completio
 returns focus to the coverage summary. Approval contents bypass diagnostic
 command logging.
 
-Full filtered copy/export and runtime checks remain pending. CLI follow remains
+Copy filtered now copies every matching retained entry, regardless of paging,
+with one metadata block containing the filters, revision, query time, counts,
+timeline and coverage. It uses the original applied filters even when returned
+metadata scrubs the search text. Follow pauses on request. The backend serializes
+all matching pages under the existing session mutex, without polling or recapture.
+An outdated displayed revision requires an explicit updated view and another
+copy request; it never silently copies a newer result. Approval references are
+omitted from clipboard metadata. The complete UTF-8 result has its own 16 MiB
+output cap in addition to existing retention and page caps; overflow returns no
+partial result. Leaving/changing the view discards pending responses. Clipboard
+denial is reported without reopening the session. Contents bypass diagnostics.
+The copy warns that history is incomplete and operational details may be private.
+
+UTF-8 text/JSON file export and runtime checks remain pending. CLI follow remains
 outside 3.2.
 
 Apache common/combined access status classes map 5xx to error, 4xx to warning

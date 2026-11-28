@@ -22,7 +22,9 @@ const PAGE_BYTES: usize = 1024 * 1024;
 const TIMELINE_HOURS: i64 = 168;
 static REVISION: AtomicU64 = AtomicU64::new(1);
 
+mod copy;
 mod live;
+pub use copy::Copied;
 pub use live::{LiveSnapshot, PollSummary};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -91,6 +93,8 @@ pub enum QueryError {
     StaleApproval,
     #[error("This session reached its external-file approval limit; start a new session")]
     ApprovalLimit,
+    #[error("The filtered clipboard result exceeds 16 MiB; narrow the filters")]
+    CopyLimit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

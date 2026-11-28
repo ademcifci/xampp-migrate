@@ -3,7 +3,7 @@ use crate::{
     state::AppState,
 };
 use tauri::{AppHandle, Manager};
-use xampp_toolbox::log_viewer::snapshot::{Page, PollSummary, Query, Selection};
+use xampp_toolbox::log_viewer::snapshot::{Copied, Page, PollSummary, Query, Selection};
 
 fn selected(state: &AppState) -> Result<SelectedRoots, ViewerError> {
     let settings = state.lock_settings();
@@ -54,6 +54,23 @@ pub async fn logs_query(
         state
             .logs
             .query(&session, roots.clone(), query, || validate(&state, &roots))
+    })
+    .await
+    .map_err(|_| ViewerError::StaleSession)?
+}
+
+#[tauri::command]
+pub async fn logs_copy(
+    app: AppHandle,
+    session: String,
+    query: Query,
+) -> Result<Copied, ViewerError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let roots = selected(&state)?;
+        state
+            .logs
+            .copy_filtered(&session, roots.clone(), query, || validate(&state, &roots))
     })
     .await
     .map_err(|_| ViewerError::StaleSession)?

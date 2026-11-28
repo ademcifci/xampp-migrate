@@ -41,6 +41,60 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn filtered_copy_uses_the_current_session_without_advancing_or_reopening_it() {
+    let fixture = Fixture::new();
+    let viewer = Viewer::default();
+    let opened = viewer
+        .open(fixture.selected(), Selection::All, || Ok(()))
+        .unwrap();
+    let query = Query::new(opened.page.revision);
+    let copied = viewer
+        .copy_filtered(
+            &opened.session,
+            fixture.selected(),
+            query.clone(),
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(copied.entries, 1);
+    assert!(copied.text.contains("fixture"));
+    assert_eq!(
+        viewer
+            .query(
+                &opened.session,
+                fixture.selected(),
+                query.clone(),
+                || Ok(())
+            )
+            .unwrap()
+            .revision,
+        opened.page.revision
+    );
+    let polled = viewer
+        .poll(&opened.session, fixture.selected(), || Ok(()))
+        .unwrap();
+    assert_eq!(
+        viewer
+            .copy_filtered(&opened.session, fixture.selected(), query, || Ok(()))
+            .unwrap_err(),
+        ViewerError::Query(QueryError::StaleRevision)
+    );
+    let current = Query::new(polled.revision);
+    assert!(viewer
+        .copy_filtered(&opened.session, fixture.selected(), current.clone(), || Ok(
+            ()
+        ))
+        .is_ok());
+    viewer.close(&opened.session);
+    assert_eq!(
+        viewer
+            .copy_filtered(&opened.session, fixture.selected(), current, || Ok(()))
+            .unwrap_err(),
+        ViewerError::StaleSession
+    );
+}
+
+#[test]
 fn approving_a_discovered_file_preserves_the_session_and_expires_on_replacement() {
     use std::io::Write;
     let fixture = Fixture::new();

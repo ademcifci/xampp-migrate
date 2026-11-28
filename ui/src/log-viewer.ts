@@ -11,7 +11,7 @@ type Page = {
   timeline: { utc: string; errors: number; warnings: number; other: number; coverage: string }[]; timeline_clipped: boolean;
   coverage: { sources: { source: string; selected: boolean; status: string; partial: boolean; notes: string[] }[]; files: FileReport[]; retained_entries: number; evicted_entries: number; limits: string[] };
 };
-type Task = "open" | "query" | "poll" | "approve";
+type Task = "open" | "query" | "poll" | "approve" | "copy";
 const $ = (id: string) => document.getElementById(id)!;
 const button = (id: string) => $(id) as HTMLButtonElement;
 const field = (id: string) => $(id) as HTMLInputElement;
@@ -27,7 +27,9 @@ export function initLogViewer(host: { back(): void }) {
   let session: string | null = null, queued: Task | null = null;
   let capturedScope = "";
   let displayed: Page | null = null, waiting: Page | null = null;
+  const pageQueries = new WeakMap<Page, Query>();
   let approvalRequest: FileReport | null = null;
+  let copyRequest: { session: string; query: Query; generation: number } | null = null;
   let reviewing = false;
   let approvalNotice = false;
   let applied: Filters = { level: "all", time: "all", text: "" };
@@ -41,11 +43,12 @@ export function initLogViewer(host: { back(): void }) {
   function clearView() {
     displayed = null; waiting = null; selected.clear();
     for (const id of ["logs-entries", "logs-hours", "logs-sources", "logs-counts", "logs-page-status", "logs-coverage-summary", "logs-timeline-note"]) $(id).replaceChildren();
-    for (const id of ["logs-copy-page", "logs-copy-selected", "logs-prev", "logs-next", "logs-latest"]) button(id).disabled = true;
+    for (const id of ["logs-copy-page", "logs-copy-selected", "logs-copy-filtered", "logs-prev", "logs-next", "logs-latest"]) button(id).disabled = true;
     button("logs-latest").textContent = "Latest entries shown";
   }
   function enqueue(task: Task) {
-    const priority = { poll: 0, query: 1, approve: 2, open: 3 };
+    const priority = { poll: 0, query: 1, approve: 2, copy: 3, open: 4 };
+    if (queued === "copy" && copyRequest?.generation !== generation) { queued = null; copyRequest = null; }
     if (!queued || priority[task] > priority[queued]) queued = task;
     void pump();
   }
@@ -61,6 +64,8 @@ export function initLogViewer(host: { back(): void }) {
     return { level: ["all", "problems"].includes(level) ? level : { level }, time: since ? { since } : range, text: field("logs-text").value };
   }
   function apply(reopen = false) {
+    if (queued === "copy") queued = null;
+    copyRequest = null;
     try { applied = readFilters(); }
     catch (error) { generation++; field("logs-follow").checked = false; if (queued === "poll") queued = null; $("logs-status").textContent = `Filters were not applied. ${(error as Error).message}`; return; }
     generation++; offset = 0; previous = []; waiting = null;
@@ -77,6 +82,16 @@ export function initLogViewer(host: { back(): void }) {
     let id = session;
     let initial: Page | undefined;
     try {
+      if (task === "copy") {
+        const request = copyRequest;
+        if (!request || request.generation !== generation || request.session !== session) return;
+        const copied = await invoke<{ text: string; entries: number }>("logs_copy", { session: request.session, query: request.query });
+        if (!current() || document.hidden || session !== request.session) return;
+        try { await navigator.clipboard.writeText(copied.text); }
+        catch { if (current()) $("logs-status").textContent = "Could not write to the clipboard. Try Copy filtered again."; return; }
+        if (current()) $("logs-status").textContent = `${copied.entries} matching retained entries copied with filters and coverage. Follow paused.`;
+        return;
+      }
       if (task === "approve") {
         const file = approvalRequest; approvalRequest = null;
         if (!file?.approval || !id) return;
@@ -109,6 +124,7 @@ export function initLogViewer(host: { back(): void }) {
       if (!current()) return;
       const page = initial && filters.level === "all" && filters.time === "all" && !filters.text && requestedOffset === 0 ? initial : await invoke<Page>("logs_query", { session: id, query: { ...filters, revision, source: null, offset: task === "poll" ? 0 : requestedOffset } });
       if (!current()) return;
+      pageQueries.set(page, { ...filters, revision: page.revision, source: null, offset: page.filters.offset });
       revision = page.revision;
       if (task === "poll" && document.hidden) { waiting = page; return; }
       if (task === "poll" && displayed) {
@@ -128,6 +144,14 @@ export function initLogViewer(host: { back(): void }) {
     } catch (error) {
       if (!current()) return;
       const failure = error as { code?: string; detail?: string };
+      if (task === "copy") {
+        const detail = failure.detail;
+        if (failure.code !== "query" && failure.code !== "busy") {
+          if (id) void close(id); session = null; clearView(); field("logs-follow").checked = false;
+        }
+        $("logs-status").textContent = failure.code === "query" && detail === "copy_limit" ? "The filtered copy exceeds 16 MiB. Narrow the filters and try again. Nothing was copied." : failure.code === "query" && detail === "stale_revision" ? "The displayed revision changed. Choose Show latest or apply the filters, then try Copy filtered again. Nothing was copied." : "The filtered result could not be copied. Review or refresh the view and try again. Nothing was copied.";
+        return;
+      }
       if (task === "approve") {
         if (failure.code === "query" && failure.detail === "stale_approval") {
           $("logs-notice").textContent = "The file changed or is no longer available for approval. It was not approved. Review the current file again.";
@@ -160,7 +184,7 @@ export function initLogViewer(host: { back(): void }) {
         const messages: Record<string, string> = { stale_roots: "The saved folders changed. Refresh sources to open their logs.", stale_session: "This log session ended. Refresh sources to open a new snapshot.", no_root: "Choose and save an XAMPP folder in Settings first.", file: "The saved folders could not be checked safely. Check their paths and access, then refresh.", query: "The requested view could not be read within its limits. Change the filters or refresh sources." };
         $("logs-status").textContent = messages[failure.code || ""] || "Could not read logs. Refresh sources to try again.";
       }
-    } finally { if (task === "approve") reviewing = false; busy = false; if (active && queued) void pump(); }
+    } finally { if (task === "copy") { copyRequest = null; button("logs-copy-filtered").disabled = !displayed; } if (task === "approve") reviewing = false; busy = false; if (active && queued) void pump(); }
   }
   function render(page: Page, rows: boolean) {
     displayed = page; waiting = null;
@@ -182,6 +206,7 @@ export function initLogViewer(host: { back(): void }) {
       button("logs-copy-selected").disabled = true;
     }
     button("logs-copy-page").disabled = page.entries.length === 0;
+    button("logs-copy-filtered").disabled = !!copyRequest;
     button("logs-next").disabled = page.next_offset === null; button("logs-prev").disabled = previous.length === 0;
     const peak = Math.max(1, ...page.timeline.map(hour => hour.errors + hour.warnings + hour.other));
     $("logs-hours").replaceChildren();
@@ -225,6 +250,13 @@ export function initLogViewer(host: { back(): void }) {
   button("logs-latest").addEventListener("click", () => { if (waiting) { offset = 0; previous = []; render(waiting, true); $("logs-table-wrap").scrollTop = 0; $("logs-table-wrap").focus({ preventScroll: true }); } });
   button("logs-copy-page").addEventListener("click", () => void copy(false));
   button("logs-copy-selected").addEventListener("click", () => void copy(true));
+  button("logs-copy-filtered").addEventListener("click", () => {
+    if (!displayed || !session || copyRequest) return;
+    copyRequest = { session, query: { ...(pageQueries.get(displayed) || displayed.filters), offset: 0 }, generation };
+    button("logs-copy-filtered").disabled = true; field("logs-follow").checked = false;
+    if (queued === "poll") queued = null;
+    enqueue("copy");
+  });
   button("logs-next").addEventListener("click", () => { if (displayed?.next_offset !== null && displayed) { previous.push(displayed.filters.offset); offset = displayed.next_offset; field("logs-follow").checked = false; generation++; enqueue("query"); } });
   button("logs-prev").addEventListener("click", () => { const last = previous.pop(); if (last !== undefined) { offset = last; field("logs-follow").checked = false; generation++; enqueue("query"); } });
   field("logs-follow").addEventListener("change", () => { if (field("logs-follow").checked) { offset = 0; previous = []; generation++; enqueue("query"); } else { if (queued === "poll") queued = null; $("logs-status").textContent = "Follow paused."; } });
@@ -237,6 +269,6 @@ export function initLogViewer(host: { back(): void }) {
       applied = { level: "all", time: "all", text: "" }; offset = 0; previous = []; needsPoll = false; field("logs-follow").checked = true;
       clearView(); approvalNotice = false; $("logs-notice").textContent = ""; document.title = "Logs — XAMPP Toolbox"; $("logs-title").focus(); enqueue("open");
     },
-    leave() { active = false; generation++; queued = null; approvalRequest = null; if (session) void close(session); session = null; clearView(); },
+    leave() { active = false; generation++; queued = null; copyRequest = null; approvalRequest = null; if (session) void close(session); session = null; clearView(); },
   };
 }

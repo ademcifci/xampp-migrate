@@ -17,6 +17,10 @@ failure excerpt. Filter by source, level/Problems, time and text; inspect counts
 the UTC timeline and source coverage. Follow pauses when hidden and holds new
 rows until **Show latest**, preserving the view you are reading. Paging pauses
 follow; **Copy page** and **Copy selected** copy displayed redacted entries.
+**Copy filtered** pauses follow and copies all matching retained entries across
+pages with filters and coverage. An expired displayed revision needs an updated
+view and a fresh copy request. Results above 16 MiB leave the clipboard unchanged;
+narrow the filters and retry. Copied logs may contain private operational details.
 While visible, Follow checks for new files about every five seconds without
 replacing the current dataset. Coverage identifies retired generations and
 capacity limits; later writes to retired files are not observed. Use **Refresh
@@ -24,8 +28,8 @@ sources** for a fresh capture. For an external candidate, expand **Sources, file
 and coverage**, choose **Review external file** and confirm **Read file** after
 reviewing its source and path label. This approves only that exact file for the
 current session; replacements and siblings need their own approval. Closing,
-refreshing, expiry or a folder/job change clears grants. Runtime checks and full
-filtered copy/export remain pending. See [GUI usage](GUI.md#logs-32-development),
+refreshing, expiry or a folder/job change clears grants. Runtime checks and UTF-8
+text/JSON file export remain pending. See [GUI usage](GUI.md#logs-32-development),
 [progress and limits](LOG_VIEWER_3_2_PLAN.md) and [development CLI usage](DIAGNOSTICS.md#development-cli).
 
 ## Supported installs
