@@ -1,6 +1,6 @@
 # Production readiness audit, pass 41
 
-> **STATUS: SOURCE REVIEWED AND REMEDIATED.** The audit found one high and three medium defects. The fixes are committed. The final release gate and Windows VM qualification are pending.
+> **STATUS: SOURCE REVIEWED AND REMEDIATED; LOCAL GATE AND RELEASE BUILD PASSED.** The audit found one high and three medium defects; the fixes are committed. Windows VM qualification remains pending.
 
 - **Date:** 2026-11-28
 - **Application:** XAMPP Toolbox 3.0.0 candidate on `feature/v3-components`. Initial source reviewed through `9267507`, starting after the 2.0.41 build commit `b9a3cef` (source `3d71d62`).
@@ -17,7 +17,7 @@ All local reproduction writes were inside the repository's scratch area. No writ
 | Medium | 3 |
 | Low | 0 |
 
-The high finding could leave Mailpit's live database incomplete after an update failure. The medium findings affected custom Tomcat deployments and Mailpit's scheduled task. The four fixes are ready for the release gate.
+The high finding could leave Mailpit's live database incomplete after an update failure. The medium findings affected custom Tomcat deployments and Mailpit's scheduled task. The four fixes passed the local release gate. The 3.0.0 artifacts were built from clean source commit `ed6a00c809b911e06d1c26a4a6ed0f712de3e385`; `release-hashes.json` records their hashes and verified MSI payload. The canonical retry log is `.local-work/b8-release-3.0.0-retry1.log`. The library suite passed 1,486 tests with 17 ignored, and the workspace gate, audits, packaging regression and full UI smoke passed.
 
 ## H1. Mailpit update rollback can put a partial database in service
 
