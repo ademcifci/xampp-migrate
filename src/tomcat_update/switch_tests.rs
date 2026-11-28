@@ -688,9 +688,9 @@ fn control_panel_mode_skips_the_test_start_when_the_ports_are_taken() {
     );
     assert!(report.verification.is_none());
     assert!(
-        report.warnings.iter().any(|w| w.contains(
-            "Tomcat's ports are in use by another program, so the new Tomcat wasn't test-started; start it from the Control Panel and check it"
-        )),
+        report.warnings.iter().any(|w| w.contains("port 18010")
+            && w.contains("the new Tomcat wasn't test-started")
+            && w.contains("Control Panel")),
         "{:?}",
         report.warnings
     );
