@@ -72,7 +72,8 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
       // shortcut: the backend has no installed flag; no version, no process and no possible action is read as not installed. Replace with a real field if one is added.
       node.section.classList.toggle("is-absent", !row.version && !row.pids.length && !row.can_start && !row.can_stop && !row.can_restart);
       const adminActions = (["start", "stop", "restart"] as Action[]).filter(a => row[`can_${a}`] && row[`needs_admin_${a}`]);
-      node.reason.textContent = [row.reason, !data.elevated && adminActions.length ? `Administrator rights required: ${adminActions.join(", ")}.` : ""].filter(Boolean).join(" "); node.reason.hidden = !node.reason.textContent;
+      // Backend reasons may lack a full stop; without one the admin note runs on as the same sentence.
+      node.reason.textContent = [row.reason?.replace(/[^.!?]$/, "$&."), !data.elevated && adminActions.length ? `Administrator rights required: ${adminActions.join(", ")}.` : ""].filter(Boolean).join(" "); node.reason.hidden = !node.reason.textContent;
       if (row.id === "mariadb") $("servers-db-password-wrap").hidden = !row.stop_needs_password;
       node.error.textContent = errors.get(row.id) || ""; node.error.hidden = !node.error.textContent;
       (node.detail.querySelector(".servers-error-logs") as HTMLButtonElement).hidden = !node.error.textContent;

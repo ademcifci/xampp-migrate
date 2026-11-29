@@ -6,7 +6,7 @@
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { resolve } from "@tauri-apps/api/path";
-import { buildStepper, markStepper } from "./component-pages";
+import { buildStepper, markStepper, plural } from "./component-pages";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
 import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
@@ -602,7 +602,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       const names = dbs.slice(0, 10).join(", ");
       const more = dbs.length > 10 ? `, and ${dbs.length - 10} more` : "";
       result.textContent = dbs.length
-        ? `Connected. Found ${dbs.length} database(s): ${names}${more}.`
+        ? `Connected. Found ${plural(dbs.length, "database")}: ${names}${more}.`
         : "Connected, but there are no user databases.";
     } catch (e) {
       databasesFound = null;
@@ -702,7 +702,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
     const usable = wpSites.filter((s) => s.in_catalog).length;
     const skipped = wpSites.length - usable;
-    let status = `Found ${wpSites.length} WordPress site(s); ${usable} can be rehearsed on the test copy.`;
+    let status = `Found ${plural(wpSites.length, "WordPress site")}; ${usable} can be rehearsed on the test copy.`;
     if (skipped > 0) {
       status += ` ${skipped} need a manual catalog entry (could not read DB_NAME from wp-config.php).`;
     }
@@ -767,7 +767,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       const glyph = document.createElement("span");
       glyph.setAttribute("aria-hidden", "true");
       glyph.textContent = CHECK_LABEL[c.status].glyph;
-      badge.append(glyph, ` ${CHECK_LABEL[c.status].text}:`);
+      badge.append(glyph, ` ${CHECK_LABEL[c.status].text}`);
       const body = document.createElement("span");
       body.className = "check-body";
       const title = document.createElement("strong");
@@ -780,9 +780,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
     const failed = result.checks.filter((c) => c.status === "fail").length;
     $("ap-checks-summary").textContent = result.blocked
-      ? `${failed} check(s) failed. Fix them, then run the checks again.`
+      ? `${plural(failed, "check")} failed. Fix ${failed === 1 ? "it" : "them"}, then run the checks again.`
       : result.warnings > 0
-        ? `No failures, ${result.warnings} warning(s).`
+        ? `No failures, ${plural(result.warnings, "warning")}.`
         : "All checks passed.";
     $("ap-ack-row").hidden = result.blocked || result.warnings === 0;
   }
@@ -1179,7 +1179,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     });
     hint.textContent =
       view.unsettled > 0
-        ? `${view.unsettled} item(s) above still need a decision before you can continue to the upgrade.`
+        ? `${plural(view.unsettled, "item")} above still need${view.unsettled === 1 ? "s" : ""} a decision before you can continue to the upgrade.`
         : "";
   }
 
@@ -1224,7 +1224,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
     const estimate = run?.downtime_estimate;
     if (estimate) {
-      summaryRow(dl, "Estimated downtime", `About ${downtimeMinutes()} minute(s). ${estimate.note}`);
+      summaryRow(dl, "Estimated downtime", `About ${plural(downtimeMinutes()!, "minute")}. ${estimate.note}`);
     }
 
     await renderCarry();
@@ -1394,7 +1394,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     summaryRow(dl, "New version", i.staged_version);
     summaryRow(dl, "Your current install moves to", i.rollback_root);
     const minutes = downtimeMinutes();
-    summaryRow(dl, "Estimated downtime", minutes ? `About ${minutes} minute(s)` : "Not measured");
+    summaryRow(dl, "Estimated downtime", minutes ? `About ${plural(minutes, "minute")}` : "Not measured");
     const steps = $("ap-confirm-steps");
     steps.replaceChildren();
     for (const t of cutoverTitles) {
@@ -1431,7 +1431,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
     const minutes = downtimeMinutes();
     const ok = await ask(
-      `Upgrade now? Apache and MariaDB will be stopped${minutes ? ` for about ${minutes} minute(s)` : ""} ` +
+      `Upgrade now? Apache and MariaDB will be stopped${minutes ? ` for about ${plural(minutes, "minute")}` : ""} ` +
         "while the new version is swapped in.",
       { title: "Upgrade now?", kind: "warning", okLabel: "Upgrade now", cancelLabel: "Cancel" },
     );

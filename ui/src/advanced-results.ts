@@ -1,6 +1,8 @@
 // Plain-language summaries of Advanced mode command results. The raw JSON
 // stays available under "Full output"; this is what most people need to
 // know: did it work, and if not, what's wrong.
+import { plural } from "./component-pages";
+
 
 export type ItemStatus = "pass" | "warn" | "fail";
 export type SummaryItem = { status?: ItemStatus; text: string };
@@ -65,8 +67,8 @@ function audit(r: Json): Summary {
   ];
   return {
     headline: blockers.length
-      ? `${blockers.length} blocker(s) found. Fix them before backing up or staging.`
-      : `No blockers. ${findings.length} finding(s) recorded.`,
+      ? `${plural(blockers.length, "blocker")} found. Fix ${blockers.length === 1 ? "it" : "them"} before backing up or staging.`
+      : `No blockers. ${plural(findings.length, "finding")} recorded.`,
     kind: blockers.length ? "error" : "success",
     items: capped([...items, ...pathItems(r)]),
   };
@@ -78,7 +80,7 @@ function gates(r: Json): Summary {
   const failing = checks.filter((c) => severity(str(c.status)) !== "pass");
   const kind = decision === "GO" ? "success" : decision === "NO_GO" ? "error" : "warning";
   return {
-    headline: `Decision: ${decision || "unknown"}. ${checks.length - failing.length} of ${checks.length} check(s) passed.`,
+    headline: `Decision: ${decision || "unknown"}. ${checks.length - failing.length} of ${plural(checks.length, "check")} passed.`,
     kind,
     items: capped([
       ...failing.map((c) => ({ status: severity(str(c.status)) ?? "warn", text: `${str(c.name)}: ${str(c.detail)}` })),
@@ -92,7 +94,7 @@ function ports(rows: Json[]): Summary {
     status: (p.free ? "pass" : "warn") as ItemStatus,
     text: `${str(p.port)} ${str(p.label)}: ${p.free ? "free" : "in use"}`,
   }));
-  return { headline: `${rows.filter((p) => !p.free).length} of ${rows.length} port(s) in use.`, kind: "success", items };
+  return { headline: `${rows.filter((p) => !p.free).length} of ${plural(rows.length, "port")} in use.`, kind: "success", items };
 }
 
 /** A summary of any command's result, best effort. */
@@ -110,7 +112,7 @@ export function summarize(result: unknown): Summary {
     if (result.length && isObject(result[0]) && "port" in result[0] && "free" in result[0]) {
       return ports(result as Json[]);
     }
-    return { headline: `${result.length} item(s).`, kind: "success", items: [] };
+    return { headline: `${plural(result.length, "item")}.`, kind: "success", items: [] };
   }
   if (!isObject(result)) return { headline: "Done.", kind: "success", items: [] };
   const r = result;
@@ -170,7 +172,7 @@ export function summarize(result: unknown): Summary {
   if (typeof r.passed === "boolean" && Array.isArray(r.problems)) {
     const problems = (r.problems as unknown[]).map(str);
     return {
-      headline: r.passed ? "Configuration is valid." : `${problems.length} problem(s) found.`,
+      headline: r.passed ? "Configuration is valid." : `${plural(problems.length, "problem")} found.`,
       kind: r.passed ? "success" : "error",
       items: capped([...problems.map((p) => ({ status: "fail" as const, text: p })), ...pathItems(r)]),
     };
@@ -208,7 +210,7 @@ export function summarize(result: unknown): Summary {
       items: [
         ...(failed > 0
           ? [
-              { status: "warn" as const, text: `${failed} database export(s) failed` },
+              { status: "warn" as const, text: `${plural(failed, "database export")} failed` },
               {
                 status: "warn" as const,
                 text: "latest-backup.json was not updated until every export succeeds (or Allow partial backup is enabled).",

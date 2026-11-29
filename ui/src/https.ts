@@ -2,6 +2,7 @@
 // certificate, confirm, then the result. Thin on purpose: the work is in
 // src/local_https/, reached through the https_* commands in
 // src-tauri/src/https_commands.rs.
+import { plural, readableDate } from "./component-pages";
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
@@ -130,7 +131,7 @@ function normalizePath(raw: string): string {
 }
 
 function day(iso: string): string {
-  return iso.slice(0, 10);
+  return readableDate(iso); // shortcut: openssl-style dates ("Dec  1 2027") pass through unchanged, normalise if the backend ever sends them elsewhere.
 }
 
 export function initHttps(host: HttpsHost): Https {
@@ -250,9 +251,9 @@ export function initHttps(host: HttpsHost): Https {
     let cert: string;
     if (c) {
       cert = c.ours
-        ? `certificate made by this app, until ${c.not_after}`
+        ? `certificate made by this app, until ${day(c.not_after)}`
         : `certificate for ${c.names.length ? c.names.join(", ") : c.subject || "no names"}, issued by ${c.issuer}, ` +
-          (c.expired ? `expired ${c.not_after}` : `until ${c.not_after}`);
+          (c.expired ? `expired ${day(c.not_after)}` : `until ${day(c.not_after)}`);
     } else {
       cert = v.certificate_error ?? "no certificate of its own";
     }
@@ -314,7 +315,7 @@ export function initHttps(host: HttpsHost): Https {
         ...p.changed.map((c) => `Uses the new certificate: ${c}`),
         ...p.left_alone.map((c) => `Left as it is: ${c}`),
       ]);
-      $("https-preview-status").textContent = `${p.changed.length} HTTPS site(s) would use the new certificate.`;
+      $("https-preview-status").textContent = `${plural(p.changed.length, "HTTPS site")} would use the new certificate.`;
       button("https-to-confirm").hidden = !!status?.blockers.length || !!status?.state?.removal_pending;
     } catch (e) {
       if (seq !== planSeq) return;

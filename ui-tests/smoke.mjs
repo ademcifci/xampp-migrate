@@ -1337,7 +1337,7 @@ async function testAutopilotClickThrough(browser) {
   await page.fill("#ap-db-password", "pw");
   await page.click("#ap-test-db");
   await page.waitForTimeout(200);
-  check("test connection lists the databases", (await page.textContent("#ap-db-result")).includes("Found 2 database(s)"));
+  check("test connection lists the databases", (await page.textContent("#ap-db-result")).includes("Found 2 databases"));
   check("password sent to the connection test", (await mockState(page)).dbArgs?.dbPassword === "pw");
 
   await page.click("#ap-next");
@@ -1367,7 +1367,9 @@ async function testAutopilotClickThrough(browser) {
   check("Next goes to Pre-flight checks", (await apTitle(page)) === "Pre-flight checks");
   check("Next is labelled Start preparing", (await page.textContent("#ap-next")) === "Start preparing");
   check("Pre-flight checks mark Checks as current and Setup as complete", (await page.locator("#auto-app .component-stages li[aria-current='step']").allTextContents()).join() === "Checks" && await page.locator("#auto-app .component-stages li.is-complete").count() === 1);
-  check("failed check is shown with a text status", (await page.textContent("#ap-checks")).includes("Failed:"));
+  check("failed check is shown with a text status", (await page.textContent("#ap-checks")).includes("Failed"));
+  check("failed check badge has no trailing colon", !(await page.textContent("#ap-checks")).includes("Failed:"));
+  check("one failed check is singular", (await page.textContent("#ap-checks-summary")).startsWith("1 check failed. Fix it,"));
 
   await page.click("#ap-next");
   await page.waitForTimeout(200);
@@ -1377,7 +1379,7 @@ async function testAutopilotClickThrough(browser) {
 
   await page.click("#ap-rerun-checks");
   await page.waitForTimeout(300);
-  check("re-run clears the failure", !(await page.textContent("#ap-checks")).includes("Failed:"));
+  check("re-run clears the failure", !(await page.textContent("#ap-checks")).includes("Failed"));
   check("warnings ask for acknowledgement", await page.isVisible("#ap-ack-row"));
 
   await page.click("#ap-next");
@@ -1396,7 +1398,7 @@ async function testAutopilotClickThrough(browser) {
   check("finished run opens the results page", (await apTitle(page)) === "Test results");
   check("Test results belong to the Test copy phase", (await page.locator("#auto-app .component-stages li[aria-current='step']").allTextContents()).join() === "Test copy");
   check("results show the smoke test", (await page.textContent("#ap-summary")).includes("answered at"));
-  check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("About 5 minute(s)"));
+  check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("About 5 minutes"));
   // What the new install would drop is decided item by item in the panel above the report.
   check("results still point to the full report", (await page.textContent("#ap-differences")).includes("Full report:"));
   check("results list review-only changes", (await page.textContent("#ap-differences")).includes("review if you customised them") && (await page.textContent("#ap-differences")).includes("xampp-control.ini"));
@@ -1788,14 +1790,14 @@ async function testCarryDecisions(browser) {
   check("the results page lists the items to decide", (await page.locator("#ap-carry fieldset").count()) === 4);
   check("items are grouped by what they are", (await page.locator("#ap-carry summary").allTextContents()).some((t) => t.startsWith("Sites and Apache settings (1)")));
   check("Next waits for the decisions", await page.isDisabled("#ap-to-confirm"));
-  check("the hint says how many are left", (await page.textContent("#ap-carry-hint")).includes("4 item(s)"));
+  check("the hint says how many are left", (await page.textContent("#ap-carry-hint")).includes("4 items"));
   check("an item that can't be carried says why", (await page.textContent("#ap-carry")).includes("Can't be carried: this option can't be checked"));
   check("and its carry choice is off", await page.isDisabled('#ap-carry input[type=radio][value=carry] >> nth=2'));
   check("applying waits until every item has a choice", await page.isDisabled("#ap-carry .primary-action"));
 
   await page.click("#ap-carry button:has-text('Carry everything that can be carried')");
   check("carry-all chooses only what can be carried", (await page.locator('#ap-carry input[value=carry]:checked').count()) === 3);
-  check("one item is still undecided", (await page.textContent("#ap-carry-status")).includes("1 item(s) still need a choice"));
+  check("one item is still undecided", (await page.textContent("#ap-carry-status")).includes("1 item still needs a choice"));
   await page.click("#ap-carry button:has-text(\"Leave everything that can't\")");
   check("every item now has a choice", await page.isEnabled("#ap-carry .primary-action"));
 
@@ -1859,7 +1861,7 @@ async function testCarryRebuildForOlderPreview(browser, changedInstall = false) 
   check("the rebuild sends no choices", JSON.stringify((await mockState(page)).carryArgs?.choices) === "{}");
   check("the decisions appear after the rebuild", (await page.locator("#ap-carry fieldset").count()) === 4);
   check("Next now waits for the decisions", await page.isDisabled("#ap-to-confirm"));
-  check("the hint counts them", (await page.textContent("#ap-carry-hint")).includes("4 item(s)"));
+  check("the hint counts them", (await page.textContent("#ap-carry-hint")).includes("4 items"));
   await page.close();
 }
 
@@ -1910,7 +1912,7 @@ async function testUpgradeConfirmation(browser) {
   check("the breadcrumb link names Home", (await page.textContent("nav[aria-label='Breadcrumb'] #ap-change-mode")) === "Home");
   check("Ready to upgrade is in the Upgrade phase", (await page.textContent("#ap-stage")) === "Step 4 of 4 · Upgrade");
   check("summary names the rollback folder", (await page.textContent("#ap-confirm-summary")).includes("D:\\xampp-before-upgrade"));
-  check("summary shows the downtime estimate", (await page.textContent("#ap-confirm-summary")).includes("About 5 minute(s)"));
+  check("summary shows the downtime estimate", (await page.textContent("#ap-confirm-summary")).includes("About 5 minutes"));
   check("steps are listed in the intended order", JSON.stringify(await page.locator("#ap-confirm-steps li").allTextContents()) === JSON.stringify([
     "Stop the test copy of Apache and MariaDB", "Confirm the settings that won't carry over",
     "Check your sites before the upgrade", "Stop Apache and MariaDB", "Copy the database files",
@@ -2304,7 +2306,7 @@ async function testAdvancedLayoutAndResults(browser) {
   await page.waitForTimeout(300);
   check("the database password is sent exactly as typed", (await mockState(page)).discoverPassword === "  spaced pw  ");
   await setPassword("");
-  check("the result is summarised in words", (await page.textContent("#status")).startsWith("No blockers. 1 finding(s)"));
+  check("the result is summarised in words", (await page.textContent("#status")).startsWith("No blockers. 1 finding recorded"));
   check("findings are listed", (await page.textContent("#result-items")).includes("Warning: php: short_open_tag is on"));
   check("the full output sits behind a disclosure", await page.isVisible("#output-details summary"));
   check("full output still has the JSON", (await page.textContent("#output")).includes("audit.json"));
@@ -2329,7 +2331,7 @@ async function testAdvancedLayoutAndResults(browser) {
   check("later tasks aren't marked", (await page.locator("li:has(#btn-db-init) .seq-status").count()) === 0);
   await page.click("#btn-validate");
   await page.waitForTimeout(300);
-  check("a failed check is an error, not 'Done'", (await page.textContent("#status")) === "1 problem(s) found.");
+  check("a failed check is an error, not 'Done'", (await page.textContent("#status")) === "1 problem found.");
   check("its problem is listed", (await page.textContent("#result-items")).includes("Failed: httpd.conf still listens on 80"));
   check("the button is marked failed", (await page.textContent("li:has(#btn-validate) .seq-status")) === "Failed");
   check("an earlier task not yet run is still Next", (await page.textContent("li:has(#btn-isolate) .seq-status")) === "Next");
@@ -2506,7 +2508,7 @@ async function testPhpCheck(browser) {
   check("security row explains the minimum", (await page.textContent("#php-summary")).includes("8.2.35 or later is needed"));
   check("blocker labelled in words", (await page.textContent("#php-findings")).includes("Blocks the update:"));
   check("three findings listed", (await page.$$("#php-findings li")).length === 3);
-  check("outcome says not possible yet", (await page.textContent("#php-outcome")).includes("isn't possible until 1 problem(s)"));
+  check("outcome says not possible yet", (await page.textContent("#php-outcome")).includes("isn't possible until the problem marked “Blocks the update” is fixed"));
   check("status announces completion", (await page.textContent("#php-status")) === "Check finished.");
 
   await openComponentTask(page, "#php-recheck"); await page.click("#php-recheck");
@@ -2699,7 +2701,7 @@ async function testOtherComponents(browser) {
   check("Prepare step appears after Download and verify", await page.isVisible("#tomcat-prepare-section"));
   check("Prepare step has its own heading", (await page.textContent("#tomcat-prepare-heading")) === "Prepare");
   check("own-apps checkbox is unchecked by default", !(await page.isChecked("#tomcat-prepare-own-apps")));
-  check("own-apps checkbox has the full label", (await page.textContent('label[for="tomcat-prepare-own-apps"]')) === "Also start my own web apps in the test (they may connect to your databases)");
+  check("own-apps checkbox has the full label", (await page.textContent('label[for="tomcat-prepare-own-apps"]')) === "Also start my own web apps in the test (they may connect to your databases) (optional)");
   check("no javax acknowledgement for a 9.0 update", (await page.$("#tomcat-prepare-javax-ack")) === null);
   check("Prepare is enabled without an acknowledgement", await page.isEnabled("#tomcat-prepare"));
   await page.click("#tomcat-prepare");
@@ -3395,6 +3397,7 @@ async function testServers(browser) {
   await page.click("#mode-servers");
   await page.waitForSelector(".servers-row");
   const rows = page.locator(".servers-row");
+  check("a backend reason without a full stop gets one before the admin note", (await rows.nth(0).innerText()).includes("Not available. Administrator rights required: start."));
   check("unknown version and status, PID and port owner render", (await rows.nth(0).innerText()).includes("Unknown") && (await rows.nth(0).innerText()).includes("Other PID 7") && (await rows.nth(1).innerText()).includes("42"));
   check("one compact table row per server, PID and ports in the mono font", await page.locator("#servers-list th[scope=col]").count() === 6 && await rows.count() === 3 && await rows.nth(1).locator("td.mono").first().evaluate(el => getComputedStyle(el).fontFamily.includes("Consolas")) && (await rows.nth(1).locator("td.mono").first().innerText()) === "42");
   check("a server that is not installed is dimmed but still has its actions", await page.locator(".servers-row.is-absent").count() === 1 && await rows.nth(2).getByRole("button", { name: "Logs (Mercury)", exact: true }).isVisible());
@@ -3654,11 +3657,13 @@ async function testMariaDbCheck(browser) {
   check("MariaDB page title set", (await page.title()).startsWith("Check MariaDB"));
   check("finished check moves focus to its status", (await focusedId(page)) === "mariadb-status");
   const summary = await page.textContent("#mariadb-summary");
-  check("summary shows version and end of life", summary.includes("10.4.32") && summary.includes("Ended 2024-06-18"));
+  check("summary shows version and end of life", summary.includes("10.4.32") && summary.includes("Ended 18 Jun 2024"));
   check("summary shows table counts from files", summary.includes("2145 MyISAM") && summary.includes("92:"));
   check("summary says there's no backup yet", summary.includes("None in the work folder"));
   const targets = await page.textContent("#mariadb-targets");
-  check("targets recommend 10.11 and flag line skips", targets.includes("MariaDB 10.11") && targets.includes("recommended") && targets.includes("skips one or more lines"));
+  check("targets recommend 10.11 and flag line skips", targets.includes("MariaDB 10.11") && targets.includes("Recommended") && targets.includes("The smallest change from older versions") && targets.includes("Skips one or more lines"));
+  check("MariaDB option has a strong title, a Recommended badge and muted facts",
+    (await page.locator("#mariadb-targets label strong").first().textContent()) === "MariaDB 10.11" && (await page.locator("#mariadb-targets label .badge").count()) === 1 && (await page.locator("#mariadb-targets label .badge").first().textContent()) === "Recommended" && /^Supported until \d{1,2} \w{3} \d{4}/.test(await page.locator("#mariadb-targets label .choice-meta").first().textContent()));
   check("findings are labelled by level", (await page.textContent("#mariadb-findings")).startsWith("Warning:"));
   check("nothing is prepared or switched from the check alone", await page.isHidden("#mariadb-prepare") && await page.isHidden("#mariadb-ready") && await page.isHidden("#mariadb-lifecycle"));
   await page.evaluate(() => { window.__mockState.blocked = true; });
@@ -3921,7 +3926,7 @@ async function testMariaDbUpdateFlow(browser) {
   check("both target lines offered with a download action", (await page.$$("#mariadb-targets button[data-mariadb-action='pin']")).length === 2);
   await openComponentTask(page, "#mariadb-refresh-releases"); await page.click("#mariadb-refresh-releases");
   await page.waitForTimeout(200);
-  check("online list shows the newest releases and refreshed dates", (await page.textContent("#mariadb-targets")).includes("newest release 10.11.19") && (await page.textContent("#mariadb-release-note")).includes("just refreshed"));
+  check("online list shows the newest releases and refreshed dates", (await page.textContent("#mariadb-targets")).includes("newest 10.11.19") && (await page.textContent("#mariadb-release-note")).includes("just refreshed"));
   await openComponentTask(page, "#mariadb-targets button[data-mariadb-action='pin'][data-version='10.11.19']"); await page.click("#mariadb-targets button[data-mariadb-action='pin'][data-version='10.11.19']");
   await page.waitForTimeout(200);
   check("pinning sends the exact newest version", (await state(page)).pins?.[0] === "10.11.19");
@@ -4773,7 +4778,9 @@ async function testPhpUpdateFlow(browser) {
     (await page.$eval("#php-version-list input:checked", (i) => i.value)) === "8.2.35-1");
   check("end-of-life line can't be chosen", await page.isDisabled("#php-version-list input[value='8.1.33-1']"));
   check("end of life explained in words",
-    (await page.textContent("#php-version-list")).includes("End of life (end of life since 2025-12-31); can't be chosen"));
+    (await page.textContent("#php-version-list")).includes("End of life since 31 Dec 2025 · can't be chosen"));
+  check("current line, download state and size read as short facts",
+    (await page.textContent("#php-version-list")).includes("Your current release line · not downloaded yet · 33.9 MB") && (await page.textContent("#php-version-list")).includes("A different release line · not downloaded yet · 33.9 MB"));
   check("radio hint tied to its radio",
     (await page.getAttribute("#php-version-list input[value='8.2.35-1']", "aria-describedby")) ===
       (await page.$eval("#php-version-list input[value='8.2.35-1'] + label", (l) => l.htmlFor)) + "-hint");
@@ -5626,6 +5633,7 @@ async function testSiteEditingAndPaths(browser) {
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-sites");
   check("existing domains come first as a table; the add form is collapsed", await page.locator("#sites-list tr").count() === 2 && await page.isHidden("#sites-form") && await page.evaluate(() => !!(document.getElementById("sites-current").compareDocumentPosition(document.getElementById("sites-form")) & Node.DOCUMENT_POSITION_FOLLOWING)) && (await page.locator("#sites-list tr").first().innerText()).includes("HTTPS"));
+  check("two domains are counted in the plural", (await page.textContent("#sites-status")).includes("2 local domains set up."));
   await page.getByRole("button", { name: "Edit dashboard.test", exact: true }).click();
   check("Edit opens the same form, expanded", await page.isVisible("#sites-form") && await page.getAttribute("#sites-add", "aria-expanded") === "true");
   await page.locator("#sites-path-suggestions").filter({ hasText: "index.html: /dashboard/stylesheets/all.css" }).waitFor();

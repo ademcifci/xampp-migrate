@@ -225,7 +225,7 @@ export function initMailpit(host: MailpitHost) {
     const confirm = el("input", { id: "mailpit-confirm", type: "text", spellcheck: false, autocomplete: "off", required: true });
     confirm.setAttribute("aria-required", "true");
     confirm.setAttribute("aria-describedby", confirmHint.id);
-    const confirmLabel = el("label", { htmlFor: "mailpit-confirm" }, "Type the XAMPP folder to confirm ", el("span", { className: "req" }, "(required)"));
+    const confirmLabel = el("label", { htmlFor: "mailpit-confirm" }, "Type the XAMPP folder to confirm");
     const field = el("div", { className: "field" }, confirmLabel, confirmHint, confirm);
 
     const gated: { button: HTMLButtonElement; allowed: boolean }[] = [];

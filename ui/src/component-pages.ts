@@ -69,3 +69,15 @@ export class ComponentPages {
     }
   }
 }
+
+/** "1 check" / "2 checks"; pass `many` for irregular plurals. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** "2028-02-16" -> "16 Feb 2028". Anything that isn't a date is returned as it came. */
+export function readableDate(iso: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(iso);
+  return m ? DATE_FORMAT.format(new Date(`${m[1]}T00:00:00Z`)) : iso;
+}

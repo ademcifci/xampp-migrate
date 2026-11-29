@@ -173,7 +173,7 @@ function typedFolder(
   input.autocomplete = "off";
   input.required = true;
   input.setAttribute("aria-required", "true");
-  const label = el("label", {}, "Type the XAMPP folder to confirm ", el("span", { className: "req", text: "(required)" }));
+  const label = el("label", {}, "Type the XAMPP folder to confirm");
   label.htmlFor = input.id;
   const hint = el(
     "p",
@@ -284,7 +284,8 @@ export function initTomcatSwitch(ctx: TomcatSwitchContext): TomcatSwitchUi {
       if (required) {
         box.required = true;
         box.setAttribute("aria-required", "true");
-        label.append(el("span", { className: "req", text: " (required)" }));
+      } else {
+        label.append(el("span", { className: "req", text: " (optional)" }));
       }
       row.append(box, label);
       section.append(row);

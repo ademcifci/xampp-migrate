@@ -6,6 +6,8 @@
 // repair, or leave out), and anything else, which has to be fixed at its
 // cause. The library does the work and enforces the rules; this only collects
 // the choices and the confirmations.
+import { plural } from "./component-pages";
+
 
 export type ExportFix = "rebuild" | "crashed" | "repair" | "none";
 
@@ -87,7 +89,7 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
     el(
       "p",
       undefined,
-      `${view.items.length} database(s) couldn't be exported, so the backup isn't complete and the upgrade can't ` +
+      `${plural(view.items.length, "database")} couldn't be exported, so the backup isn't complete and the upgrade can't ` +
         "go ahead yet. Your current XAMPP hasn't been changed.",
     ),
   );
@@ -107,8 +109,7 @@ export function renderFailedExports(host: HTMLElement, view: FailedExportsView, 
     const name = kind === "repair" ? `${prefix}-export-${index}` : `${prefix}-export-rebuild-${index}`;
     const fieldset = el("fieldset", "carry-choice");
     fieldset.setAttribute("aria-required", "true");
-    const legend = el("legend", undefined, `${item.name} `);
-    legend.appendChild(el("span", "req", "(required)"));
+    const legend = el("legend", undefined, item.name);
     fieldset.appendChild(legend);
     if (kind === "rebuild") {
       const tables = item.tables ?? [];

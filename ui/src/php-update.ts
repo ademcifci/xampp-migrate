@@ -4,7 +4,7 @@
 // src-tauri/src/php_update_commands.rs.
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { buildStepper, markStepper } from "./component-pages";
+import { buildStepper, markStepper, plural, readableDate } from "./component-pages";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
 
@@ -403,11 +403,11 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   function securityText(s: SecurityStatus | null): string {
     switch (s?.status) {
       case "end_of_life":
-        return `End of life: PHP ${s.line} stopped getting security fixes on ${s.ended}`;
+        return `End of life: PHP ${s.line} stopped getting security fixes on ${readableDate(s.ended)}`;
       case "below_minimum":
-        return `Missing security fixes: ${s.minimum} or later is needed (as of ${s.recorded})`;
+        return `Missing security fixes: ${s.minimum} or later is needed (as of ${readableDate(s.recorded)})`;
       case "up_to_date_as_of":
-        return `No known advisory as of ${s.recorded}; security fixes until ${s.end_of_life}`;
+        return `No known advisory as of ${readableDate(s.recorded)}; security fixes until ${readableDate(s.end_of_life)}`;
       case "unknown_line":
         return `Unknown: PHP ${s.line} isn't in this app's support table`;
       default:
@@ -443,7 +443,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     const blockers = r.findings.filter((f) => f.level === "blocker").length;
     $("php-outcome").textContent = r.update_supported
       ? "A PHP-only update is possible for this install."
-      : `A PHP-only update isn't possible until ${blockers} problem(s) marked “Blocks the update” are fixed.`;
+      : `A PHP-only update isn't possible until ${blockers === 1 ? "the problem" : `${blockers} problems`} marked “Blocks the update” ${blockers === 1 ? "is" : "are"} fixed.`;
     $("php-results").hidden = false;
   }
 
@@ -489,7 +489,8 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
 
   /** Why a build can't be chosen, or null if it can. */
   function unavailable(c: VersionChoice): string | null {
-    if (c.end_of_life) return `End of life (${c.end_of_life})`;
+    // c.end_of_life reads "end of life since 2025-12-31"; show the date the same way everywhere.
+    if (c.end_of_life) return c.end_of_life.replace(/\d{4}-\d{2}-\d{2}/, readableDate).replace(/^./, (ch) => ch.toUpperCase());
     const current = currentVersion();
     if (current && compareReleases(c.version, current) === 0) return "This is the PHP you run now";
     if (current && compareReleases(c.version, current) < 0) return "Older than the PHP you run now";
@@ -503,13 +504,12 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     parts.push(
       c.pinned
         ? "downloaded and checked"
-        : `not downloaded yet${c.size_label ? ` (${c.size_label})` : ""}`,
+        : `not downloaded yet${c.size_label ? ` · ${c.size_label.replace(/(\d)(?=[A-Za-z])/, "$1 ")}` : ""}`,
     );
     if (!c.current_build) parts.push("no longer the newest build of its line");
     const why = unavailable(c);
-    if (why) parts.unshift(`${why}; can't be chosen`);
-    const text = parts.join(", ");
-    return text.charAt(0).toUpperCase() + text.slice(1) + ".";
+    if (why) parts.unshift(`${why} · can't be chosen`);
+    return parts.join(" · ").replace(/^./, (ch) => ch.toUpperCase());
   }
 
   /** The newest patch on the current line (plan §4.1), else nothing. */
@@ -580,7 +580,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       $("php-versions-status").textContent = result.online_error
         ? `Couldn't check windows.php.net (${result.online_error}). Only versions already downloaded are listed.`
         : selectable
-          ? `${choices.length} version(s) found; ${selectable} can be chosen.`
+          ? `${plural(choices.length, "version")} found; ${selectable} can be chosen.`
           : "There's no newer PHP to switch to.";
     } finally {
       setBusy(false);
@@ -920,7 +920,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       const checks: string[] = [];
       if (lastSwitch?.website_version_checked) checks.push("the website reported the new version");
       const pages = lastSwitch?.pages_compared ?? 0;
-      if (pages > 0) checks.push(`the ${pages} page(s) that loaded before still load without a PHP error`);
+      if (pages > 0) checks.push(`${pages === 1 ? "the page that loaded" : `the ${pages} pages that loaded`} before still load${pages === 1 ? "s" : ""} without a PHP error`);
       // The check results live only in this session's switch report; after a
       // relaunch nothing is known about them, so don't claim either way.
       lead = `Your XAMPP now runs PHP ${j.to_version}. ` +
@@ -963,7 +963,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
         const attention = report?.items.filter((item) => item.status !== "already_enabled").length;
         extensionStatus.textContent = attention === undefined
           ? "The extension comparison was unavailable. Check PHP extensions before closing the update."
-          : attention ? `${attention} PHP extension(s) need review. Open Check PHP extensions before closing the update.`
+          : attention ? `${plural(attention, "PHP extension")} ${attention === 1 ? "needs" : "need"} review. Open Check PHP extensions before closing the update.`
             : "The compared PHP extensions are enabled in the new version.";
         renderExtensionPanel(extHost, report, {
           readOnly: false,

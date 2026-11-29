@@ -1,6 +1,6 @@
 import { invoke } from "./diagnostics";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
-import { ComponentPages } from "./component-pages";
+import { ComponentPages, readableDate } from "./component-pages";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
 type CheckReport = {
@@ -244,7 +244,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     row("Installed phpMyAdmin", report.installed_version ?? "Unknown");
     row("Website PHP", report.website_php ?? "Not verified");
     row("Newest compatible release", report.latest_compatible_version ?? "No recorded compatible release");
-    row("Compatibility recorded", report.metadata_recorded);
+    row("Compatibility recorded", readableDate(report.metadata_recorded));
     if (report.configuration) {
       const c = report.configuration;
       row("Login method", c.auth_type);
@@ -270,7 +270,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (current !== generation) return;
     releaseChoices = list.releases;
     if (!releaseChoices.some((release) => release.version === releaseSelection)) releaseSelection = list.releases.find((release) => release.version === recommendedVersion)?.version ?? list.releases[0]?.version ?? "";
-    $("phpmyadmin-release-date").textContent = `Compatibility information recorded ${list.recorded}.`;
+    $("phpmyadmin-release-date").textContent = `Compatibility information recorded ${readableDate(list.recorded)}.`;
     $("phpmyadmin-releases").replaceChildren();
     for (const release of list.releases) {
       const item = document.createElement("li");
@@ -282,7 +282,16 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       radio.checked = release.version === releaseSelection;
       radio.addEventListener("change", () => { releaseSelection = release.version; });
       const label = document.createElement("label"); label.htmlFor = radio.id;
-      label.textContent = `${release.version}${release.version === recommendedVersion ? " (recommended)" : ""} — PHP ${release.php_versions}; MySQL/MariaDB ${release.mysql_versions}${release.date ? `; released ${release.date}` : ""}.`;
+      const title = document.createElement("span"); title.className = "choice-title";
+      const name = document.createElement("strong"); name.textContent = `phpMyAdmin ${release.version}`;
+      title.append(name);
+      if (release.version === recommendedVersion) {
+        const badge = document.createElement("span"); badge.className = "badge is-success"; badge.textContent = "Recommended";
+        title.append(" ", badge);
+      }
+      const facts = document.createElement("span"); facts.className = "choice-meta";
+      facts.textContent = `PHP ${release.php_versions} · MySQL/MariaDB ${release.mysql_versions}${release.date ? ` · released ${readableDate(release.date)}` : ""}`;
+      label.append(title, facts);
       row.append(radio, label); item.append(row);
       const tools = document.createElement("details");
       const toolsTitle = document.createElement("summary"); toolsTitle.textContent = "Download and cache tools";

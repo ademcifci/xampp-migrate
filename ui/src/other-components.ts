@@ -1,5 +1,6 @@
 // Individual Tomcat, Mailpit, FileZilla and Mercury screens share the existing
 // checks, updates and disable/restore operations. Each screen has its own state.
+import { plural } from "./component-pages";
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
@@ -198,7 +199,7 @@ export function renderPrepareReview(r: TomcatPrepareReport): HTMLElement {
     line.textContent = c.error
       ? `Configuration test: it didn't run (${c.error}).`
       : c.severe.length
-        ? `Configuration test: ${c.severe.length} serious problem(s) found.`
+        ? `Configuration test: ${plural(c.severe.length, "serious problem")} found.`
         : "Configuration test: no serious problems.";
     box.append(line);
     if (c.severe.length) box.append(reviewList(c.severe, "Serious"));
@@ -759,9 +760,10 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
       if (required) {
         input.required = true;
         input.setAttribute("aria-required", "true");
+      } else {
         const req = document.createElement("span");
         req.className = "req";
-        req.textContent = " (required)";
+        req.textContent = " (optional)";
         label.append(req);
       }
       row.append(input, label);
@@ -837,7 +839,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
       announce(
         report.ready
           ? `Tomcat ${report.target_version} is prepared and ready to switch.`
-          : `Tomcat ${report.target_version} is prepared but has ${report.blockers.length} problem(s) to fix first.`,
+          : `Tomcat ${report.target_version} is prepared but has ${plural(report.blockers.length, "problem")} to fix first.`,
       );
       review.focus();
       const switchHost = document.getElementById("tomcat-switch-host");
@@ -1179,11 +1181,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     field.className = "field";
     const label = document.createElement("label");
     label.htmlFor = `other-confirm-${id}`;
-    label.append("Type the XAMPP folder to confirm ");
-    const req = document.createElement("span");
-    req.className = "req";
-    req.textContent = "(required)";
-    label.append(req);
+    label.append("Type the XAMPP folder to confirm");
     const hint = document.createElement("p");
     hint.className = "field-hint";
     hint.id = `other-confirm-${id}-hint`;

@@ -139,7 +139,7 @@
         </div>
         <p id="servers-status" role="status" aria-live="polite"></p>
         <div id="servers-job" role="status" hidden><span id="servers-progress"></span> <button type="button" id="servers-cancel">Cancel</button></div>
-        <div class="list-header"><h3>All servers</h3><div class="header-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all" class="secondary">Stop all</button><button type="button" id="servers-logs" class="ghost">Logs</button></div></div>
+        <div class="list-header"><h3>Start and stop</h3><div class="header-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all" class="secondary">Stop all</button><button type="button" id="servers-logs" class="ghost">Logs</button></div></div>
         <div class="table-wrap">
           <table id="servers-list" class="data-table">
             <thead><tr><th scope="col">Status</th><th scope="col">Server</th><th scope="col">Runs as</th><th scope="col">PID</th><th scope="col">Ports</th><th scope="col">Actions</th></tr></thead>
@@ -613,7 +613,7 @@
           <!-- Before a copy exists -->
           <div id="recovery-source" hidden>
             <div class="field">
-              <label for="recovery-from">Moved-aside XAMPP or MariaDB folder <span class="req">(required)</span></label>
+              <label for="recovery-from">Moved-aside XAMPP or MariaDB folder</label>
               <p id="recovery-from-hint" class="field-hint">
                 The folder Rollback production moved the new version to, usually named
                 <code>xampp-displaced-promoted-…</code> next to your XAMPP. Filled in when this work
@@ -730,7 +730,7 @@
               <button type="button" id="sites-edit-cancel" class="secondary" hidden>Cancel edit</button>
               <h3 class="block-title" id="sites-form-title" tabindex="-1">Add a site</h3>
               <div class="field">
-                <label for="sites-folder">Folder <span class="req">(required)</span></label>
+                <label for="sites-folder">Folder</label>
                 <p id="sites-folder-hint" class="field-hint">Choose one of your <code>htdocs</code> folders. To use a folder elsewhere under XAMPP, tick the option below.</p>
                 <select id="sites-folder-pick" aria-label="Folders in htdocs"></select>
                 <div class="path-row">
@@ -748,7 +748,7 @@
                 The folder must still be inside your XAMPP install, and can't be one of XAMPP's own folders (apache, mysql, php, phpMyAdmin, tmp…) or the work folder. Apache will serve it to this computer only.
               </p>
               <div class="field">
-                <label for="sites-domain">Domain <span class="req">(required)</span></label>
+                <label for="sites-domain">Domain</label>
                 <p id="sites-domain-hint" class="field-hint">
                   Names ending in <code>.test</code> are reserved for this and can never be a real website.
                 </p>
@@ -819,7 +819,7 @@
             </div>
             <div id="sites-authorize" hidden>
               <div class="field">
-                <label for="sites-confirm-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <label for="sites-confirm-path">Type the XAMPP folder to confirm</label>
                 <p id="sites-confirm-path-hint" class="field-hint">
                   Type <code id="sites-confirm-path-expected"></code> exactly. It's asked for every time and never saved.
                 </p>
@@ -992,7 +992,7 @@
 
             <div id="https-authorize" hidden>
               <div class="field" id="https-confirm-path-field">
-                <label for="https-confirm-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <label for="https-confirm-path">Type the XAMPP folder to confirm</label>
                 <p id="https-confirm-path-hint" class="field-hint">
                   Type <code id="https-confirm-path-expected"></code> exactly. It's asked for every time
                   and never saved.
@@ -1237,7 +1237,7 @@
 
             <div id="php-authorize" hidden>
               <div class="field">
-                <label for="php-confirm-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <label for="php-confirm-path">Type the XAMPP folder to confirm</label>
                 <p id="php-confirm-path-hint" class="field-hint">
                   Type <code id="php-confirm-path-expected"></code> exactly. It's asked for every time
                   and never saved.
@@ -1293,7 +1293,7 @@
               </div>
               <div id="php-rollback-form" hidden>
                 <div class="field">
-                  <label for="php-rollback-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                  <label for="php-rollback-path">Type the XAMPP folder to confirm</label>
                   <p id="php-rollback-path-hint" class="field-hint">
                     Type <code id="php-rollback-path-expected"></code> exactly.
                   </p>
@@ -1318,7 +1318,7 @@
                 Deletes <code id="php-delete-old-path"></code>. This can't be undone.
               </p>
               <div id="php-finalize-path-row" class="field" hidden>
-                <label for="php-finalize-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <label for="php-finalize-path">Type the XAMPP folder to confirm</label>
                 <p id="php-finalize-path-hint" class="field-hint">
                   Type <code id="php-finalize-path-expected"></code> exactly to delete the old PHP folder.
                 </p>
@@ -1393,7 +1393,7 @@
           <div class="auto-page" data-auto-page="locations" hidden>
             <p class="lead">Check where things are and where they should go.</p>
             <div class="field">
-              <label for="ap-production-root">XAMPP folder <span class="req">(required)</span></label>
+              <label for="ap-production-root">XAMPP folder</label>
               <p id="ap-production-root-hint" class="field-hint">
                 The install to upgrade. It was detected automatically; change it if it's wrong.
               </p>
@@ -1406,7 +1406,7 @@
               <p id="ap-production-root-error" class="field-error" hidden></p>
             </div>
             <div class="field">
-              <label for="ap-work-root">Work folder <span class="req">(required)</span></label>
+              <label for="ap-work-root">Work folder</label>
               <p id="ap-work-root-hint" class="field-hint">
                 Backups, the downloaded version, and the test copy go here. It needs plenty of free
                 space and must be outside the XAMPP folder. Nothing in it is deleted automatically;
@@ -1421,7 +1421,7 @@
               <p id="ap-work-root-error" class="field-error" hidden></p>
             </div>
             <div class="field">
-              <label for="ap-rollback-root">Rollback folder <span class="req">(required)</span></label>
+              <label for="ap-rollback-root">Rollback folder</label>
               <p id="ap-rollback-root-hint" class="field-hint">
                 During the upgrade your current XAMPP is moved here, so you can go back to it. It
                 must be a new folder on the same drive as XAMPP.
@@ -1437,7 +1437,7 @@
           <div class="auto-page" data-auto-page="version" hidden>
             <p class="lead">Choose the XAMPP version to upgrade to.</p>
             <div class="field">
-              <label for="ap-version">New XAMPP version <span class="req">(required)</span></label>
+              <label for="ap-version">New XAMPP version</label>
               <p id="ap-version-hint" class="field-hint">
                 Only versions with a recorded checksum can be installed. Check online to see newer
                 releases; a new one has to be pinned (downloaded and checksummed) first.
@@ -1598,7 +1598,7 @@
             </div>
             <div id="ap-ready" hidden>
               <p class="lead">Preparation is finished and your current XAMPP hasn't been changed.</p>
-              <h3 class="block-title">Test results</h3>
+              <h3 class="block-title">What was tested</h3>
               <dl id="ap-summary" class="summary-list"></dl>
               <h3 class="block-title">Settings that won't carry over</h3>
               <div id="ap-carry"></div>
@@ -1691,7 +1691,7 @@
 
             <div id="ap-authorize" hidden>
               <div class="field">
-                <label for="ap-confirm-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                <label for="ap-confirm-path">Type the XAMPP folder to confirm</label>
                 <p id="ap-confirm-path-hint" class="field-hint">
                   Type <code id="ap-confirm-path-expected"></code> exactly. It's asked for every time
                   and never saved.
@@ -1741,7 +1741,7 @@
                 </div>
                 <div id="ap-recover-form" hidden>
                   <div class="field">
-                    <label for="ap-recover-path">Type the XAMPP folder to confirm <span class="req">(required)</span></label>
+                    <label for="ap-recover-path">Type the XAMPP folder to confirm</label>
                     <p id="ap-recover-path-hint" class="field-hint">
                       Type <code id="ap-recover-path-expected"></code> exactly.
                     </p>

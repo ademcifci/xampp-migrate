@@ -4,6 +4,8 @@
 // my.ini, a certificate folder, php7/) the person chooses to carry it into the
 // new install or to handle it themselves. The library does the carrying; this
 // only shows what there is and what was chosen.
+import { plural } from "./component-pages";
+
 
 export type CarryState = "undecided" | "carried" | "left" | "not_applied";
 
@@ -94,7 +96,7 @@ export function renderCarryPanel(
   const lead = el(
     "p",
     undefined,
-    `${view.items.length} thing(s) in your current install would not be in the new one. ` +
+    `${plural(view.items.length, "thing")} in your current install would not be in the new one. ` +
       "For each, choose to carry it into the new install, or to leave it and handle it yourself afterwards.",
   );
   if (view.items.length) host.appendChild(lead);
@@ -188,7 +190,7 @@ export function renderCarryPanel(
     options.onDirty?.(changed());
     status.textContent =
       left > 0
-        ? `${left} item(s) still need a choice.`
+        ? `${plural(left, "item")} still ${left === 1 ? "needs" : "need"} a choice.`
         : changed()
           ? "Every item has a choice. Apply them to rebuild the new install with your choices."
           : "Your choices are applied.";

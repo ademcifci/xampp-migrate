@@ -1,7 +1,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "./diagnostics";
 import { endOperation, tryBeginOperation } from "./operation-lock";
-import { ComponentPages } from "./component-pages";
+import { ComponentPages, readableDate } from "./component-pages";
 import { describeResolve, renderFailedExports, type FailedExportsView, type RepairTarget, type ResolveReport } from "./failed-exports";
 
 type Finding = { level: "blocker" | "warning" | "info"; message: string };
@@ -138,8 +138,8 @@ function size(bytes: number): string {
 function supportText(support: Support | null): string {
   if (!support) return "Unknown";
   switch (support.status) {
-    case "end_of_life": return `Ended ${support.ended}: no more security fixes for MariaDB ${support.line}`;
-    case "supported": return `Supported until ${support.end_of_life}`;
+    case "end_of_life": return `Ended ${readableDate(support.ended)}: no more security fixes for MariaDB ${support.line}`;
+    case "supported": return `Supported until ${readableDate(support.end_of_life)}`;
     case "unknown_line": return `MariaDB ${support.line} isn't a long-term line this build knows about`;
   }
 }
@@ -317,7 +317,7 @@ export function initMariaDbUpdate(options: {
     $("mariadb-summary").replaceChildren();
     row("mariadb-summary", "Installed MariaDB", report.installed_version ?? "Unknown");
     row("mariadb-summary", "Security support", supportText(report.support));
-    row("mariadb-summary", "Support dates recorded", report.support_recorded);
+    row("mariadb-summary", "Support dates recorded", readableDate(report.support_recorded));
     row("mariadb-summary", "Windows service", report.service
       ? `${report.service.name} (${report.service.state})${report.service.uses_install_my_ini ? "" : ", my.ini not confirmed"}`
       : "Not found");
@@ -378,6 +378,13 @@ export function initMariaDbUpdate(options: {
     return check?.targets.find((t) => prepareVersion && prepareVersion.startsWith(`${t.line}.`));
   }
 
+  function choiceLine(text: string) {
+    const line = document.createElement("span");
+    line.className = "choice-meta";
+    line.textContent = text;
+    return line;
+  }
+
   function renderTargets() {
     const list = $("mariadb-targets");
     list.replaceChildren();
@@ -401,10 +408,23 @@ export function initMariaDbUpdate(options: {
       radio.addEventListener("change", () => { releaseLine = target.line; updateReleaseAction(); });
       const text = document.createElement("label");
       text.htmlFor = radio.id;
-      const notes = [target.default ? "recommended: the smallest change from older versions" : "", target.skips_lines ? "skips one or more lines" : ""].filter(Boolean);
-      const latest = choice?.latest ? `; newest release ${choice.latest}${choice.latest_date ? ` (${choice.latest_date})` : ""}` : "";
-      const pinned = choice?.pinned.length ? `; downloaded and verified: ${choice.pinned.join(", ")}` : "";
-      text.textContent = `MariaDB ${target.line}, supported until ${target.end_of_life}${latest}${pinned}${notes.length ? ` (${notes.join("; ")})` : ""}`;
+      const facts = [`Supported until ${readableDate(target.end_of_life)}`];
+      if (choice?.latest) facts.push(`newest ${choice.latest}${choice.latest_date ? ` (${readableDate(choice.latest_date)})` : ""}`);
+      if (choice?.pinned.length) facts.push(`downloaded and verified${choice.pinned.length > 1 || choice.pinned[0] !== choice.latest ? ` ${choice.pinned.join(", ")}` : ""}`);
+      const notes = [target.default ? "The smallest change from older versions" : "", target.skips_lines ? "Skips one or more lines" : ""].filter(Boolean);
+      const title = document.createElement("span");
+      title.className = "choice-title";
+      const name = document.createElement("strong");
+      name.textContent = `MariaDB ${target.line}`;
+      title.append(name);
+      if (target.default) {
+        const badge = document.createElement("span");
+        badge.className = "badge is-success";
+        badge.textContent = "Recommended";
+        title.append(" ", badge);
+      }
+      text.append(title, choiceLine(facts.join(" · ")));
+      if (notes.length) text.append(choiceLine(notes.join(" · ")));
       radioRow.append(radio, text);
       li.append(radioRow);
       const tools = document.createElement("details");
@@ -431,7 +451,7 @@ export function initMariaDbUpdate(options: {
       list.append(li);
     }
     $("mariadb-release-note").textContent = choices
-      ? `Support dates recorded ${choices.support_recorded}${choices.support_refreshed ? " (just refreshed from mariadb.org)" : ""}.`
+      ? `Support dates recorded ${readableDate(choices.support_recorded)}${choices.support_refreshed ? " (just refreshed from mariadb.org)" : ""}.`
       : "";
     updateReleaseAction();
   }

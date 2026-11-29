@@ -2325,3 +2325,11 @@ input[type="checkbox"].switch:disabled {
 #servers-db-password-wrap { margin-top: 0.5rem; }
 #servers-db-password-wrap input { max-width: 22rem; }
 #logs-app #logs-entries td:nth-child(2) { min-width: 11rem; }
+
+/* Version choices: bold title (+ badge), then muted fact lines. */
+.choice-title { display: block; }
+.choice-meta { display: block; margin-top: .15rem; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 400; }
+
+/* Servers table: short values stay on one line; tighter buttons so the row's actions fit at ~1100px. */
+#servers-list td.mono { white-space: nowrap; }
+#servers-list .row-actions button { padding-inline: 0.65rem; }

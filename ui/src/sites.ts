@@ -2,6 +2,7 @@
 // confirm, then the result; or remove a site. Thin on purpose: the work is
 // in src/local_sites/, reached through the sites_* commands in
 // src-tauri/src/sites_commands.rs.
+import { plural } from "./component-pages";
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
@@ -324,7 +325,7 @@ export function initSites(host: SitesHost): Sites {
       renderForm(status);
       $("sites-status").textContent =
         `XAMPP in ${status.xampp_root}${status.test_instance ? " (test instance)" : ""}. ` +
-        `${status.sites.length} local domain(s) set up.`;
+        (status.sites.length ? `${plural(status.sites.length, "local domain")} set up.` : "No local domains set up yet.");
       scheduleCheck(0);
     } catch (e) {
       status = null;
