@@ -428,7 +428,7 @@ export function initTomcatSwitch(ctx: TomcatSwitchContext): TomcatSwitchUi {
     if (!j) {
       host.replaceChildren();
       if (finalizedNote) {
-        const done = el("p", { id: "tomcat-finalized", className: "callout safe-banner", text: finalizedNote });
+        const done = el("p", { id: "tomcat-finalized", className: "callout success-notice", text: finalizedNote });
         done.tabIndex = -1;
         host.append(done);
         if (focusNext === "finalized") pendingFocus = done;

@@ -13,13 +13,13 @@
     <nav id="app-sidebar" class="sidebar" aria-label="Toolbox tasks">
       <p class="sidebar-brand">XAMPP Toolbox</p>
       <ul class="sidebar-list">
-        <li><button type="button" data-task-destination="choose"><span class="nav-icon" aria-hidden="true"></span>Home</button></li>
-        <li><button type="button" data-task-destination="servers"><span class="nav-icon" aria-hidden="true"></span>Servers</button></li>
-        <li><button type="button" data-task-destination="logs"><span class="nav-icon" aria-hidden="true"></span>Logs</button></li>
-        <li><button type="button" data-task-destination="parts"><span class="nav-icon" aria-hidden="true"></span>Components</button></li>
-        <li><button type="button" data-task-destination="https"><span class="nav-icon" aria-hidden="true"></span>Local HTTPS</button></li>
-        <li><button type="button" data-task-destination="sites"><span class="nav-icon" aria-hidden="true"></span>Local domains</button></li>
-        <li><button type="button" data-task-destination="settings"><span class="nav-icon" aria-hidden="true"></span>Settings</button></li>
+        <li><button type="button" data-task-destination="choose"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</button></li>
+        <li><button type="button" data-task-destination="servers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></svg>Servers</button></li>
+        <li><button type="button" data-task-destination="logs"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>Logs</button></li>
+        <li><button type="button" data-task-destination="parts"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.29 7 8.71 5 8.71-5"/><path d="m7.5 4.27 9 5.15"/></svg>Components</button></li>
+        <li><button type="button" data-task-destination="https"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Local HTTPS</button></li>
+        <li><button type="button" data-task-destination="sites"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>Local domains</button></li>
+        <li><button type="button" data-task-destination="settings"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>Settings</button></li>
       </ul>
       <div class="sidebar-theme">
         <label for="theme-select">Theme</label>
@@ -127,7 +127,7 @@
     </div>
 
     <div class="app" id="servers-app" hidden>
-      <header class="app-header"><div class="brand"><h1 class="brand-title">Servers</h1></div><button type="button" id="servers-back" class="secondary">Back</button></header>
+      <header class="app-header"><div class="brand"><h1 class="brand-title">Servers</h1></div><button type="button" id="servers-back" class="ghost">Back</button></header>
       <main id="servers-main" class="mode-main">
         <h2 id="servers-title" class="page-title" tabindex="-1">Your servers</h2>
         <p>Start, stop or restart a server without changing its startup settings. Use Components for updates and permanent disable/restore actions.</p>
@@ -135,13 +135,13 @@
         <button type="button" id="servers-relaunch" class="secondary" hidden>Restart as administrator</button>
         <p id="servers-status" role="status" aria-live="polite"></p>
         <div id="servers-job" role="status" hidden><span id="servers-progress"></span> <button type="button" id="servers-cancel">Cancel</button></div>
-        <div class="component-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all">Stop all</button><button type="button" id="servers-logs" class="secondary">Logs</button></div>
+        <div class="component-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all">Stop all</button><button type="button" id="servers-logs" class="ghost">Logs</button></div>
         <div id="servers-list"></div>
       </main>
     </div>
 
     <div class="app" id="logs-app" hidden>
-      <header class="app-header"><div class="brand"><h1 class="brand-title">Logs</h1></div><button type="button" id="logs-back" class="secondary">Back to Servers</button></header>
+      <header class="app-header"><div class="brand"><h1 class="brand-title">Logs</h1></div><button type="button" id="logs-back" class="ghost">Back to Servers</button></header>
       <main id="logs-main" class="mode-main">
         <h2 id="logs-title" class="page-title" tabindex="-1">Log viewer</h2>
         <p class="logs-intro">Find errors across your XAMPP servers. Choose a source, then narrow the results below.</p>
@@ -154,7 +154,7 @@
             <label id="logs-since-wrap" hidden>Since (include UTC or offset)<input id="logs-since" type="text" placeholder="2026-11-28T12:00:00Z"></label>
             <label>Contains text<input id="logs-text" type="search" maxlength="4096" autocomplete="off"></label>
           </div>
-          <div class="component-actions"><button type="submit">Apply filters</button><button type="button" id="logs-refresh" class="secondary" title="Read sources again and clear session file approvals">Refresh sources</button><label><input id="logs-follow" type="checkbox" checked> Watch for new entries</label></div>
+          <div class="component-actions"><button type="submit">Apply filters</button><button type="button" id="logs-refresh" class="ghost" title="Read sources again and clear session file approvals">Refresh sources</button><label><input id="logs-follow" type="checkbox" checked> Watch for new entries</label></div>
         </form>
         <div id="logs-counts" class="logs-counts" aria-label="Recent errors and warnings"></div>
         <div class="logs-result-heading"><h3>Entries</h3><button type="button" id="logs-source-health" class="secondary">View sources and coverage</button></div>
@@ -178,7 +178,7 @@
     <div class="app narrow-app" id="parts-app" hidden>
       <header class="app-header">
         <div class="brand"><h1 class="brand-title">Components</h1></div>
-        <button type="button" id="parts-back" class="secondary">Back</button>
+        <button type="button" id="parts-back" class="ghost">Back</button>
       </header>
       <main id="parts-main" class="mode-main">
         <button type="button" class="secondary servers-link">Servers</button>
@@ -231,7 +231,7 @@
     <div class="app narrow-app" id="mariadb-app" hidden>
       <header class="app-header">
         <div class="brand"><h1 class="brand-title">Update MariaDB</h1></div>
-        <button type="button" id="mariadb-change-mode" class="secondary">Change mode</button>
+        <button type="button" id="mariadb-change-mode" class="ghost">Change mode</button>
       </header>
       <main id="mariadb-main" class="auto-main">
         <button type="button" class="secondary servers-link">Servers</button>
@@ -243,7 +243,7 @@
           <div id="mariadb-error" class="error-summary" role="alert" aria-live="assertive" tabindex="-1" hidden></div>
           <div data-component-page="check">
           <p>This check reads files and the server's version only. It doesn't change anything.</p>
-          <dl id="mariadb-summary"></dl>
+          <dl id="mariadb-summary" class="summary-list"></dl>
           <h3 id="mariadb-findings-title">Findings</h3>
           <ul id="mariadb-findings" aria-labelledby="mariadb-findings-title"></ul>
           <button type="button" id="mariadb-check" class="secondary">Check again</button>
@@ -286,8 +286,7 @@
             <p>Downloading checks the official zip against both SHA-256 values mariadb.org publishes before it's trusted. Nothing in your XAMPP folder changes.</p>
             <p id="mariadb-release-note"></p>
             <ul id="mariadb-targets" aria-labelledby="mariadb-targets-title"></ul>
-            <div class="component-actions"><button id="mariadb-version-next" type="button">Continue with selected version</button></div>
-            <button type="button" id="mariadb-refresh-releases" class="secondary">Check mariadb.org for the newest releases</button>
+            <div class="component-actions"><button id="mariadb-version-next" type="button">Continue with selected version</button><button type="button" id="mariadb-refresh-releases" class="ghost">Check mariadb.org for the newest releases</button></div>
           </section>
 
           <div class="component-actions"><button id="mariadb-version-back" type="button" class="secondary">Back to check</button></div>
@@ -313,7 +312,7 @@
           <div data-component-page="review" hidden>
           <section id="mariadb-review" hidden aria-labelledby="mariadb-review-title">
             <h3 id="mariadb-review-title" tabindex="-1">Preparation review</h3>
-            <dl id="mariadb-review-summary"></dl>
+            <dl id="mariadb-review-summary" class="summary-list"></dl>
             <ul id="mariadb-review-findings"></ul>
           </section>
 
@@ -369,7 +368,7 @@
           <section id="mariadb-lifecycle" hidden aria-labelledby="mariadb-lifecycle-title">
             <h3 id="mariadb-lifecycle-title" tabindex="-1">MariaDB update</h3>
             <p id="mariadb-lifecycle-text"></p>
-            <dl id="mariadb-lifecycle-summary"></dl>
+            <dl id="mariadb-lifecycle-summary" class="summary-list"></dl>
             <div id="mariadb-failed-recovery" hidden>
               <p id="mariadb-failed-recovery-text"></p>
               <button type="button" id="mariadb-failed-recovery-start" class="secondary">Start a recovery copy of this folder</button>
@@ -420,7 +419,7 @@
     <div class="app narrow-app" id="phpmyadmin-app" hidden>
       <header class="app-header">
         <div class="brand"><h1 class="brand-title">Update phpMyAdmin</h1></div>
-        <button type="button" id="phpmyadmin-change-mode" class="secondary">Change mode</button>
+        <button type="button" id="phpmyadmin-change-mode" class="ghost">Change mode</button>
       </header>
       <main id="phpmyadmin-main" class="auto-main">
         <button type="button" class="secondary servers-link">Servers</button>
@@ -436,7 +435,7 @@
           </div>
           <div data-component-page="check">
           <p>This check reads your configuration without running it. Password values are never shown.</p>
-          <dl id="phpmyadmin-summary"></dl>
+          <dl id="phpmyadmin-summary" class="summary-list"></dl>
           <ul id="phpmyadmin-findings"></ul>
           <button type="button" id="phpmyadmin-check" class="secondary">Check again</button>
           <div class="component-actions"><button id="phpmyadmin-to-versions" type="button">Choose a version</button></div>
@@ -454,8 +453,7 @@
             <label id="phpmyadmin-unsupported-option" hidden><input type="checkbox" id="phpmyadmin-allow-unsupported" /> I understand that no recorded phpMyAdmin release supports this website's PHP, and want to prepare an unsupported version for review.</label>
           </fieldset>
           <ul id="phpmyadmin-releases"></ul>
-          <div class="component-actions"><button id="phpmyadmin-version-next" type="button">Prepare selected version</button></div>
-          <button type="button" id="phpmyadmin-refresh-releases" class="secondary">Refresh releases online</button>
+          <div class="component-actions"><button id="phpmyadmin-version-next" type="button">Prepare selected version</button><button type="button" id="phpmyadmin-refresh-releases" class="ghost">Refresh releases online</button></div>
           <div class="component-actions"><button id="phpmyadmin-version-back" type="button" class="secondary">Back to check</button></div>
           </div>
           <div data-component-page="review" hidden>
@@ -463,7 +461,7 @@
             <h3 id="phpmyadmin-prepare-title" tabindex="-1">File preparation review</h3>
             <p id="phpmyadmin-install-root"></p>
             <p>Preparing files does not install them. Switching remains blocked until web, storage and login validation is complete.</p>
-            <dl id="phpmyadmin-prepare-summary"></dl>
+            <dl id="phpmyadmin-prepare-summary" class="summary-list"></dl>
             <h4 id="phpmyadmin-prepare-findings-title" tabindex="-1">Preparation findings</h4>
             <ul id="phpmyadmin-prepare-findings"></ul>
             <div id="phpmyadmin-prepare-files"></div>
@@ -545,8 +543,10 @@
               <label for="phpmyadmin-confirm-root">Type the XAMPP folder shown above to confirm a switch, rollback or deletion</label>
               <input id="phpmyadmin-confirm-root" type="text" autocomplete="off" spellcheck="false" />
             </div>
-            <button id="phpmyadmin-switch" type="button" hidden>Install validated phpMyAdmin</button>
-            <button id="phpmyadmin-rollback" type="button" class="secondary" hidden>Put my previous phpMyAdmin back</button>
+            <div class="action-row">
+              <button id="phpmyadmin-switch" type="button" hidden>Install validated phpMyAdmin</button>
+              <button id="phpmyadmin-rollback" type="button" class="secondary" hidden>Put my previous phpMyAdmin back</button>
+            </div>
             <div id="phpmyadmin-finalize-options" hidden>
               <p>Closing this update ends the app's rollback option. The retained copy is kept for manual recovery unless you choose permanent deletion.</p>
               <label><input id="phpmyadmin-delete-old" type="checkbox" /> Delete the retained previous/failed copy permanently. This removes the rollback copy and its saved configuration.</label>
@@ -567,7 +567,7 @@
           <h1 class="brand-title">Recovery</h1>
         </div>
         <div class="header-meta">
-          <button type="button" id="recovery-change-mode" class="secondary">Change mode</button>
+          <button type="button" id="recovery-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -671,7 +671,7 @@
           <h1 class="brand-title">Local domains</h1>
         </div>
         <div class="header-meta">
-          <button type="button" id="sites-change-mode" class="secondary">Change mode</button>
+          <button type="button" id="sites-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -836,7 +836,7 @@
           <h1 class="brand-title">Local HTTPS</h1>
         </div>
         <div class="header-meta">
-          <button type="button" id="https-change-mode" class="secondary">Change mode</button>
+          <button type="button" id="https-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -1022,7 +1022,7 @@
         <div class="brand">
           <h1 class="brand-title" data-component-subtitle></h1>
         </div>
-        <button type="button" id="other-change-mode" class="secondary">Back to components</button>
+        <button type="button" id="other-change-mode" class="ghost">Back to components</button>
       </header>
 
       <main id="other-main" class="auto-main">
@@ -1069,7 +1069,7 @@
         </div>
         <div class="header-meta">
           <span id="php-step-badge" class="step-badge"></span>
-          <button type="button" id="php-change-mode" class="secondary">Change mode</button>
+          <button type="button" id="php-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -1321,7 +1321,7 @@
         </div>
         <div class="header-meta">
           <span id="ap-step-badge" class="step-badge"></span>
-          <button type="button" id="ap-change-mode" class="secondary">Change mode</button>
+          <button type="button" id="ap-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -1474,7 +1474,7 @@
             <fieldset class="option-group">
               <legend>Other options</legend>
               <div class="checkbox-row">
-                <input id="ap-keep-test-stack" type="checkbox" aria-describedby="ap-keep-test-stack-hint" />
+                <input id="ap-keep-test-stack" class="switch" type="checkbox" aria-describedby="ap-keep-test-stack-hint" />
                 <label for="ap-keep-test-stack">Pause so I can try my sites on the test copy</label>
               </div>
               <p id="ap-keep-test-stack-hint" class="field-hint checkbox-hint">
@@ -1483,14 +1483,14 @@
                 carries on when you say so.
               </p>
               <div class="checkbox-row">
-                <input id="ap-preserve-acls" type="checkbox" aria-describedby="ap-preserve-acls-hint" />
+                <input id="ap-preserve-acls" class="switch" type="checkbox" aria-describedby="ap-preserve-acls-hint" />
                 <label for="ap-preserve-acls">Keep NTFS file permissions on the new install</label>
               </div>
               <p id="ap-preserve-acls-hint" class="field-hint checkbox-hint">
                 Only needed if you've set custom permissions on XAMPP's files. Needs administrator rights.
               </p>
               <div class="checkbox-row">
-                <input id="ap-allow-partial" type="checkbox" aria-describedby="ap-allow-partial-hint" />
+                <input id="ap-allow-partial" class="switch" type="checkbox" aria-describedby="ap-allow-partial-hint" />
                 <label for="ap-allow-partial">Carry on if some databases can't be exported</label>
               </div>
               <p id="ap-allow-partial-hint" class="field-hint checkbox-hint">
@@ -1760,8 +1760,8 @@
               </div>
             </div>
             <p id="ap-finalized" class="result-line" tabindex="-1" hidden></p>
-            <button type="button" id="ap-finish-rollback" class="secondary">Put my old XAMPP back</button>
             <div class="action-row">
+              <button type="button" id="ap-finish-rollback" class="secondary">Put my old XAMPP back</button>
               <button type="button" id="ap-finish-new" class="secondary" hidden>Start another upgrade</button>
             </div>
           </div>
@@ -1826,7 +1826,7 @@
           <p class="subtitle">All migration/cutover settings, in one place.</p>
         </div>
         <div class="header-meta">
-          <button type="button" id="settings-back" class="secondary">Back to menu</button>
+          <button type="button" id="settings-back" class="ghost">Back to menu</button>
         </div>
       </header>
       <main id="settings-main" class="auto-main">
@@ -1878,11 +1878,11 @@
             <input id="settings-backup-exclude-databases" type="text" spellcheck="false" autocomplete="off" />
           </div>
           <div class="checkbox-row">
-            <input id="settings-allow-partial-backup" type="checkbox" />
+            <input id="settings-allow-partial-backup" class="switch" type="checkbox" />
             <label for="settings-allow-partial-backup">Allow staging when the backup is partial</label>
           </div>
           <div class="checkbox-row">
-            <input id="settings-skip-file-copy" type="checkbox" />
+            <input id="settings-skip-file-copy" class="switch" type="checkbox" />
             <label for="settings-skip-file-copy">Skip the file copy (SQL export only)</label>
           </div>
           <div class="field">
@@ -1894,7 +1894,7 @@
             </div>
           </div>
           <div class="checkbox-row">
-            <input id="settings-skip-stage-backup-check" type="checkbox" />
+            <input id="settings-skip-stage-backup-check" class="switch" type="checkbox" />
             <label for="settings-skip-stage-backup-check">Skip the backup check when staging</label>
           </div>
           <div class="field">
@@ -1907,7 +1907,7 @@
         <details class="details-block" open>
           <summary>Promote / htdocs reconcile limits</summary>
           <div class="checkbox-row">
-            <input id="settings-preserve-promote-acls" type="checkbox" />
+            <input id="settings-preserve-promote-acls" class="switch" type="checkbox" />
             <label for="settings-preserve-promote-acls">Preserve NTFS permissions when promoting</label>
           </div>
           <p class="field-hint checkbox-hint">Copies with <code>/COPY:DATSO</code>. Needs administrator rights. Set it before starting a cutover-wizard session.</p>
@@ -1921,7 +1921,7 @@
           </div>
           <p id="settings-htdocs-reconcile-effective-hint" class="field-hint" role="status"></p>
           <div class="checkbox-row">
-            <input id="settings-quick-htdocs-promote-check" type="checkbox" aria-describedby="settings-quick-htdocs-promote-check-hint" />
+            <input id="settings-quick-htdocs-promote-check" class="switch" type="checkbox" aria-describedby="settings-quick-htdocs-promote-check-hint" />
             <label for="settings-quick-htdocs-promote-check">Quick htdocs check during the upgrade (sizes and dates only)</label>
           </div>
           <p id="settings-quick-htdocs-promote-check-hint" class="field-hint checkbox-hint">
@@ -1929,7 +1929,7 @@
           </p>
           <p id="settings-quick-htdocs-promote-check-effective-hint" class="field-hint" role="status"></p>
           <div class="checkbox-row">
-            <input id="settings-keep-old-dashboard" type="checkbox" aria-describedby="settings-keep-old-dashboard-hint" />
+            <input id="settings-keep-old-dashboard" class="switch" type="checkbox" aria-describedby="settings-keep-old-dashboard-hint" />
             <label for="settings-keep-old-dashboard">Keep my current XAMPP dashboard (htdocs\dashboard)</label>
           </div>
           <p id="settings-keep-old-dashboard-hint" class="field-hint checkbox-hint">
@@ -1941,22 +1941,22 @@
         <details class="details-block" open>
           <summary>Diagnostics, health &amp; production access</summary>
           <div class="checkbox-row">
-            <input id="settings-full-snapshot-inventory" type="checkbox" />
+            <input id="settings-full-snapshot-inventory" class="switch" type="checkbox" />
             <label for="settings-full-snapshot-inventory">Full MariaDB datadir inventory at cold snapshot</label>
           </div>
           <p id="settings-full-snapshot-inventory-effective-hint" class="field-hint" role="status"></p>
           <div class="checkbox-row">
-            <input id="settings-allow-remote-health-urls" type="checkbox" />
+            <input id="settings-allow-remote-health-urls" class="switch" type="checkbox" />
             <label for="settings-allow-remote-health-urls">Allow non-loopback health probe URLs</label>
           </div>
           <p id="settings-allow-remote-health-urls-effective-hint" class="field-hint" role="status"></p>
           <div class="checkbox-row">
-            <input id="settings-allow-production-readonly" type="checkbox" />
+            <input id="settings-allow-production-readonly" class="switch" type="checkbox" />
             <label for="settings-allow-production-readonly">Allow reading production (cold snapshot, httpd -t)</label>
           </div>
           <p class="field-hint checkbox-hint">Checkbox <em>or</em> <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_READS=1</code> before launch (either alone is enough) — see "If something goes wrong" below for why that env var isn't settable from here.</p>
           <div class="checkbox-row danger">
-            <input id="settings-allow-production-cutover" type="checkbox" />
+            <input id="settings-allow-production-cutover" class="switch" type="checkbox" />
             <label for="settings-allow-production-cutover">Allow production cutover writes</label>
           </div>
           <p class="field-hint checkbox-hint">Requires <em>both</em> this checkbox and <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code> set before launch — deliberately not settable from here either; see below.</p>
@@ -1977,12 +1977,12 @@
             inside the app — including this screen — can grant by itself.
           </p>
           <div class="checkbox-row">
-            <input id="settings-env-remote-health-urls" type="checkbox" aria-describedby="settings-env-remote-health-urls-hint" />
+            <input id="settings-env-remote-health-urls" class="switch" type="checkbox" aria-describedby="settings-env-remote-health-urls-hint" />
             <label for="settings-env-remote-health-urls">Set <code>XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS=1</code></label>
           </div>
           <p id="settings-env-remote-health-urls-hint" class="field-hint checkbox-hint">Overrides the checkbox above for this machine until restarted without it.</p>
           <div class="checkbox-row">
-            <input id="settings-env-htdocs-limits" type="checkbox" aria-describedby="settings-env-htdocs-limits-hint" />
+            <input id="settings-env-htdocs-limits" class="switch" type="checkbox" aria-describedby="settings-env-htdocs-limits-hint" />
             <label for="settings-env-htdocs-limits">Set <code>XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH</code> / <code>_MAX_FILES</code> to the values above</label>
           </div>
           <p id="settings-env-htdocs-limits-hint" class="field-hint checkbox-hint">Uses whatever is currently in the two htdocs fields above.</p>
@@ -1995,7 +1995,7 @@
             </p>
           </div>
           <div class="checkbox-row">
-            <input id="settings-env-elevated" type="checkbox" aria-describedby="settings-env-elevated-hint" />
+            <input id="settings-env-elevated" class="switch" type="checkbox" aria-describedby="settings-env-elevated-hint" />
             <label for="settings-env-elevated">Also restart as administrator</label>
           </div>
           <p id="settings-env-elevated-hint" class="field-hint checkbox-hint">Not available together with a database password above.</p>
@@ -2020,7 +2020,7 @@
           <p class="subtitle">Force one cutover-wizard step to run, regardless of the session's current step.</p>
         </div>
         <div class="header-meta">
-          <button type="button" id="wizard-steps-back" class="secondary">Back to menu</button>
+          <button type="button" id="wizard-steps-back" class="ghost">Back to menu</button>
         </div>
       </header>
       <main id="wizard-steps-main" class="auto-main" aria-busy="false">
@@ -2077,7 +2077,7 @@
             </p>
             <ul id="jump-service-registrations-list" class="service-registrations-list"></ul>
             <div class="action-row">
-              <button type="button" id="btn-jump-service-registrations-refresh" class="secondary">Refresh list</button>
+              <button type="button" id="btn-jump-service-registrations-refresh" class="ghost">Refresh list</button>
             </div>
           </div>
 
@@ -2092,7 +2092,7 @@
             </p>
             <ul id="jump-corrupt-db-list" class="corrupt-db-list"></ul>
             <div class="action-row">
-              <button type="button" id="btn-jump-corrupt-db-refresh" class="secondary">Refresh list</button>
+              <button type="button" id="btn-jump-corrupt-db-refresh" class="ghost">Refresh list</button>
             </div>
           </div>
         </div>
@@ -2109,7 +2109,7 @@
         </div>
         <div class="action-row wizard-run-row">
           <button type="button" id="btn-jump-run" class="primary-action">Run (forced)</button>
-          <button type="button" id="btn-jump-refresh" class="secondary">Refresh</button>
+          <button type="button" id="btn-jump-refresh" class="ghost">Refresh</button>
           <button type="button" id="btn-jump-cancel-job" class="secondary" hidden>Cancel</button>
         </div>
 
@@ -2133,7 +2133,7 @@
         </div>
         <div class="header-meta">
           <span id="step-badge" class="step-badge">Step 1 of 9</span>
-          <button type="button" id="advanced-change-mode" class="secondary">Change mode</button>
+          <button type="button" id="advanced-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -2180,7 +2180,7 @@
                 <p id="staged-version-hint" class="field-hint">Only pinned versions (with a recorded checksum) can be staged. Refresh online to see newer releases, then pin one.</p>
                 <div class="path-row">
                   <select id="staged-version" aria-describedby="staged-version-hint"></select>
-                    <button type="button" class="secondary" id="btn-refresh-versions">Refresh online</button>
+                    <button type="button" class="ghost" id="btn-refresh-versions">Refresh online</button>
                     <button type="button" class="secondary" id="btn-pin-version">Pin selected</button>
                 </div>
                 <label for="expected-sha256">Expected SHA-256 for a new release (optional)</label>
@@ -2709,7 +2709,7 @@
               </p>
               <ul id="service-registrations-list" class="service-registrations-list"></ul>
               <div class="action-row">
-                <button type="button" id="btn-service-registrations-refresh" class="secondary">Refresh list</button>
+                <button type="button" id="btn-service-registrations-refresh" class="ghost">Refresh list</button>
               </div>
             </div>
 
@@ -2724,7 +2724,7 @@
               </p>
               <ul id="corrupt-db-list" class="corrupt-db-list"></ul>
               <div class="action-row">
-                <button type="button" id="btn-corrupt-db-refresh" class="secondary">Refresh list</button>
+                <button type="button" id="btn-corrupt-db-refresh" class="ghost">Refresh list</button>
               </div>
             </div>
 
@@ -2740,7 +2740,7 @@
             </div>
             <div class="action-row wizard-run-row">
               <button type="button" id="btn-wizard-run" class="primary-action">Run current step</button>
-              <button type="button" id="btn-wizard-refresh" class="secondary">Refresh</button>
+              <button type="button" id="btn-wizard-refresh" class="ghost">Refresh</button>
             </div>
             <details class="details-block more-tools">
               <summary>More tools</summary>
@@ -2817,7 +2817,7 @@
         <summary>Work folder locked?</summary>
         <p id="work-root-lock-status" role="status">Checking lock files…</p>
         <div class="work-root-lock-actions">
-          <button type="button" id="work-root-lock-refresh" class="secondary">Check again</button>
+          <button type="button" id="work-root-lock-refresh" class="ghost">Check again</button>
           <button type="button" id="work-root-lock-break" class="secondary">Remove stale lock</button>
         </div>
         <p id="work-root-lock-hint" class="field-hint">
@@ -2826,8 +2826,10 @@
           and program name when known.
         </p>
       </details>
-      <button type="button" id="open-diagnostic-logs" class="secondary">Open logs folder</button>
-      <button type="button" id="open-third-party-notices" class="secondary">Open-source licenses</button>
+      <div class="action-row">
+        <button type="button" id="open-diagnostic-logs" class="ghost">Open logs folder</button>
+        <button type="button" id="open-third-party-notices" class="ghost">Open-source licenses</button>
+      </div>
       <p id="third-party-notices-status" role="status"></p>
       <div class="update-check" id="update-check" hidden>
         <button type="button" id="check-for-update" class="secondary">Check for updates</button>

@@ -1057,7 +1057,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     if (copyNote) {
       const done = document.createElement("p");
       done.id = "fz-copy-result";
-      done.className = "callout safe-banner";
+      done.className = "callout success-notice";
       done.tabIndex = -1;
       done.textContent = copyNote;
       document.getElementById("fz-step-copy")?.append(done);

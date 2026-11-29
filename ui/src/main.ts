@@ -1832,6 +1832,16 @@ function initModes() {
     if (theme.value === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme.value;
     try { if (theme.value === "system") localStorage.removeItem("xt-theme"); else localStorage.setItem("xt-theme", theme.value); } catch { /* choice lasts until restart */ }
   });
+  // Summary values that are paths or URLs read better in the mono font. One observer
+  // instead of touching every summaryRow helper.
+  // shortcut: matches drive/UNC paths and http(s) URLs at the start of a value only; widen if summaries show other shapes.
+  const pathLike = /^(?:[A-Za-z]:[\\/]|\\\\|https?:\/\/)/;
+  new MutationObserver((records) => {
+    for (const record of records) record.addedNodes.forEach((node) => {
+      if (!(node instanceof HTMLElement)) return;
+      for (const dd of node.matches("dd") ? [node] : node.querySelectorAll("dd")) if (pathLike.test(dd.textContent ?? "")) dd.classList.add("path");
+    });
+  }).observe(document.body, { childList: true, subtree: true });
   $("mode-auto").addEventListener("click", () => {
     showMode("auto");
     autopilot.enter().catch((e) => setStatusMessage(String(e), "error"));

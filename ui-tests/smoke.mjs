@@ -1331,6 +1331,15 @@ async function testAutopilotClickThrough(browser) {
   check("catalog WordPress site ticked by default", await page.isChecked("#ap-wp-blog"));
   check("site outside the catalog can't be chosen", await page.isDisabled("#ap-wp-legacy"));
   check("pause for testing is on by default", await page.isChecked("#ap-keep-test-stack"));
+  check("option switches are still labelled checkboxes",
+    (await page.getAttribute("#ap-keep-test-stack", "class")) === "switch" && (await page.getAttribute("#ap-keep-test-stack", "type")) === "checkbox" &&
+    (await page.textContent('label[for="ap-keep-test-stack"]')).includes("Pause so I can try my sites"));
+  check("acknowledgements stay plain checkboxes", (await page.locator("#ap-ack.switch, #ap-reviewed.switch").count()) === 0);
+  await page.focus("#ap-keep-test-stack");
+  await page.keyboard.press("Space");
+  check("Space toggles a switch", !(await page.isChecked("#ap-keep-test-stack")));
+  await page.keyboard.press("Space");
+  check("Space toggles it back", await page.isChecked("#ap-keep-test-stack"));
 
   await page.click("#ap-next");
   await page.waitForTimeout(300);
@@ -2145,6 +2154,12 @@ async function testUpgradeFailures(browser) {
   check("early failure names the step", early.includes("stopped at “Copy the database files”: port 3306 is in use"));
   check("early failure says nothing changed", early.includes("wasn't changed"));
   check("services restart reported", (await page.textContent("#ap-cutover-services")).includes("started again"));
+  // The stopped-upgrade box uses the danger callout (the same icon as .error-notice), not the grey default.
+  check("early failure box is a danger callout", await page.evaluate(() => {
+    const icon = (el) => getComputedStyle(el).getPropertyValue("--icon").trim();
+    return icon(document.getElementById("ap-cutover-outcome")) !== "" &&
+      icon(document.getElementById("ap-cutover-outcome")) === getComputedStyle(document.documentElement).getPropertyValue("--i-circle-x").trim();
+  }));
   check("early failure offers to try again", await page.isVisible("#ap-cutover-back"));
   check("early failure doesn't offer rollback", await page.isHidden("#ap-cutover-wizard"));
   await page.close();
@@ -3345,6 +3360,7 @@ async function testServers(browser) {
   await page.waitForSelector(".servers-row");
   const rows = page.locator(".servers-row");
   check("unknown version and status, PID and port owner render", (await rows.nth(0).innerText()).includes("Unknown") && (await rows.nth(0).innerText()).includes("Other PID 7") && (await rows.nth(1).innerText()).includes("42"));
+  check("status gets an icon state besides its text", (await rows.nth(0).locator('dd[data-status="other"]').innerText()) === "Unknown" && (await rows.nth(1).locator('dd[data-status="running"]').innerText()) === "Running");
   check("capability and administrator rights disable actions independently", await rows.nth(0).getByRole("button", {name:"Start", exact:true}).isDisabled() && await rows.nth(1).getByRole("button", {name:"Stop", exact:true}).isEnabled());
   await page.fill("#servers-db-password", "secret");
   await rows.nth(1).getByRole("button", {name:"Stop", exact:true}).click();

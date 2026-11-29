@@ -22,7 +22,7 @@ export function initServers(host: { back(): void; openUpdate(id: string): void; 
     const details = document.createElement("dl"), reason = document.createElement("p"), error = document.createElement("pre");
     details.className = "server-facts";
     error.className = "servers-error"; error.setAttribute("role", "alert");
-    const errorLogs = document.createElement("button"); errorLogs.type = "button"; errorLogs.className = "secondary servers-error-logs"; errorLogs.textContent = "Open logs"; errorLogs.hidden = true;
+    const errorLogs = document.createElement("button"); errorLogs.type = "button"; errorLogs.className = "ghost servers-error-logs"; errorLogs.textContent = "Open logs"; errorLogs.hidden = true;
     errorLogs.addEventListener("click", () => host.openLogs(row.id));
     section.append(details, reason, error, errorLogs);
     if (row.id === "mariadb") {
@@ -31,7 +31,7 @@ export function initServers(host: { back(): void; openUpdate(id: string): void; 
       const wrap = document.createElement("div"); wrap.id = "servers-db-password-wrap"; wrap.append(label, password); section.append(wrap);
     }
     const actions = document.createElement("div"); actions.className = "component-actions";
-    const logs = document.createElement("button"); logs.type = "button"; logs.className = "secondary servers-logs"; logs.textContent = "Logs"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
+    const logs = document.createElement("button"); logs.type = "button"; logs.className = "ghost servers-logs"; logs.textContent = "Logs"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
     const buttons = {} as Record<Action, HTMLButtonElement>;
     for (const action of ["start", "stop", "restart"] as Action[]) {
       const b = document.createElement("button"); b.type = "button"; b.textContent = action[0].toUpperCase() + action.slice(1); b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; actions.append(b);
@@ -60,7 +60,9 @@ export function initServers(host: { back(): void; openUpdate(id: string): void; 
       node.details.replaceChildren();
       for (const [name, value] of [["Status", row.status || "Unknown"], ["Version", row.version || "Unknown"], ["Runs as", row.how || "Unknown"], ["PID", row.pids.join(", ") || "None"], ["Ports", ports]]) {
         const fact = document.createElement("div"), term = document.createElement("dt"), description = document.createElement("dd");
-        term.textContent = name; description.textContent = value; fact.append(term, description); node.details.append(fact);
+        term.textContent = name; description.textContent = value;
+        // Running is good, Stopped is neutral, anything else needs a look; the text stays the real cue.
+        if (name === "Status") description.dataset.status = value === "Running" ? "running" : value === "Stopped" ? "stopped" : "other"; fact.append(term, description); node.details.append(fact);
       }
       const adminActions = (["start", "stop", "restart"] as Action[]).filter(a => row[`can_${a}`] && row[`needs_admin_${a}`]);
       node.reason.textContent = [row.reason, !data.elevated && adminActions.length ? `Administrator rights required: ${adminActions.join(", ")}.` : ""].filter(Boolean).join(" ");

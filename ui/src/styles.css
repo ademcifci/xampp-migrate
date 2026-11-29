@@ -57,7 +57,6 @@
   --selected-bg: #f6f5ff;
   --selected-border: #a5a1e8;
 
-  --disabled-bg: #e2e8f0;
   --disabled-border: #94a3b8;
   --disabled-text: #64748b;
   --code-bg: #e2e8f0;
@@ -68,6 +67,16 @@
   --focus-ring: #3730a3;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
   --shadow-pop: 0 4px 24px rgba(15, 23, 42, 0.2);
+
+  /* Lucide icons (ISC), used as masks so they take any text colour. Not themed. */
+  --i-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --i-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E");
+  --i-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3C/svg%3E");
+  --i-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
+  --i-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E");
+  --i-loader: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-6.219-8.56'/%3E%3C/svg%3E");
+  --i-circle-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
+  --i-circle-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m15 9-6 6'/%3E%3Cpath d='m9 9 6 6'/%3E%3C/svg%3E");
 }
 
 :root[data-theme="light"] {
@@ -114,7 +123,6 @@
     --selected-bg: #232845;
     --selected-border: #5b5fc7;
   
-    --disabled-bg: #262b36;
     --disabled-border: #4b5366;
     --disabled-text: #8b93a5;
     --code-bg: #2a3040;
@@ -167,7 +175,6 @@
   --selected-bg: #232845;
   --selected-border: #5b5fc7;
 
-  --disabled-bg: #262b36;
   --disabled-border: #4b5366;
   --disabled-text: #8b93a5;
   --code-bg: #2a3040;
@@ -249,6 +256,11 @@ samp {
   flex: none;
   width: 1rem;
   height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .sidebar [data-task-destination]:hover:not(:disabled) {
@@ -789,16 +801,6 @@ label.checkbox.danger {
   margin: 0.75rem 0 0;
 }
 
-.callout.safe-banner {
-  background: var(--info-bg);
-  border: 1px solid var(--info-border);
-  border-radius: var(--radius);
-  padding: 0.65rem 0.85rem;
-  font-size: var(--text-base);
-  margin-bottom: 0.75rem;
-  color: var(--text-secondary);
-}
-
 .wizard-steps {
   margin: 0.75rem 0 0;
   padding-left: 1.25rem;
@@ -946,8 +948,8 @@ label.checkbox.danger {
 
 button {
   font: inherit;
-  padding: 0.5rem 0.9rem;
-  min-height: 2.75rem;
+  padding: 0.35rem 0.9rem;
+  min-height: 2.25rem;
   border-radius: var(--radius);
   border: 1px solid var(--primary);
   background: var(--primary);
@@ -960,7 +962,6 @@ button {
 button:hover:not(:disabled) {
   background: var(--primary-hover);
   border-color: var(--primary-hover);
-  color: var(--on-primary);
 }
 
 button:focus-visible {
@@ -968,28 +969,44 @@ button:focus-visible {
   outline-offset: var(--focus-offset);
 }
 
-button:disabled {
-  cursor: not-allowed;
-  background: var(--disabled-bg);
-  border-color: var(--disabled-border);
-  color: var(--disabled-text);
-  opacity: 1;
-}
-
 button.secondary {
-  background: var(--card);
-  color: var(--primary);
-  border-color: var(--primary);
+  background: var(--surface-muted);
+  color: var(--text);
+  border-color: var(--border);
 }
 
 button.secondary:hover:not(:disabled) {
-  background: var(--primary-soft-hover);
-  color: var(--primary-hover);
-  border-color: var(--primary-hover);
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--input-border);
+}
+
+/* Quiet: no fill or border until hover, for low-priority actions. */
+button.ghost {
+  background: transparent;
+  color: var(--text-secondary);
+  border-color: transparent;
+}
+
+button.ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: transparent;
 }
 
 button.primary-action {
-  padding: 0.55rem 1.1rem;
+  padding: 0.4rem 1.1rem;
+}
+
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-primary);
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--danger-strong);
+  border-color: var(--danger-strong);
 }
 
 button.danger-outline {
@@ -1002,6 +1019,15 @@ button.danger-outline:hover:not(:disabled) {
   background: var(--danger-tint);
   color: var(--danger-strong);
   border-color: var(--danger-strong);
+}
+
+/* Must stay after the variants above (equal specificity). Same shape, less
+   emphasis: never heavier than an enabled button. */
+button:disabled {
+  cursor: default;
+  background: transparent;
+  border-color: var(--disabled-border);
+  color: var(--disabled-text);
 }
 
 code {
@@ -1094,17 +1120,12 @@ code {
 }
 
 /* Shown under the mode choices when the installed PHP is behind on security
-   fixes. The text keeps the body colour; only the border signals a warning. */
+   fixes. */
 .mode-note {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 1rem;
-  margin-top: 1rem;
-  padding: 0.65rem 0.85rem;
-  border: 2px solid var(--warning);
-  border-radius: var(--radius);
-  background: var(--warning-soft);
 }
 
 .mode-note p {
@@ -1112,29 +1133,74 @@ code {
   flex: 1 1 18rem;
 }
 
-/* Same look as .mode-note, for a warning inside a page. */
-.callout.warning-notice {
+/* Callouts: a left bar, a soft tint and a leading icon, in four variants.
+   Colour is never the only cue: the icon differs and the text says what it is. */
+.callout:is(.safe-banner, .success-notice, .warning-notice, .ponr-notice, .error-notice),
+.mode-note,
+.outcome,
+.error-summary {
+  position: relative;
   margin: 0 0 1rem;
-  padding: 0.65rem 0.85rem;
-  border: 2px solid var(--warning);
+  padding: 0.7rem 0.9rem 0.7rem 2.6rem;
+  border-left: 4px solid var(--accent);
   border-radius: var(--radius);
-  background: var(--warning-soft);
+  background: var(--accent-soft);
+  color: var(--text);
 }
 
-.callout.warning-notice p {
+:is(.callout:is(.safe-banner, .success-notice, .warning-notice, .ponr-notice, .error-notice), .mode-note, .outcome, .error-summary)::before {
+  content: "";
+  position: absolute;
+  left: 0.85rem;
+  top: 0.8rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  background: var(--accent);
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.callout.safe-banner {
+  --accent: var(--info-border);
+  --accent-soft: var(--info-bg);
+  --icon: var(--i-info);
+}
+
+.callout.success-notice {
+  --accent: var(--success);
+  --accent-soft: var(--success-soft);
+  --icon: var(--i-circle-check);
+}
+
+.callout.warning-notice,
+.callout.ponr-notice,
+.mode-note {
+  --accent: var(--warning);
+  --accent-soft: var(--warning-soft);
+  --icon: var(--i-alert);
+}
+
+.callout.error-notice,
+.outcome,
+.error-summary {
+  --accent: var(--danger-border);
+  --accent-soft: var(--danger-tint);
+  --icon: var(--i-circle-x);
+}
+
+.callout.ponr-notice {
+  font-weight: 600;
+}
+
+.mode-note {
+  margin-top: 1rem;
+}
+
+.callout:is(.warning-notice, .safe-banner, .success-notice) p {
   margin: 0 0 0.5rem;
 }
 
-.callout.warning-notice p:last-child {
+.callout:is(.warning-notice, .safe-banner, .success-notice) p:last-child {
   margin-bottom: 0;
-}
-
-.callout.error-notice {
-  margin: 0 0 1rem;
-  padding: 0.65rem 0.85rem;
-  border: 2px solid var(--danger-border);
-  border-radius: var(--radius);
-  background: var(--danger-tint);
 }
 
 .auto-main {
@@ -1197,15 +1263,6 @@ code {
 input[aria-invalid="true"],
 select[aria-invalid="true"] {
   border: 2px solid var(--danger-border);
-}
-
-.error-summary {
-  margin: 0 0 1rem;
-  padding: 0.75rem 1rem;
-  border: 2px solid var(--danger-border);
-  border-left-width: 6px;
-  border-radius: var(--radius);
-  background: var(--card);
 }
 
 .error-summary:focus-visible {
@@ -1301,15 +1358,42 @@ select[aria-invalid="true"] {
 }
 
 .check-badge,
-.task-badge {
+.task-badge,
+.seq-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
   flex-shrink: 0;
-  min-width: 6.5rem;
-  padding: 0.1rem 0.5rem;
+  padding: 0.1rem 0.6rem 0.1rem 0.45rem;
   border-radius: 999px;
-  border: 1px solid currentColor;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
-  font-weight: 700;
-  text-align: center;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.check-badge,
+.task-badge {
+  min-width: 6.5rem;
+}
+
+/* The text glyph is replaced by the icon below. */
+.check-badge > [aria-hidden="true"] {
+  display: none;
+}
+
+.check-badge::before,
+.task-badge::before,
+.seq-status::before,
+dd[data-status]::before {
+  content: "";
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  background: var(--icon-color, currentColor);
+  mask: var(--icon) center / contain no-repeat;
 }
 
 .check-body {
@@ -1350,24 +1434,30 @@ select[aria-invalid="true"] {
 }
 
 .check-pass .check-badge,
-.task-done .task-badge {
+.task-done .task-badge,
+.seq-done {
+  --icon: var(--i-check);
   color: var(--success);
   background: var(--success-soft);
 }
 
-.check-warn .check-badge {
+.check-warn .check-badge,
+.seq-rehearsed {
+  --icon: var(--i-alert);
   color: var(--warning);
   background: var(--warning-soft);
 }
 
-.check-info .check-badge {
-  color: var(--text-secondary);
-}
-
 .check-fail .check-badge,
-.task-failed .task-badge {
+.task-failed .task-badge,
+.seq-failed {
+  --icon: var(--i-x);
   color: var(--danger);
   background: var(--danger-soft);
+}
+
+.check-info .check-badge {
+  --icon: var(--i-info);
 }
 
 .check-fail {
@@ -1380,15 +1470,31 @@ select[aria-invalid="true"] {
 }
 
 .task-running .task-badge {
+  --icon: var(--i-loader);
   color: var(--primary-on-soft);
   background: var(--card);
+}
+
+.task-running .task-badge::before {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .task-pending .task-badge,
 .task-skipped .task-badge,
 .task-cancelled .task-badge {
-  color: var(--text-secondary);
-  background: var(--surface-muted);
+  --icon: var(--i-circle);
+}
+
+.seq-next {
+  --icon: var(--i-circle);
+  color: var(--primary-on-soft);
+  background: var(--card);
 }
 
 .task-title {
@@ -1405,10 +1511,6 @@ select[aria-invalid="true"] {
 
 .outcome {
   margin-top: 1rem;
-  padding: 0.85rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-muted);
 }
 
 .outcome > p:first-child {
@@ -1419,27 +1521,33 @@ select[aria-invalid="true"] {
 .summary-list {
   display: grid;
   grid-template-columns: minmax(9rem, max-content) 1fr;
-  gap: 0.35rem 1rem;
+  gap: 0.5rem 1.25rem;
   margin: 0 0 1rem;
 }
 
 .summary-list dt {
-  font-weight: 600;
+  color: var(--text-muted);
 }
 
 .summary-list dd {
   margin: 0;
-  color: var(--text-secondary);
   overflow-wrap: anywhere;
+}
+
+/* Tagged by main.ts for values that are paths or URLs. */
+.summary-list dd.path {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
 }
 
 @media (max-width: 520px) {
   .summary-list {
     grid-template-columns: 1fr;
+    gap: 0.1rem;
   }
 
   .summary-list dd {
-    margin-bottom: 0.4rem;
+    margin-bottom: 0.5rem;
   }
 }
 
@@ -1554,42 +1662,6 @@ select[aria-invalid="true"] {
 
 /* ---- Automatic upgrade: confirm and upgrade (pages 9-10) -------------- */
 
-button.danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--on-primary);
-}
-
-button.danger:hover:not(:disabled) {
-  background: var(--danger-strong);
-  border-color: var(--danger-strong);
-}
-
-.callout.ponr-notice {
-  border: 2px solid var(--warning);
-  border-radius: var(--radius);
-  background: var(--warning-soft);
-  color: var(--warning);
-  font-weight: 600;
-  padding: 0.65rem 0.85rem;
-}
-
-.callout.safe-banner p {
-  margin: 0 0 0.6rem;
-}
-
-/* Must come after the variant rules above, which otherwise win on
-   source order at equal specificity and made disabled secondary and
-   danger buttons look clickable. */
-button.secondary:disabled,
-button.danger:disabled,
-button.danger-outline:disabled {
-  cursor: not-allowed;
-  background: var(--disabled-bg);
-  border-color: var(--disabled-border);
-  color: var(--disabled-text);
-}
-
 .checkbox-row.danger label {
   color: var(--danger);
   font-weight: 600;
@@ -1695,29 +1767,6 @@ button.danger-outline:disabled {
   margin-top: 0.6rem;
 }
 
-.seq-status {
-  font-size: var(--text-sm);
-  font-weight: 700;
-  padding: 0.1rem 0.55rem;
-  border-radius: 999px;
-  border: 1px solid currentColor;
-}
-
-.seq-done {
-  color: var(--success);
-  background: var(--success-soft);
-}
-
-.seq-failed {
-  color: var(--danger);
-  background: var(--danger-soft);
-}
-
-.seq-rehearsed {
-  color: var(--warning);
-  background: var(--warning-soft);
-}
-
 /* Not colour alone (WCAG 1.4.1): done and failed steps also change the
    marker's symbol. The step number stays in the button's accessible name. */
 .guide-progress li.done button::before {
@@ -1771,11 +1820,6 @@ button.danger-outline:disabled {
 .task-steps .seq-status {
   margin-top: 0.6rem;
   flex-shrink: 0;
-}
-
-.seq-next {
-  color: var(--primary-on-soft);
-  background: var(--card);
 }
 
 .more-tools {
@@ -1871,9 +1915,6 @@ button.danger-outline:disabled {
 .app:has(.job-row:not([hidden])) { padding-bottom: 12rem; }
 #results-region { scroll-margin-top: 1rem; }
 #phpmyadmin-main[data-busy="true"] { padding-bottom: 12rem; }
-:is(#phpmyadmin-app, #mariadb-app) dl { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr); gap: .4rem 1rem; }
-:is(#phpmyadmin-app, #mariadb-app) dt { font-weight: 600; }
-:is(#phpmyadmin-app, #mariadb-app) dd { margin: 0; overflow-wrap: anywhere; }
 :is(#phpmyadmin-app, #mariadb-app) label:has(> input[type="checkbox"]) { display: flex; align-items: flex-start; gap: .6rem; font-weight: 500; margin: .7rem 0; }
 :is(#phpmyadmin-app, #mariadb-app) input[type="checkbox"] { display: inline-block; width: 1.15rem; height: 1.15rem; flex: 0 0 1.15rem; margin: .2rem 0 0; padding: 0; accent-color: var(--primary); }
 #phpmyadmin-app fieldset { margin: 1rem 0; padding: .8rem 1rem; border: 1px solid var(--border-subtle); border-radius: var(--radius); }
@@ -1882,8 +1923,6 @@ button.danger-outline:disabled {
 #phpmyadmin-prepare-title, #phpmyadmin-storage-result, #phpmyadmin-web-result, #phpmyadmin-error, #phpmyadmin-lifecycle-title { scroll-margin-top: 1.25rem; }
 #phpmyadmin-validation-blocked { border-left: 4px solid var(--danger); padding-left: .8rem; }
 @media (max-width: 640px) {
-  :is(#phpmyadmin-app, #mariadb-app) dl { grid-template-columns: 1fr; gap: .2rem; }
-  :is(#phpmyadmin-app, #mariadb-app) dd { margin-bottom: .6rem; }
 }
 #mariadb-targets > li { margin-bottom: 1rem; }
 #mariadb-targets button { margin: .35rem .5rem .35rem 0; }
@@ -1908,7 +1947,7 @@ button.danger-outline:disabled {
 .component-stage-header { margin-bottom: 1.1rem; }
 .component-stage { margin: 0 0 .65rem; color: var(--text-muted); font-size: var(--text-sm); font-weight: 600; }
 .component-context { color: var(--text-muted); font-size: var(--text-base); overflow-wrap: anywhere; padding-bottom: .8rem; margin: -.25rem 0 1rem; border-bottom: 1px solid var(--border-subtle); }
-.component-release { list-style: none; padding: .65rem; margin-bottom: .8rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); }
+.component-release { list-style: none; margin-bottom: .8rem; }
 .component-release > details { margin: .25rem .65rem; font-size: var(--text-base); }
 :is(#mariadb-targets, #phpmyadmin-releases) { padding: 0; }
 .component-stages { display: flex; gap: .35rem; list-style: none; padding: 0; margin: 0; }
@@ -1932,12 +1971,15 @@ button.danger-outline:disabled {
   accent-color: var(--primary); cursor: pointer;
 }
 :is(#php-app, #mariadb-app, #phpmyadmin-app) input:is([type="radio"], [type="checkbox"]):disabled { cursor: not-allowed; opacity: .6; }
-.radio-row { display: flex; align-items: flex-start; gap: .65rem; padding: .6rem .7rem; border: 1px solid transparent; border-radius: var(--radius); margin-block: .25rem; }
-.radio-row input:is([type="radio"], [type="checkbox"]) { display: inline-block; width: 1.15rem; height: 1.15rem; flex: 0 0 1.15rem; padding: 0; margin: .2rem 0 0; accent-color: var(--primary); }
+/* Selectable card: the label's ::after stretches over it, so the whole card is the click target. */
+.radio-row { position: relative; display: flex; align-items: flex-start; gap: .65rem; padding: .7rem .85rem; border: 1px solid var(--border-subtle); border-radius: var(--radius); margin-block: .4rem; background: var(--card); cursor: pointer; }
+.radio-row input:is([type="radio"], [type="checkbox"]) { position: relative; z-index: 1; display: inline-block; width: 1.15rem; height: 1.15rem; flex: 0 0 1.15rem; padding: 0; margin: .2rem 0 0; accent-color: var(--primary); }
 .radio-row label { flex: 1; margin: 0; font-weight: 500; cursor: pointer; }
-.radio-row:hover { background: var(--surface-muted); }
-.radio-row:has(input:checked) { background: var(--primary-soft); border-color: var(--selected-border); }
-.radio-row:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.radio-row label::after { content: ""; position: absolute; inset: 0; }
+.radio-row:hover:not(:has(input:disabled)) { background: var(--surface-muted); border-color: var(--border); }
+.radio-row:has(input:checked) { background: var(--primary-soft); border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.radio-row:has(input:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.radio-row:has(input:disabled) { opacity: .6; cursor: not-allowed; }
 .radio-row input:disabled + label { color: var(--text-muted); cursor: not-allowed; }
 :is(#php-app, #mariadb-app, #phpmyadmin-app) :is(.checkbox-row, label:has(> input[type="checkbox"])) {
   display: flex; align-items: flex-start; gap: .65rem; border: 1px solid transparent;
@@ -1966,9 +2008,6 @@ button.danger-outline:disabled {
 #php-app[data-management="rollback"] :is(#php-finish-summary, #php-finish-extensions, #php-finalize-section, #php-result-actions) { display: none; }
 #php-app[data-management="cleanup"] :is(#php-finish-lead, #php-finish-summary, #php-finish-extensions, #php-rollback-section, #php-result-actions) { display: none; }
 #php-app:not([data-management="result"]) #php-extension-status { display: none; }
-@media (forced-colors: active) {
-  .radio-row:has(input:checked) { border-color: Highlight; }
-}
 
 /* Update other components: Tomcat's version list */
 .tomcat-choose { border: 0; padding: 0; margin: 1rem 0 0; min-width: 0; }
@@ -1996,6 +2035,10 @@ button.danger-outline:disabled {
 .server-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .75rem; }
 .server-facts dt { font-size: var(--text-base); color: var(--text-muted); }
 .server-facts dd { margin: .15rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.server-facts dd[data-status]::before { display: inline-block; vertical-align: -.2em; margin-right: .35rem; }
+dd[data-status="running"] { --icon: var(--i-circle-check); --icon-color: var(--success); }
+dd[data-status="stopped"] { --icon: var(--i-circle); --icon-color: var(--text-muted); }
+dd[data-status="other"] { --icon: var(--i-alert); --icon-color: var(--warning); }
 .component-disable { border-top: 1px solid var(--border-subtle); margin-top: 1.5rem; padding-top: 1rem; }
 .component-disable summary { cursor: pointer; font-weight: 600; }
 .extra-component-app [hidden] { display: none !important; }
@@ -2034,3 +2077,111 @@ button.danger-outline:disabled {
 #logs-app li { overflow-wrap: anywhere; }
 #logs-app input[type="checkbox"] { display: inline-block; width: 1.15rem; height: 1.15rem; margin: 0 .4rem 0 0; padding: 0; vertical-align: middle; accent-color: var(--primary); }
 #servers-db-password-wrap label { display: block; }
+
+/* On/off setting: a checkbox drawn as a switch. Still a checkbox for keyboard and screen readers. */
+input[type="checkbox"].switch {
+  appearance: none;
+  position: relative;
+  display: inline-block;
+  flex: 0 0 2.25rem;
+  width: 2.25rem;
+  height: 1.25rem;
+  margin: 0.1rem 0 0;
+  padding: 0;
+  border: 1px solid var(--input-border);
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+input.switch::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transform: translateY(-50%);
+  transition: left 0.12s;
+}
+
+input[type="checkbox"].switch:checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+input.switch:checked::before {
+  left: calc(100% - 0.75rem - 3px);
+  background: var(--on-primary);
+}
+
+input[type="checkbox"].switch:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+input[type="checkbox"].switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.checkbox-row:has(.switch) + .checkbox-hint {
+  margin-left: 2.75rem;
+}
+
+@media (forced-colors: active) {
+  /* Masked icons paint with their background, which forced colours would replace. */
+  .check-badge::before,
+  .task-badge::before,
+  .seq-status::before,
+  dd[data-status]::before,
+  :is(.callout:is(.safe-banner, .success-notice, .warning-notice, .ponr-notice, .error-notice), .mode-note, .outcome, .error-summary)::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .check-badge,
+  .task-badge,
+  .seq-status {
+    border: 1px solid CanvasText;
+  }
+
+  input[type="checkbox"].switch {
+    border-color: ButtonText;
+  }
+
+  input.switch::before {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+
+  input[type="checkbox"].switch:checked {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  input.switch:checked::before {
+    background: HighlightText;
+  }
+
+  input[type="checkbox"].switch:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .radio-row:has(input:checked) {
+    border-color: Highlight;
+    box-shadow: inset 0 0 0 1px Highlight;
+  }
+
+  .sidebar [data-task-destination][aria-current="page"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .sidebar [data-task-destination][aria-current="page"]::before {
+    background: HighlightText;
+  }
+}

@@ -201,7 +201,7 @@ export function initMailpit(host: MailpitHost) {
     result.tabIndex = -1;
     result.hidden = true;
     const showResult = (r: Result) => {
-      result.className = r.warn ? "callout warning-notice" : "callout safe-banner";
+      result.className = r.warn ? "callout warning-notice" : "callout success-notice";
       result.replaceChildren(...r.lines.map((l) => el("p", {}, l)));
       result.hidden = false;
     };

@@ -103,6 +103,18 @@ for (const [path, p] of Object.entries(lock.packages ?? {})) {
     files: licenseFiles(dir),
   });
 }
+// Copied-in assets that no package manager tracks: the Lucide icon paths in
+// ui/index.html and ui/src/styles.css.
+// shortcut: listed by hand, so a new copied asset needs a line here; automate if more than a couple appear.
+components.push({
+  kind: "Embedded icons",
+  name: "Lucide",
+  version: "(icon paths copied; no package)",
+  license: "ISC AND MIT",
+  source: "https://github.com/lucide-icons/lucide",
+  authors: "Lucide Contributors",
+  files: [{ name: "LICENSE", text: normalize(readFileSync(join(standardTexts, "Lucide-LICENSE.txt"), "utf8")) }],
+});
 // Ordinal comparison: localeCompare depends on the Node/ICU build, and the
 // --check must give the same answer on any machine.
 const ordinal = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
