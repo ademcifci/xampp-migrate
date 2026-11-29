@@ -410,6 +410,8 @@ Every server log in one window, each with a count of its recent errors. Lines ar
 
 ### C2. PHP settings and Xdebug (3.3)
 
+Superseded by [PHP_SETTINGS_AND_VERSIONS_PLAN.md](PHP_SETTINGS_AND_VERSIONS_PLAN.md), which also answers R3. C2 and C3 below are kept as the original sketches.
+
 The settings people actually change, extensions as checkboxes, and Xdebug installed with one click in the build that matches your PHP. It opens from the Servers screen's **Settings** button on the Apache/PHP row.
 
 - **Builds on** `php_update/extensions.rs`, `extension_repair.rs`, `ui/src/php-extensions.ts` and `guard_live_php`.

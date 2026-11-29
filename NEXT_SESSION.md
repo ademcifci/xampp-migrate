@@ -1,5 +1,46 @@
 # Pick-up notes
 
+## Start here: build 3.3 (PHP settings and Xdebug)
+
+The plan is [docs/PHP_SETTINGS_AND_VERSIONS_PLAN.md](docs/PHP_SETTINGS_AND_VERSIONS_PLAN.md).
+It covers 3.3 (PHP settings, extensions on and off, and one-click Xdebug) and 3.4
+(several PHP versions side by side). Each is its own release with its own audit pass
+and VM qualification. Work on branch `ui/desktop-shell` (3.2.5), or a branch off it.
+
+All decisions are taken (owner, 2026-11-29; plan §1):
+
+- **D1 accepted:** Xdebug downloads are checked against the SHA-256 xdebug.org shows
+  in each download link's `title` attribute. It's on the same host as the DLL, there's
+  no other source, and PECL builds differ. This is written up as
+  [AR-7](docs/ACCEPTED-RISKS.md#ar-7-xdebug-downloads-are-checked-against-xdebugorgs-same-host-sha-256).
+- **D2–D4 and D8 as recommended:** the fixed settings list; Apply restarts Apache after
+  a confirmation; kept versions live in `<xampp>\php-versions\<version>\`; finishing a
+  PHP update can keep the old version installed.
+- **D5, D6 and D7 are settings, off by default** (plan §4.5): carry kept versions in a
+  full upgrade, include them in backups, and allow installing end-of-life 8.x final
+  builds (8.0.30 and 8.1.34 today, still in windows.php.net's `sha256sum.txt`). These
+  are 3.4 work.
+
+Next step: S2 in plan §5.
+- Move the ini editing from `carry_forward.rs` `set_ini_value` and `extensions.rs` into
+  one shared module.
+- Add settings reading and validation, with tests against the stock vendor `php.ini`
+  (`xampp-migrate-scratch/local-work/m3-inst/php/php.ini`). It has duplicate `[Date]`
+  and `[Session]` sections, `date.timezone` in the last `[Date]`, OPcache commented out,
+  and CRLF line endings.
+- Then do S3 (Apply with journal, restart and rollback), S4 (Xdebug) and S5 (page and
+  docs). After that, S6: audit, version 3.3.0 and the canonical release build.
+
+Working split: plan and audit in the main session; hand coding to Sonnet subagents with
+a precise plan, then review their diff and rerun the tests. Test lean copies only, never
+`D:\xampp`.
+
+Still open from before:
+- Windows VM qualification of 3.2.5 (`docs/PRODUCTION-LAUNCH-GATE.md`).
+- Timing a Resume on the VM after the 3.2.4 change.
+- NVDA and keyboard checks of the new Details dialog.
+- Whether `ui/desktop-shell` merges into `main`.
+
 ## 3.2.5 built on `ui/desktop-shell` (with 3.2.3 and 3.2.4)
 
 All on branch `ui/desktop-shell`, pushed to origin. It isn't merged into `main` and has
