@@ -1,6 +1,47 @@
 # Pick-up notes
 
-## Start here: build 3.3 (PHP settings and Xdebug)
+## Start here
+
+Two planned pieces of work are ready to build, and all their decisions are
+taken. Neither touches the other's code. The suggested order is the carry review
+redesign first, because every real cross-version upgrade hits that page. Confirm
+the order with the owner at the start of the session.
+
+1. **Carry review redesign** (3.2.6): see the section below.
+2. **3.3, PHP settings and Xdebug:** see the section after that.
+
+## Next: redesign "Settings that won't carry over" (3.2.6)
+
+The plan is [docs/CARRY_REVIEW_REDESIGN_PLAN.md](docs/CARRY_REVIEW_REDESIGN_PLAN.md).
+On a real cross-version upgrade (owner's screenshot, 2026-11-29) the review asked
+for a separate choice on 2,261 items, with no defaults.
+
+**The likely cause:** in program folders (`php`, `perl`, `apache`, `mysql`,
+`phpmyadmin`, `tomcat`), every file that only the old install has becomes its own
+item (`config_diff.rs` `scan_shared_folder`). Those are mostly PEAR and Perl vendor
+files that newer XAMPP versions dropped.
+
+**Decisions R1–R5 were taken by the owner on 2026-11-29, all as recommended:**
+- **R1:** accepting a group's recommendations counts as the choice for that group,
+  never without the user clicking it.
+- **R2:** items that can't be carried need no choice; they're listed for
+  information.
+- **R3:** old vendor files are one entry per folder.
+- **R4:** the review becomes its own step, "Choose what to bring over".
+- **R5:** old vendor files default to Leave.
+
+**First step: S0 (measure).**
+- Build a cross-version preview on a lean copy under `.local-work`: an older XAMPP
+  zip against the current release, never `D:\xampp`.
+- Dump the candidates by kind, folder and whether they can be carried.
+- Confirm the cause and write the real numbers into plan §2.
+
+Then S2 (backend tiers, recommendations and folder summaries), S3 (new
+`ui/src/carry.ts` and its page), S4 (smoke tests and accessibility) and S5 (docs,
+audit, release build). The total is about 6 hours. Both the automatic flow and the
+Advanced wizard use the panel, so test both.
+
+## Then: build 3.3 (PHP settings and Xdebug)
 
 The plan is [docs/PHP_SETTINGS_AND_VERSIONS_PLAN.md](docs/PHP_SETTINGS_AND_VERSIONS_PLAN.md).
 It covers 3.3 (PHP settings, extensions on and off, and one-click Xdebug) and 3.4
