@@ -84,9 +84,16 @@ fn snapshot_file_meta(files_root: &Path) -> std::io::Result<Vec<FileMeta>> {
 /// Compares the backed-up files with what the last full verification
 /// recorded, without hashing files whose size and modification time are
 /// unchanged. A missing, new, unreadable or resized file fails; a file whose
-/// timestamp changed is re-hashed against the inventory.
-fn quick_files_check(backup_dir: &Path, cache: &VerifyCache) -> Result<(), String> {
+/// timestamp changed is re-hashed against the inventory. The same walk counts
+/// files and folders against what robocopy reported (see
+/// [`recheck_copied_files`]), so the tree is only walked once.
+fn quick_files_check(
+    backup_dir: &Path,
+    cache: &VerifyCache,
+    fc: &FileCopySummary,
+) -> Result<(), String> {
     use std::collections::HashMap;
+    crate::jobs::report_progress("Checking backed-up files");
     let files_root = backup_dir.join("files");
     let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
         .ok()
@@ -106,11 +113,15 @@ fn quick_files_check(backup_dir: &Path, cache: &VerifyCache) -> Result<(), Strin
         .map(|e| (e.path.as_path(), e))
         .collect();
     let mut seen = 0usize;
+    let mut dirs = 0u64;
     for entry in walkdir::WalkDir::new(&files_root).min_depth(1) {
         crate::jobs::check_cancelled().map_err(|e| e.to_string())?;
         let entry = entry.map_err(|e| format!("a backed-up file can't be read: {e}"))?;
         if entry.path_is_symlink() {
             return Err("unrecorded reparse point in backup".into());
+        }
+        if entry.file_type().is_dir() {
+            dirs += 1;
         }
         if !entry.file_type().is_file() {
             continue;
@@ -151,6 +162,12 @@ fn quick_files_check(backup_dir: &Path, cache: &VerifyCache) -> Result<(), Strin
             "{} missing since the last full verification",
             crate::plural(recorded.len().saturating_sub(seen), "backed-up file")
         ));
+    }
+    if fc.files_copied.is_some_and(|n| (seen as u64) < n) {
+        return Err("fewer backed-up files than the backup copied".into());
+    }
+    if fc.dirs_copied.is_some_and(|n| dirs < n) {
+        return Err("fewer backed-up folders than the backup copied".into());
     }
     Ok(())
 }
@@ -221,6 +238,20 @@ fn write_verify_cache(
 /// modification times against the last full verification; changed files are
 /// re-hashed). Falls back to a full check when there is no usable baseline.
 pub fn backup_still_verified(backup_dir: &Path, allow_partial: bool) -> bool {
+    let key = memo_key(backup_dir, Some(allow_partial));
+    if let Some(k) = &key {
+        if memo_get(k).is_some() {
+            return true;
+        }
+    }
+    let ok = backup_still_verified_now(backup_dir, allow_partial);
+    if let (true, Some(k)) = (ok, key) {
+        memo_put(k, None);
+    }
+    ok
+}
+
+fn backup_still_verified_now(backup_dir: &Path, allow_partial: bool) -> bool {
     if let Some(cache) = load_verify_cache(backup_dir) {
         if cache.integrity_ok && cache_matches(backup_dir, &cache) {
             let manifest = match BackupManifest::load(backup_dir) {
@@ -228,9 +259,7 @@ pub fn backup_still_verified(backup_dir: &Path, allow_partial: bool) -> bool {
                 Err(_) => return false,
             };
             if let Some(fc) = manifest.file_copy.as_ref() {
-                if !recheck_copied_files(backup_dir, fc)
-                    || quick_files_check(backup_dir, &cache).is_err()
-                {
+                if quick_files_check(backup_dir, &cache, fc).is_err() {
                     return false;
                 }
             }
@@ -328,7 +357,63 @@ pub struct DatabaseCheck {
 /// it (see [`VerifyKind::Quick`]) rather than a re-read of every file; the
 /// report says which happened. Use [`verify_backup_full`] for fresh evidence.
 pub fn verify_backup(backup_dir: &Path) -> VerifyReport {
-    verify_backup_inner(backup_dir, false)
+    let key = memo_key(backup_dir, None);
+    if let Some(Some(report)) = key.as_ref().and_then(memo_get) {
+        return report;
+    }
+    let report = verify_backup_inner(backup_dir, false);
+    if let (true, Some(k)) = (report.integrity_ok && report.errors.is_empty(), key) {
+        memo_put(k, Some(report.clone()));
+    }
+    report
+}
+
+type MemoKey = (std::path::PathBuf, String, String, Option<bool>);
+type Memo = std::collections::HashMap<MemoKey, Option<VerifyReport>>;
+
+thread_local! {
+    static PASSED: std::cell::RefCell<Option<Memo>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Restores the previous memo (usually none) when the scope ends, panic or not.
+struct ReuseGuard(Option<Memo>);
+
+impl Drop for ReuseGuard {
+    fn drop(&mut self) {
+        PASSED.with(|p| *p.borrow_mut() = self.0.take());
+    }
+}
+
+/// Within `f`, a passed routine backup check is remembered and reused while
+/// the backup's manifest and inventory hashes stay the same. Why this is safe:
+/// the run holds the work-root and production operation locks for the whole
+/// drive, so this app can't change the backup mid-drive; the checks before
+/// stopping production and before promote run outside this scope and stay
+/// fresh. Failures are never remembered; the full verification never is.
+pub fn reuse_passed_checks<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = ReuseGuard(PASSED.with(|p| p.borrow_mut().replace(Memo::new())));
+    f()
+}
+
+fn memo_key(backup_dir: &Path, allow_partial: Option<bool>) -> Option<MemoKey> {
+    if PASSED.with(|p| p.borrow().is_none()) {
+        return None;
+    }
+    let (m, i) = backup_inventory_fingerprint(backup_dir)?;
+    let dir = crate::safety_io::normalized(backup_dir).ok()?;
+    Some((dir, m, i, allow_partial))
+}
+
+fn memo_get(key: &MemoKey) -> Option<Option<VerifyReport>> {
+    PASSED.with(|p| p.borrow().as_ref()?.get(key).cloned())
+}
+
+fn memo_put(key: MemoKey, report: Option<VerifyReport>) {
+    PASSED.with(|p| {
+        if let Some(map) = p.borrow_mut().as_mut() {
+            map.insert(key, report);
+        }
+    });
 }
 
 /// Reads and hashes every backed-up file against the inventory, then
@@ -493,17 +578,12 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
         if !log_safe || !log.is_file() || fc.exit_code >= 8 || fc.files_failed != Some(0) {
             return false;
         }
-        if !recheck_copied_files(backup_dir, fc) {
-            return false;
-        }
         if !full {
             if let Some(cache) = load_verify_cache(backup_dir) {
                 if cache.integrity_ok && cache_matches(backup_dir, &cache) {
-                    crate::jobs::report_progress(
-                        "Quick-checking backed-up files against the last full verification",
-                    );
                     // A mismatch is a refusal, not a cue to trust the cache.
-                    if let Err(e) = quick_files_check(backup_dir, &cache) {
+                    // The quick walk also does the file and folder recount.
+                    if let Err(e) = quick_files_check(backup_dir, &cache, fc) {
                         file_details.borrow_mut().push(e);
                         return false;
                     }
@@ -511,6 +591,9 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
                     return true;
                 }
             }
+        }
+        if !recheck_copied_files(backup_dir, fc) {
+            return false;
         }
         let inventory = std::fs::read(backup_dir.join("file-inventory.json"))
             .ok()
@@ -856,6 +939,56 @@ mod tests {
         let dir = verified_backup("missing", &[("a.txt", b"aaaa"), ("sub/b.txt", b"bbbb")]);
         std::fs::remove_file(dir.join("files/sub/b.txt")).unwrap();
         routine_refuses(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_walk_also_enforces_the_robocopy_file_and_folder_counts() {
+        let dir = verified_backup("counts", &[("a.txt", b"aaaa")]);
+        let cache = load_verify_cache(&dir).unwrap();
+        let mut fc = BackupManifest::load(&dir).unwrap().file_copy.unwrap();
+        assert!(quick_files_check(&dir, &cache, &fc).is_ok());
+        fc.dirs_copied = Some(1);
+        assert!(quick_files_check(&dir, &cache, &fc).is_err());
+        fc.dirs_copied = Some(0);
+        fc.files_copied = Some(2);
+        assert!(quick_files_check(&dir, &cache, &fc).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reused_passes_hit_inside_the_scope_only_and_failures_are_not_kept() {
+        let dir = verified_backup("reuse", &[("a.txt", b"aaaa")]);
+        let file = dir.join("files/a.txt");
+        reuse_passed_checks(|| {
+            assert!(backup_still_verified(&dir, false));
+            assert!(verify_backup(&dir).usable_for_full_upgrade(false));
+            std::fs::write(&file, b"aaaaa").unwrap();
+            // Remembered: the size change isn't seen again inside the scope.
+            assert!(backup_still_verified(&dir, false));
+            assert!(verify_backup(&dir).usable_for_full_upgrade(false));
+        });
+        assert!(!backup_still_verified(&dir, false));
+        // A failure isn't remembered: restore the file inside a new scope.
+        reuse_passed_checks(|| {
+            assert!(!backup_still_verified(&dir, false));
+            std::fs::write(&file, b"aaaa").unwrap();
+            assert!(backup_still_verified(&dir, false));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_changed_manifest_is_a_reuse_miss() {
+        let dir = verified_backup("reuse-fp", &[("a.txt", b"aaaa")]);
+        reuse_passed_checks(|| {
+            assert!(backup_still_verified(&dir, false));
+            std::fs::write(dir.join("files/a.txt"), b"aaaaa").unwrap();
+            let mut manifest = BackupManifest::load(&dir).unwrap();
+            manifest.notes.push("changed".into());
+            manifest.save(&dir).unwrap();
+            assert!(!backup_still_verified(&dir, false));
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 

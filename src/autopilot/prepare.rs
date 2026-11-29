@@ -469,6 +469,14 @@ fn drive(
     )?;
     run.state = RunState::Preparing;
     save_run(run)?;
+    crate::verify::reuse_passed_checks(|| drive_tasks(run, secrets, exec))
+}
+
+fn drive_tasks(
+    run: &mut AutopilotRun,
+    secrets: &Secrets,
+    exec: &dyn PrepareExecutor,
+) -> Result<PrepareOutcome> {
     // Once any task runs again, everything after it runs again too: its
     // earlier results were built on the old output.
     let mut rerun_rest = false;
