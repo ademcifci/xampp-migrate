@@ -230,8 +230,10 @@
 
     <div class="app narrow-app" id="mariadb-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1 class="brand-title">Update MariaDB</h1></div>
-        <button type="button" id="mariadb-change-mode" class="ghost">Change mode</button>
+        <div class="brand">
+          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="mariadb-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <h1 class="brand-title">Update MariaDB</h1>
+        </div>
       </header>
       <main id="mariadb-main" class="auto-main">
         <button type="button" class="secondary servers-link">Servers</button>
@@ -248,7 +250,7 @@
           <ul id="mariadb-findings" aria-labelledby="mariadb-findings-title"></ul>
           <button type="button" id="mariadb-check" class="secondary">Check again</button>
 
-          <div class="component-actions"><button id="mariadb-to-versions" type="button">Choose a version</button><button id="mariadb-to-tablespaces" type="button" class="secondary" hidden>Resolve database file conflicts</button></div>
+          <div class="wizard-footer"><button id="mariadb-to-tablespaces" type="button" class="secondary wizard-back" hidden>Resolve database file conflicts</button><button id="mariadb-to-versions" type="button">Choose a version</button></div>
           </div>
           <div data-component-page="tablespaces" hidden>
           <section id="mariadb-tablespaces" hidden aria-labelledby="mariadb-tablespaces-title">
@@ -278,7 +280,7 @@
             </div>
           </section>
 
-          <div class="component-actions"><button id="mariadb-tablespaces-back" type="button" class="secondary">Back to check</button></div>
+          <div class="wizard-footer"><button id="mariadb-tablespaces-back" type="button" class="secondary wizard-back">Back to check</button></div>
           </div>
           <div data-component-page="version" hidden>
           <section id="mariadb-versions" aria-labelledby="mariadb-targets-title">
@@ -286,10 +288,10 @@
             <p>Downloading checks the official zip against both SHA-256 values mariadb.org publishes before it's trusted. Nothing in your XAMPP folder changes.</p>
             <p id="mariadb-release-note"></p>
             <ul id="mariadb-targets" aria-labelledby="mariadb-targets-title"></ul>
-            <div class="component-actions"><button id="mariadb-version-next" type="button">Continue with selected version</button><button type="button" id="mariadb-refresh-releases" class="ghost">Check mariadb.org for the newest releases</button></div>
+            <div class="action-row"><button type="button" id="mariadb-refresh-releases" class="ghost">Check mariadb.org for the newest releases</button></div>
           </section>
 
-          <div class="component-actions"><button id="mariadb-version-back" type="button" class="secondary">Back to check</button></div>
+          <div class="wizard-footer"><button id="mariadb-version-back" type="button" class="secondary wizard-back">Back to check</button><button id="mariadb-version-next" type="button" class="section-action">Continue with selected version</button></div>
           </div>
           <div data-component-page="prepare" hidden>
           <section id="mariadb-prepare" hidden aria-labelledby="mariadb-prepare-title">
@@ -304,10 +306,9 @@
             <label for="mariadb-prepare-password">MariaDB root password (leave empty if root has none)</label>
             <input id="mariadb-prepare-password" type="password" autocomplete="off" spellcheck="false" />
             <p>The password is used for this step only and cleared when it starts.</p>
-            <button type="button" id="mariadb-prepare-run">Prepare</button>
           </section>
 
-          <div class="component-actions"><button id="mariadb-prepare-results-back" type="button" class="secondary" hidden>Return to preparation review</button><button id="mariadb-prepare-back" type="button" class="secondary">Choose another version</button></div>
+          <div class="wizard-footer"><button id="mariadb-prepare-results-back" type="button" class="secondary" hidden>Return to preparation review</button><button id="mariadb-prepare-back" type="button" class="secondary wizard-back">Choose another version</button><button type="button" id="mariadb-prepare-run" class="section-action">Prepare</button></div>
           </div>
           <div data-component-page="review" hidden>
           <section id="mariadb-review" hidden aria-labelledby="mariadb-review-title">
@@ -316,32 +317,34 @@
             <ul id="mariadb-review-findings"></ul>
           </section>
 
-          <div class="component-actions"><button id="mariadb-review-next" type="button">Continue to confirmation</button><button id="mariadb-review-back" type="button" class="secondary">Back to preparation</button></div>
+          <div class="wizard-footer"><button id="mariadb-review-back" type="button" class="secondary wizard-back">Back to preparation</button><button id="mariadb-review-next" type="button">Continue to confirmation</button></div>
           </div>
           <div data-component-page="confirm" hidden>
           <section id="mariadb-ready" hidden aria-labelledby="mariadb-ready-title">
             <h3 id="mariadb-ready-title" tabindex="-1">Ready to switch</h3>
             <ul id="mariadb-ready-facts"></ul>
             <p id="mariadb-confirm-exclusions" class="callout" hidden></p>
+            <p class="callout open-handles-note" role="note">First close any terminal, code editor or File Explorer window that's open inside the <code>mysql</code> folder: Windows won't let it be swapped while one has something open there.</p>
+            <p id="mariadb-switch-blocked" class="error-summary" hidden></p>
+            <div class="confirm-block">
+            <h4>Confirm</h4>
             <label><input type="checkbox" id="mariadb-reviewed" /> I've reviewed the preparation. I understand that websites show database errors while MariaDB is switched, and that putting the old MariaDB back later loses anything written after the switch.</label>
             <label><input type="checkbox" id="mariadb-auto-rollback" checked /> Put the old MariaDB back automatically if anything fails.</label>
             <label for="mariadb-switch-root">Type your XAMPP folder to confirm</label>
             <input id="mariadb-switch-root" type="text" autocomplete="off" spellcheck="false" />
             <label for="mariadb-switch-password">MariaDB root password (leave empty if root has none)</label>
             <input id="mariadb-switch-password" type="password" autocomplete="off" spellcheck="false" />
-            <p class="callout open-handles-note" role="note">First close any terminal, code editor or File Explorer window that's open inside the <code>mysql</code> folder: Windows won't let it be swapped while one has something open there.</p>
-            <p id="mariadb-switch-blocked" class="error-summary" hidden></p>
-            <button type="button" id="mariadb-switch-run">Switch MariaDB</button>
+            </div>
           </section>
 
-          <div class="component-actions"><button id="mariadb-confirm-back" type="button" class="secondary">Back to review</button></div>
+          <div class="wizard-footer"><button id="mariadb-confirm-back" type="button" class="secondary wizard-back">Back to review</button><button type="button" id="mariadb-switch-run" class="danger section-action">Switch MariaDB</button></div>
           </div>
           <div data-component-page="exports" hidden>
           <p class="lead">Resolve the failed backup before retrying the switch. MariaDB is still running.</p>
           <div class="field"><label for="mariadb-export-password">MariaDB root password for repair</label><p class="field-hint">Used for this repair only. Re-enter it on the switch confirmation if needed.</p><input id="mariadb-export-password" type="password" autocomplete="off" /></div>
           <section id="mariadb-failed-exports" hidden></section>
           <p id="mariadb-export-result" role="status" hidden></p>
-          <div class="component-actions"><button id="mariadb-export-retry" type="button">Review switch retry</button><button id="mariadb-export-back" type="button" class="secondary">Back to review</button></div>
+          <div class="wizard-footer"><button id="mariadb-export-back" type="button" class="secondary wizard-back">Back to review</button><button id="mariadb-export-retry" type="button">Review switch retry</button></div>
           </div>
 
           <div data-component-page="updating" hidden>
@@ -374,25 +377,29 @@
               <button type="button" id="mariadb-failed-recovery-start" class="secondary">Start a recovery copy of this folder</button>
             </div>
           </section>
-          <div class="component-actions"><button id="mariadb-result-done" type="button">Back to components</button><button id="mariadb-manage-rollback" type="button" class="secondary">Restore previous MariaDB</button><button id="mariadb-manage-cleanup" type="button" class="secondary">Close update / manage retained files</button></div>
+          <div class="wizard-footer"><button id="mariadb-manage-rollback" type="button" class="secondary">Restore previous MariaDB</button><button id="mariadb-manage-cleanup" type="button" class="secondary wizard-back">Close update / manage retained files</button><button id="mariadb-result-done" type="button">Back to components</button></div>
           </div>
           <div data-component-page="rollback" hidden>
             <div id="mariadb-rollback-block">
               <h4>Put the old MariaDB back</h4>
               <p id="mariadb-rollback-warning"></p>
+              <div class="confirm-block">
+              <h4>Confirm</h4>
               <label><input type="checkbox" id="mariadb-dump-first" checked /> First save a dump of every database from the new MariaDB in the work folder.</label>
               <label for="mariadb-rollback-root">Type your XAMPP folder to confirm</label>
               <input id="mariadb-rollback-root" type="text" autocomplete="off" spellcheck="false" />
               <label for="mariadb-rollback-password">MariaDB root password (leave empty if root has none)</label>
               <input id="mariadb-rollback-password" type="password" autocomplete="off" spellcheck="false" />
-              <button type="button" id="mariadb-rollback-run" class="secondary">Put my old MariaDB back</button>
+              </div>
             </div>
-          <div class="component-actions"><button id="mariadb-rollback-back" type="button" class="secondary">Back to result</button></div>
+          <div class="wizard-footer"><button id="mariadb-rollback-back" type="button" class="secondary wizard-back">Back to result</button><button type="button" id="mariadb-rollback-run" class="danger section-action">Put my old MariaDB back</button></div>
           </div>
           <div data-component-page="cleanup" hidden>
             <div id="mariadb-finalize-block">
               <h4>Finalize</h4>
               <p>Closing this update ends the app's rollback option. Retained files are kept for manual recovery unless you also choose to delete them.</p>
+              <div class="confirm-block">
+              <h4>Confirm</h4>
               <label><input type="checkbox" id="mariadb-delete-old" /> Delete the kept MariaDB folder (<code>mysql-previous-*</code>).</label>
               <p class="field-hint">That folder is the physical rollback copy. Users and grants are in the SQL backup under <code>backups\</code> (including the <code>mysql</code> system database), not in the deleted folder. If you keep it, delete it by hand before the next MariaDB update: only one previous version is kept.</p>
               <label for="mariadb-finalize-root">Type your XAMPP folder to delete it</label>
@@ -400,9 +407,9 @@
               <label for="mariadb-finalize-password">MariaDB root password (leave empty if root has none)</label>
               <p class="field-hint" id="mariadb-finalize-password-hint">Before deleting the old folder, the app checks the new server's version and that it still holds every table. Without the password it can only confirm that the server answers.</p>
               <input id="mariadb-finalize-password" type="password" autocomplete="off" spellcheck="false" aria-describedby="mariadb-finalize-password-hint" />
-              <button type="button" id="mariadb-finalize-run" class="secondary">Finalize</button>
+              </div>
             </div>
-          <div class="component-actions"><button id="mariadb-cleanup-back" type="button" class="secondary">Back to result</button></div>
+          <div class="wizard-footer"><button id="mariadb-cleanup-back" type="button" class="secondary wizard-back">Back to result</button><button type="button" id="mariadb-finalize-run" class="section-action">Finalize</button></div>
           </div>
 
           <div id="mariadb-job-row" class="job-row" hidden>
@@ -418,8 +425,10 @@
 
     <div class="app narrow-app" id="phpmyadmin-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1 class="brand-title">Update phpMyAdmin</h1></div>
-        <button type="button" id="phpmyadmin-change-mode" class="ghost">Change mode</button>
+        <div class="brand">
+          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="phpmyadmin-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <h1 class="brand-title">Update phpMyAdmin</h1>
+        </div>
       </header>
       <main id="phpmyadmin-main" class="auto-main">
         <button type="button" class="secondary servers-link">Servers</button>
@@ -438,7 +447,7 @@
           <dl id="phpmyadmin-summary" class="summary-list"></dl>
           <ul id="phpmyadmin-findings"></ul>
           <button type="button" id="phpmyadmin-check" class="secondary">Check again</button>
-          <div class="component-actions"><button id="phpmyadmin-to-versions" type="button">Choose a version</button></div>
+          <div class="wizard-footer"><button id="phpmyadmin-to-versions" type="button">Choose a version</button></div>
           </div>
           <div data-component-page="version" hidden>
           <h3>Available releases</h3>
@@ -453,8 +462,8 @@
             <label id="phpmyadmin-unsupported-option" hidden><input type="checkbox" id="phpmyadmin-allow-unsupported" /> I understand that no recorded phpMyAdmin release supports this website's PHP, and want to prepare an unsupported version for review.</label>
           </fieldset>
           <ul id="phpmyadmin-releases"></ul>
-          <div class="component-actions"><button id="phpmyadmin-version-next" type="button">Prepare selected version</button><button type="button" id="phpmyadmin-refresh-releases" class="ghost">Refresh releases online</button></div>
-          <div class="component-actions"><button id="phpmyadmin-version-back" type="button" class="secondary">Back to check</button></div>
+          <div class="action-row"><button type="button" id="phpmyadmin-refresh-releases" class="ghost">Refresh releases online</button></div>
+          <div class="wizard-footer"><button id="phpmyadmin-version-back" type="button" class="secondary wizard-back">Back to check</button><button id="phpmyadmin-version-next" type="button">Prepare selected version</button></div>
           </div>
           <div data-component-page="review" hidden>
           <section id="phpmyadmin-prepare-review" hidden aria-labelledby="phpmyadmin-prepare-title">
@@ -466,7 +475,7 @@
             <ul id="phpmyadmin-prepare-findings"></ul>
             <div id="phpmyadmin-prepare-files"></div>
           </section>
-          <div class="component-actions"><button id="phpmyadmin-review-next" type="button">Continue to validation</button><button id="phpmyadmin-review-back" type="button" class="secondary">Choose another version</button></div>
+          <div class="wizard-footer"><button id="phpmyadmin-review-back" type="button" class="secondary wizard-back">Choose another version</button><button id="phpmyadmin-review-next" type="button">Continue to validation</button></div>
           </div>
           <div data-component-page="validation" hidden>
           <p class="lead">Validate the prepared configuration, storage access and login before installing. Separate diagnostic checks are available below if you need to investigate a failure.</p>
@@ -501,9 +510,8 @@
               <p>Use the password above for a real cookie login. It is cleared when validation starts.</p>
               <label><input id="phpmyadmin-skip-login" type="checkbox" /> Continue without testing cookie login if I do not supply a password.</label>
               <label><input id="phpmyadmin-schema-reviewed" type="checkbox" /> If storage SQL changed, I have reviewed the release SQL and existing schema. The tool must not ALTER existing tables.</label>
-              <button id="phpmyadmin-validate" type="button">Validate prepared update</button>
             </fieldset>
-          <div class="component-actions"><button id="phpmyadmin-validation-back" type="button" class="secondary">Back to review</button><button id="phpmyadmin-to-repair" type="button" class="secondary" hidden>Repair storage access</button></div>
+          <div class="wizard-footer"><button id="phpmyadmin-validation-back" type="button" class="secondary wizard-back">Back to review</button><button id="phpmyadmin-to-repair" type="button" class="secondary" hidden>Repair storage access</button><button id="phpmyadmin-validate" type="button">Validate prepared update</button></div>
           </div>
           <div data-component-page="repair" hidden>
           <section id="phpmyadmin-storage-repair" hidden aria-labelledby="phpmyadmin-storage-repair-title">
@@ -525,13 +533,15 @@
             </div>
             <p id="phpmyadmin-repair-result" role="status" tabindex="-1" hidden></p>
           </section>
-          <div class="component-actions"><button id="phpmyadmin-repair-back" type="button" class="secondary">Back to validation</button></div>
+          <div class="wizard-footer"><button id="phpmyadmin-repair-back" type="button" class="secondary wizard-back">Back to validation</button></div>
           </div>
           <div data-component-page="lifecycle" hidden>
           <section id="phpmyadmin-lifecycle" hidden aria-labelledby="phpmyadmin-lifecycle-title">
             <h3 id="phpmyadmin-lifecycle-title" tabindex="-1"></h3>
             <p id="phpmyadmin-lifecycle-summary"></p>
             <ul id="phpmyadmin-validation-warnings"></ul>
+            <div class="confirm-block">
+            <h4>Confirm</h4>
             <div id="phpmyadmin-switch-options" hidden>
               <p>The switch replaces only phpMyAdmin. Apache keeps running. Existing phpMyAdmin sessions may need to log in again. The previous copy is kept for rollback.</p>
               <label for="phpmyadmin-switch-password">Root password for the login check again (used for this operation only)</label>
@@ -543,18 +553,14 @@
               <label for="phpmyadmin-confirm-root">Type the XAMPP folder shown above to confirm a switch, rollback or deletion</label>
               <input id="phpmyadmin-confirm-root" type="text" autocomplete="off" spellcheck="false" />
             </div>
-            <div class="action-row">
-              <button id="phpmyadmin-switch" type="button" hidden>Install validated phpMyAdmin</button>
-              <button id="phpmyadmin-rollback" type="button" class="secondary" hidden>Put my previous phpMyAdmin back</button>
-            </div>
             <div id="phpmyadmin-finalize-options" hidden>
               <p>Closing this update ends the app's rollback option. The retained copy is kept for manual recovery unless you choose permanent deletion.</p>
               <label><input id="phpmyadmin-delete-old" type="checkbox" /> Delete the retained previous/failed copy permanently. This removes the rollback copy and its saved configuration.</label>
-              <button id="phpmyadmin-finalize" type="button" class="secondary">Finalize update</button>
+            </div>
             </div>
           </section>
-          <div class="component-actions" id="phpmyadmin-result-actions"><button id="phpmyadmin-result-done" type="button">Back to components</button><button id="phpmyadmin-manage-rollback" type="button" class="secondary">Restore previous phpMyAdmin</button><button id="phpmyadmin-manage-cleanup" type="button" class="secondary">Close update / manage retained files</button></div>
-          <div class="component-actions"><button id="phpmyadmin-lifecycle-back" type="button" class="secondary">Back</button></div>
+          <div class="wizard-footer" id="phpmyadmin-result-actions"><button id="phpmyadmin-manage-rollback" type="button" class="secondary">Restore previous phpMyAdmin</button><button id="phpmyadmin-manage-cleanup" type="button" class="secondary wizard-back">Close update / manage retained files</button><button id="phpmyadmin-result-done" type="button">Back to components</button></div>
+          <div class="wizard-footer" id="phpmyadmin-lifecycle-actions"><button id="phpmyadmin-lifecycle-back" type="button" class="secondary wizard-back">Back</button><button id="phpmyadmin-rollback" type="button" class="danger" hidden>Put my previous phpMyAdmin back</button><button id="phpmyadmin-switch" type="button" class="danger" hidden>Install validated phpMyAdmin</button><button id="phpmyadmin-finalize" type="button">Finalize update</button></div>
           </div>
         </section>
       </main>
@@ -668,10 +674,8 @@
     <div class="app narrow-app" id="sites-app" hidden>
       <header class="app-header">
         <div class="brand">
+          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="sites-change-mode" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
           <h1 class="brand-title">Local domains</h1>
-        </div>
-        <div class="header-meta">
-          <button type="button" id="sites-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -768,7 +772,7 @@
               <h3 class="block-title" id="sites-review-title">Before adding it</h3>
               <p id="sites-check-status" class="result-line" role="status"></p>
               <ul id="sites-findings" class="check-list" aria-label="Findings"></ul>
-              <div class="action-row">
+              <div class="wizard-footer">
                 <button type="button" id="sites-to-confirm" class="primary-action" hidden>Next: ready to add</button>
               </div>
             </div>
@@ -782,8 +786,12 @@
           <div class="sites-page" data-sites-page="confirm" hidden>
             <p id="sites-confirm-lead" class="lead"></p>
             <dl id="sites-confirm-summary" class="summary-list"></dl>
-            <h3 class="block-title">What happens</h3>
-            <ol id="sites-confirm-steps" class="plain-steps"></ol>
+            <details class="difference-group">
+              <summary>What happens</summary>
+              <ol id="sites-confirm-steps" class="plain-steps"></ol>
+            </details>
+            <div class="confirm-block">
+            <h4>Confirm</h4>
             <div id="sites-admin-needed" class="callout safe-banner" hidden>
               <p>
                 Changing the hosts file and restarting Apache need administrator rights. The app restarts
@@ -801,12 +809,11 @@
                   aria-describedby="sites-confirm-path-hint sites-confirm-path-error" />
                 <p id="sites-confirm-path-error" class="field-error" hidden></p>
               </div>
-              <div class="action-row">
-                <button type="button" id="sites-go" class="danger"></button>
-              </div>
             </div>
-            <div class="action-row">
-              <button type="button" id="sites-confirm-back" class="secondary">Back</button>
+            </div>
+            <div class="wizard-footer">
+              <button type="button" id="sites-confirm-back" class="secondary wizard-back">Back</button>
+              <button type="button" id="sites-go" class="danger"></button>
             </div>
           </div>
 
@@ -816,7 +823,9 @@
             <ul id="sites-done-notes" class="plain-steps"></ul>
             <div class="action-row">
               <button type="button" id="sites-open" class="primary-action" hidden></button>
-              <button type="button" id="sites-done-back" class="secondary">Back to Local domains</button>
+            </div>
+            <div class="wizard-footer">
+              <button type="button" id="sites-done-back" class="secondary wizard-back">Back to Local domains</button>
             </div>
           </div>
 
@@ -833,10 +842,8 @@
     <div class="app narrow-app" id="https-app" hidden>
       <header class="app-header">
         <div class="brand">
+          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="https-change-mode" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
           <h1 class="brand-title">Local HTTPS</h1>
-        </div>
-        <div class="header-meta">
-          <button type="button" id="https-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -941,8 +948,11 @@
             </div>
 
             <div class="action-row">
-              <button type="button" id="https-to-confirm" class="primary-action" hidden>Next: ready to set up</button>
               <button type="button" id="https-recheck" class="secondary">Check again</button>
+            </div>
+
+            <div class="wizard-footer">
+              <button type="button" id="https-to-confirm" class="primary-action" hidden>Next: ready to set up</button>
             </div>
           </div>
 
@@ -950,9 +960,13 @@
           <div class="https-page" data-https-page="confirm" hidden>
             <p id="https-confirm-lead" class="lead"></p>
             <dl id="https-confirm-summary" class="summary-list"></dl>
-            <h3 class="block-title">What happens</h3>
-            <ol id="https-confirm-steps" class="plain-steps"></ol>
+            <details class="difference-group">
+              <summary>What happens</summary>
+              <ol id="https-confirm-steps" class="plain-steps"></ol>
+            </details>
 
+            <div class="confirm-block">
+            <h4>Confirm</h4>
             <div id="https-admin-needed" class="callout safe-banner" hidden>
               <p id="https-admin-text"></p>
               <button type="button" id="https-relaunch" class="secondary">Restart as administrator</button>
@@ -969,13 +983,12 @@
                   aria-required="true" aria-describedby="https-confirm-path-hint https-confirm-path-error" />
                 <p id="https-confirm-path-error" class="field-error" hidden></p>
               </div>
-              <div class="action-row">
-                <button type="button" id="https-go" class="danger"></button>
-              </div>
+            </div>
             </div>
 
-            <div class="action-row">
-              <button type="button" id="https-confirm-back" class="secondary">Back</button>
+            <div class="wizard-footer">
+              <button type="button" id="https-confirm-back" class="secondary wizard-back">Back</button>
+              <button type="button" id="https-go" class="danger"></button>
             </div>
           </div>
 
@@ -1001,8 +1014,8 @@
                 <button type="button" id="https-open-site" class="primary-action"></button>
               </div>
             </div>
-            <div class="action-row">
-              <button type="button" id="https-done-back" class="secondary">Back to Local HTTPS</button>
+            <div class="wizard-footer">
+              <button type="button" id="https-done-back" class="secondary wizard-back">Back to Local HTTPS</button>
             </div>
           </div>
 
@@ -1020,9 +1033,9 @@
 <div class="app narrow-app extra-component-app" hidden>
       <header class="app-header">
         <div class="brand">
+          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="other-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
           <h1 class="brand-title" data-component-subtitle></h1>
         </div>
-        <button type="button" id="other-change-mode" class="ghost">Back to components</button>
       </header>
 
       <main id="other-main" class="auto-main">
@@ -1065,11 +1078,8 @@
     <div class="app narrow-app" id="php-app" hidden>
       <header class="app-header">
         <div class="brand">
+          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="php-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
           <h1 class="brand-title">Update PHP</h1>
-        </div>
-        <div class="header-meta">
-          <span id="php-step-badge" class="step-badge"></span>
-          <button type="button" id="php-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -1104,8 +1114,11 @@
             </div>
 
             <div class="action-row">
-              <button type="button" id="php-to-version" class="primary-action" hidden>Choose a version</button>
               <button type="button" id="php-recheck" class="secondary">Check again</button>
+            </div>
+
+            <div class="wizard-footer">
+              <button type="button" id="php-to-version" class="primary-action" hidden>Choose a version</button>
             </div>
           </div>
 
@@ -1131,9 +1144,12 @@
               </p>
             </div>
             <div class="action-row">
-              <button type="button" id="php-to-prepare" class="primary-action">Prepare</button>
               <button type="button" id="php-versions-online" class="secondary">Check online again</button>
-              <button type="button" id="php-version-back" class="secondary">Back to the check</button>
+            </div>
+
+            <div class="wizard-footer">
+              <button type="button" id="php-version-back" class="secondary wizard-back">Back to the check</button>
+              <button type="button" id="php-to-prepare" class="primary-action">Prepare</button>
             </div>
           </div>
 
@@ -1147,10 +1163,10 @@
               <div id="php-prepare-details"></div>
             </div>
             <p id="php-prepare-outcome" class="result-line" tabindex="-1"></p>
-            <div class="action-row">
-              <button type="button" id="php-to-confirm" class="primary-action" hidden>Next: ready to switch</button>
+            <div class="wizard-footer">
+              <button type="button" id="php-prepare-back" class="secondary wizard-back">Choose another version</button>
               <button type="button" id="php-prepare-again" class="secondary" hidden>Prepare again</button>
-              <button type="button" id="php-prepare-back" class="secondary">Choose another version</button>
+              <button type="button" id="php-to-confirm" class="primary-action" hidden>Next: ready to switch</button>
             </div>
           </div>
 
@@ -1159,7 +1175,8 @@
             <p class="lead">This is the only step that changes your XAMPP.</p>
             <dl id="php-confirm-summary" class="summary-list"></dl>
             <div id="php-confirm-extensions" class="extension-panel"></div>
-            <h3 class="block-title">What happens</h3>
+            <details class="difference-group">
+            <summary>What happens (6 steps)</summary>
             <ol class="plain-steps">
               <li>The new PHP is copied next to the current one. Apache keeps running.</li>
               <li>The app records which PHP your website runs and which pages load.</li>
@@ -1168,6 +1185,7 @@
               <li>Apache's configuration is tested and Apache is started.</li>
               <li>The app checks your website runs the new PHP and that the same pages still load.</li>
             </ol>
+            </details>
             <p>
               You can cancel until Apache is stopped. From then on, if anything fails, your previous
               PHP is put back.
@@ -1182,6 +1200,8 @@
               Recommended. A page that loaded before the switch but not after counts as a failure. If
               you untick this, a failure stops and waits for you to put it back.
             </p>
+            <div class="confirm-block">
+            <h4>Confirm</h4>
             <div class="checkbox-row">
               <input id="php-reviewed" type="checkbox" aria-describedby="php-reviewed-error" />
               <label for="php-reviewed">I've reviewed the prepare results</label>
@@ -1212,13 +1232,12 @@
                 First close any terminal, code editor or File Explorer window that's open inside the
                 <code>php</code> folder: Windows won't let it be swapped while one has something open there.
               </p>
-              <div class="action-row">
-                <button type="button" id="php-switch-now" class="danger">Switch PHP now</button>
-              </div>
+            </div>
             </div>
 
-            <div class="action-row">
-              <button type="button" id="php-confirm-back" class="secondary">Back to prepare results</button>
+            <div class="wizard-footer">
+              <button type="button" id="php-confirm-back" class="secondary wizard-back">Back to prepare results</button>
+              <button type="button" id="php-switch-now" class="danger">Switch PHP now</button>
             </div>
           </div>
 
@@ -1230,9 +1249,9 @@
             </p>
             <div id="php-switch-outcome" class="outcome" hidden>
               <p id="php-switch-outcome-text"></p>
-              <div class="action-row">
-                <button type="button" id="php-switch-back" class="secondary">Back to Ready to switch</button>
-              </div>
+            </div>
+            <div class="wizard-footer">
+              <button type="button" id="php-switch-back" class="secondary wizard-back">Back to Ready to switch</button>
             </div>
           </div>
 
@@ -1241,7 +1260,7 @@
             <p id="php-finish-lead" class="lead"></p>
             <dl id="php-finish-summary" class="summary-list"></dl>
             <p id="php-extension-status" class="callout" role="status" hidden></p>
-            <div class="component-actions" id="php-result-actions"><button id="php-result-done" type="button">Back to components</button><button id="php-manage-extensions" type="button" class="secondary">Check PHP extensions</button><button id="php-manage-rollback" type="button" class="secondary">Restore previous PHP</button><button id="php-manage-cleanup" type="button" class="secondary">Close update / manage retained files</button></div>
+            <div class="wizard-footer" id="php-result-actions"><button id="php-manage-extensions" type="button" class="secondary">Check PHP extensions</button><button id="php-manage-rollback" type="button" class="secondary">Restore previous PHP</button><button id="php-manage-cleanup" type="button" class="secondary wizard-back">Close update / manage retained files</button><button id="php-result-done" type="button">Back to components</button></div>
             <div id="php-finish-extensions" class="extension-panel" hidden></div>
 
             <div id="php-rollback-section" hidden>
@@ -1294,7 +1313,7 @@
               </div>
             </div>
 
-            <div class="component-actions"><button id="php-management-back" type="button" class="secondary" hidden>Back to result</button></div>
+            <div class="wizard-footer"><button id="php-management-back" type="button" class="secondary wizard-back" hidden>Back to result</button></div>
             <p id="php-finalized" class="result-line" tabindex="-1" hidden></p>
             <div class="action-row">
               <button type="button" id="php-finish-check" class="secondary" hidden>Check PHP again</button>
@@ -1317,11 +1336,8 @@
     <div class="app narrow-app" id="auto-app" hidden>
       <header class="app-header">
         <div class="brand">
+          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ap-change-mode" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
           <h1 class="brand-title">Automatic upgrade</h1>
-        </div>
-        <div class="header-meta">
-          <span id="ap-step-badge" class="step-badge"></span>
-          <button type="button" id="ap-change-mode" class="ghost">Change mode</button>
         </div>
       </header>
 
@@ -1539,10 +1555,10 @@
                 <input id="ap-retry-password" type="password" autocomplete="off"
                   aria-describedby="ap-retry-password-hint" />
               </div>
-              <div class="action-row">
-                <button type="button" id="ap-retry" class="primary-action">Resume</button>
-                <button type="button" id="ap-start-over" class="secondary">Start over</button>
-              </div>
+            </div>
+            <div class="wizard-footer">
+              <button type="button" id="ap-start-over" class="secondary wizard-back">Start over</button>
+              <button type="button" id="ap-retry" class="primary-action">Resume</button>
             </div>
           </div>
 
@@ -1556,10 +1572,10 @@
               <p id="ap-test-site-status" class="result-line" role="status"></p>
               <p>Open these addresses in your browser:</p>
               <ul id="ap-test-urls" class="url-list"></ul>
-              <div class="action-row">
-                <button type="button" id="ap-continue-tests" class="primary-action">I've finished testing, continue</button>
-                <button type="button" id="ap-skip-tests" class="secondary">Skip testing</button>
+              <div class="wizard-footer">
+                <button type="button" id="ap-skip-tests" class="secondary wizard-back">Skip testing</button>
                 <button type="button" id="ap-retry-test-site" class="secondary" hidden>Try starting the test site again</button>
+                <button type="button" id="ap-continue-tests" class="primary-action">I've finished testing, continue</button>
               </div>
             </div>
             <div id="ap-ready" hidden>
@@ -1576,9 +1592,9 @@
                 wizard in Advanced mode carries on from here instead.
               </p>
               <p id="ap-carry-hint" class="field-hint" role="status"></p>
-              <div class="action-row">
+              <div class="wizard-footer">
+                <button type="button" id="ap-open-wizard" class="secondary wizard-back">Use the cutover wizard instead</button>
                 <button type="button" id="ap-to-confirm" class="primary-action">Next</button>
-                <button type="button" id="ap-open-wizard" class="secondary">Use the cutover wizard instead</button>
               </div>
             </div>
           </div>
@@ -1587,8 +1603,10 @@
           <div class="auto-page" data-auto-page="confirm" hidden>
             <p class="lead">This is the only step that changes your current XAMPP.</p>
             <dl id="ap-confirm-summary" class="summary-list"></dl>
-            <h3 class="block-title">What happens</h3>
-            <ol id="ap-confirm-steps" class="plain-steps"></ol>
+            <details class="difference-group">
+              <summary id="ap-confirm-steps-summary">What happens</summary>
+              <ol id="ap-confirm-steps" class="plain-steps"></ol>
+            </details>
             <div id="ap-confirm-extensions" class="extension-panel"></div>
             <p>
               If something fails before your current XAMPP is moved aside, Apache and MariaDB are
@@ -1637,6 +1655,8 @@
               Dropbox if they sync it. Windows won't let the folder be swapped while one of them has
               something open inside it.
             </p>
+            <div class="confirm-block">
+            <h4>Confirm</h4>
             <div class="checkbox-row">
               <input id="ap-reviewed" type="checkbox" aria-describedby="ap-reviewed-error" />
               <label for="ap-reviewed">I've reviewed the settings that won't carry over</label>
@@ -1672,14 +1692,13 @@
                 <input id="ap-upgrade-password" type="password" autocomplete="off"
                   aria-describedby="ap-upgrade-password-hint" />
               </div>
-              <div class="action-row">
-                <button type="button" id="ap-upgrade" class="danger">Upgrade now</button>
-              </div>
+            </div>
             </div>
 
-            <div class="action-row">
+            <div class="wizard-footer">
+              <button type="button" id="ap-confirm-back" class="secondary wizard-back">Back to test results</button>
               <button type="button" id="ap-rehearse" class="secondary">Rehearse first (changes nothing)</button>
-              <button type="button" id="ap-confirm-back" class="secondary">Back to test results</button>
+              <button type="button" id="ap-upgrade" class="danger">Upgrade now</button>
             </div>
           </div>
 
@@ -1717,12 +1736,12 @@
                   </div>
                 </div>
               </div>
-              <div class="action-row">
-                <button type="button" id="ap-cutover-keep" hidden>Keep the new version</button>
-                <button type="button" id="ap-cutover-back" class="secondary" hidden>Back to Ready to upgrade</button>
-                <button type="button" id="ap-cutover-wizard" class="secondary" hidden>Open the cutover wizard</button>
-                <button type="button" id="ap-cutover-recovery" class="secondary" hidden>Get data back from the new version</button>
-              </div>
+            </div>
+            <div class="wizard-footer">
+              <button type="button" id="ap-cutover-back" class="secondary wizard-back" hidden>Back to Ready to upgrade</button>
+              <button type="button" id="ap-cutover-wizard" class="secondary" hidden>Open the cutover wizard</button>
+              <button type="button" id="ap-cutover-recovery" class="secondary" hidden>Get data back from the new version</button>
+              <button type="button" id="ap-cutover-keep" hidden>Keep the new version</button>
             </div>
           </div>
 
@@ -1755,14 +1774,12 @@
                   aria-describedby="ap-finalize-path-hint ap-finalize-path-error" />
                 <p id="ap-finalize-path-error" class="field-error" hidden></p>
               </div>
-              <div class="action-row">
-                <button type="button" id="ap-finalize" class="primary-action">Finalize</button>
-              </div>
             </div>
             <p id="ap-finalized" class="result-line" tabindex="-1" hidden></p>
-            <div class="action-row">
-              <button type="button" id="ap-finish-rollback" class="secondary">Put my old XAMPP back</button>
-              <button type="button" id="ap-finish-new" class="secondary" hidden>Start another upgrade</button>
+            <div class="wizard-footer">
+              <button type="button" id="ap-finish-new" class="secondary wizard-back" hidden>Start another upgrade</button>
+              <button type="button" id="ap-finish-rollback" class="danger">Put my old XAMPP back</button>
+              <button type="button" id="ap-finalize" class="primary-action">Finalize</button>
             </div>
           </div>
 
@@ -1785,9 +1802,9 @@
               <input id="ap-resume-password" type="password" autocomplete="off"
                 aria-describedby="ap-resume-password-hint" />
             </div>
-            <div class="action-row">
+            <div class="wizard-footer">
+              <button type="button" id="ap-resume-start-over" class="secondary wizard-back">Start over</button>
               <button type="button" id="ap-resume" class="primary-action">Resume</button>
-              <button type="button" id="ap-resume-start-over" class="secondary">Start over</button>
             </div>
           </div>
 
@@ -1796,10 +1813,15 @@
           <div class="auto-page" data-auto-page="moved" hidden>
             <p id="ap-moved-text" class="lead"></p>
             <p class="hint">Nothing was changed in either folder.</p>
-            <div class="action-row">
+            <div class="wizard-footer">
+              <button type="button" id="ap-moved-start-here" class="secondary wizard-back">Start a new preparation here</button>
               <button type="button" id="ap-moved-use-saved" class="primary-action">Use that work folder again</button>
-              <button type="button" id="ap-moved-start-here" class="secondary">Start a new preparation here</button>
             </div>
+          </div>
+
+          <div class="wizard-footer" id="ap-footer">
+            <button type="button" id="ap-back" class="secondary wizard-back">Back</button>
+            <button type="button" id="ap-next" class="primary-action">Next</button>
           </div>
 
           <div id="ap-job-row" class="job-row" hidden>
@@ -1812,10 +1834,6 @@
           <p id="ap-live" class="sr-only" role="status"></p>
         </section>
 
-        <footer class="guide-footer card" id="ap-footer">
-          <button type="button" id="ap-back" class="secondary">Back</button>
-          <button type="button" id="ap-next" class="primary-action">Next</button>
-        </footer>
       </main>
     </div>
 
@@ -2764,8 +2782,8 @@
             </div>
           </section>
 
-          <footer class="guide-footer">
-            <button type="button" id="btn-guide-back" class="secondary">Back</button>
+          <footer class="wizard-footer">
+            <button type="button" id="btn-guide-back" class="secondary wizard-back">Back</button>
             <button type="button" id="btn-guide-skip" class="secondary" hidden>Skip optional step</button>
             <p id="guide-end-hint" class="guide-end-hint" hidden>
               Last step — use the migration steps list to review earlier steps.

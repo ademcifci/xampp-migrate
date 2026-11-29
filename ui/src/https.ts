@@ -536,6 +536,7 @@ export function initHttps(host: HttpsHost): Https {
       : "Restarting the Apache service needs administrator rights. The app restarts as administrator; open Local HTTPS again.";
     $("https-admin-needed").hidden = !!elevated;
     $("https-authorize").hidden = !elevated;
+    $("https-go").hidden = !elevated; // lives in the footer, outside the form
   }
 
   async function relaunch() {

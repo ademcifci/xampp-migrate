@@ -146,7 +146,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   diagnosticsTitle.textContent = "Troubleshoot page and storage checks";
   diagnostics.append(diagnosticsTitle);
   for (const child of [...validationPage.children]) {
-    if (child === lead || child === credentials || child === validationOptions || child.classList.contains("component-actions")) continue;
+    if (child === lead || child === credentials || child === validationOptions || child.classList.contains("wizard-footer")) continue;
     diagnostics.append(child);
   }
   validationOptions.after(diagnostics);
@@ -192,6 +192,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-feedback").classList.toggle("is-busy", value);
     $("phpmyadmin-progress").hidden = !value;
     ($("phpmyadmin-relaunch") as HTMLButtonElement).disabled = value;
+    // First, so the buttons that need more than "not busy" are recomputed below.
+    for (const nav of document.querySelectorAll<HTMLButtonElement>("#phpmyadmin-app .wizard-footer button")) nav.disabled = value;
     if (value) $("phpmyadmin-relaunch").hidden = true;
     for (const id of ["phpmyadmin-check", "phpmyadmin-refresh-releases"]) {
       ($(id) as HTMLButtonElement).disabled = value || !!lifecycle?.journal || !!lifecycle?.error || repairPending;
@@ -218,7 +220,6 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     for (const option of $("phpmyadmin-prepare-options").querySelectorAll<HTMLInputElement>("input")) option.disabled = value;
     $("phpmyadmin-cancel").hidden = !working;
     ($("phpmyadmin-cancel") as HTMLButtonElement).disabled = false;
-    for (const nav of document.querySelectorAll<HTMLButtonElement>("#phpmyadmin-app .component-actions button")) nav.disabled = value;
     ($("phpmyadmin-review-next") as HTMLButtonElement).disabled = value || !preparedVersion || !preparationEligible;
     ($("phpmyadmin-repair-back") as HTMLButtonElement).disabled = value || repairPending;
     ($("phpmyadmin-version-next") as HTMLButtonElement).disabled = value || !releaseSelection || !canPrepare || !!lifecycle?.journal || !!lifecycle?.error;
@@ -542,6 +543,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-rollback").hidden = !journal || journal.step === "rolled_back" || !!report.error;
     $("phpmyadmin-rollback").textContent = journal?.step === "switched" ? "Put my previous phpMyAdmin back" : "Recover previous phpMyAdmin";
     $("phpmyadmin-finalize-options").hidden = !journal || !["switched", "rolled_back"].includes(journal.step) || !!report.error;
+    $("phpmyadmin-finalize").hidden = $("phpmyadmin-finalize-options").hidden;
     ($("phpmyadmin-confirm-root") as HTMLInputElement).value = "";
     ($("phpmyadmin-switch-reviewed") as HTMLInputElement).checked = false;
     ($("phpmyadmin-delete-old") as HTMLInputElement).checked = false;

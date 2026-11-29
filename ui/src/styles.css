@@ -321,6 +321,8 @@ samp {
   overflow: auto;
   /* Keep a focused control from hiding under the sticky page header. */
   scroll-padding-top: 5rem;
+  /* ...and from the sticky wizard footer. */
+  scroll-padding-bottom: 5rem;
 }
 
 .status-bar {
@@ -422,6 +424,25 @@ samp {
   padding: 0.85rem 1.5rem;
   background: var(--bg);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+/* "Components ›" before the page title; the link is the flow's old back button. */
+.brand:has(> .breadcrumb) {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.breadcrumb button {
+  min-height: 0;
+  padding: 0.15rem 0.45rem;
+  text-decoration: underline;
 }
 
 .brand .brand-title {
@@ -749,18 +770,6 @@ label.checkbox.danger {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border-subtle);
-}
-
-.guide-footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.guide-footer .primary-action {
-  margin-left: auto;
 }
 
 .guide-end-hint {
@@ -1688,9 +1697,8 @@ dd[data-status]::before {
   margin-top: 0;
 }
 
-.step-card .guide-footer {
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 1rem;
+.step-card > .wizard-footer {
+  margin: 0 -1.25rem -1.15rem;
 }
 
 .guide-rail-summary {
@@ -1954,6 +1962,44 @@ dd[data-status]::before {
 .component-stages li { flex: 1; border-top: 3px solid var(--border-subtle); padding-top: .4rem; color: var(--text-muted); font-size: var(--text-sm); }
 .component-stages li.is-complete { border-color: var(--success-border); }
 .component-stages li[aria-current] { border-color: var(--primary); color: var(--primary); font-weight: 700; }
+@media (forced-colors: active) {
+  .component-stages li { forced-color-adjust: none; border-top-color: GrayText; color: GrayText; }
+  .component-stages li.is-complete { border-top-color: ButtonText; color: ButtonText; }
+  .component-stages li[aria-current] { border-top-color: Highlight; color: Highlight; }
+  .wizard-footer, .confirm-block { border-color: CanvasText; }
+}
+.wizard-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .65rem;
+  /* Flush with the card's edges so the bar reads as the card's base. */
+  margin: 1.5rem -1.25rem -1.25rem;
+  padding: .75rem 1.25rem;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.wizard-footer > button { margin: 0; }
+.wizard-footer:not(:has(> :not([hidden]))), .outcome[hidden] + .wizard-footer { display: none; }
+.wizard-footer > .wizard-back { margin-right: auto; }
+/* The floating job panel would sit on top of a sticky bar, so let the bar scroll with the page then. */
+.app:has(:is(.job-row:not([hidden]), #phpmyadmin-feedback.is-busy)) .wizard-footer { position: static; }
+/* A flow button moved out of its section follows that section's visibility. */
+:is(section, #mariadb-rollback-block, #mariadb-finalize-block)[hidden] ~ .wizard-footer .section-action { display: none; }
+.confirm-block {
+  margin: 1.25rem 0 0;
+  padding: .85rem 1rem;
+  background: var(--danger-tint);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius);
+}
+.confirm-block > h4 { margin: 0 0 .5rem; color: var(--danger-strong); }
+.confirm-block > :last-child { margin-bottom: 0; }
 .component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); }
 .component-actions button { margin: 0; }
 :is(#mariadb-app, #phpmyadmin-app) [data-component-page] > section { margin-top: 0; }
@@ -1999,10 +2045,10 @@ dd[data-status]::before {
    controls belong to distinct pages without changing journal semantics. */
 #phpmyadmin-app:not([data-current-page="confirm"]) :is(#phpmyadmin-switch-options, #phpmyadmin-switch) { display: none; }
 #phpmyadmin-app:not([data-current-page="rollback"]) #phpmyadmin-rollback { display: none; }
-#phpmyadmin-app:not([data-current-page="cleanup"]) #phpmyadmin-finalize-options { display: none; }
-#phpmyadmin-app:is([data-current-page="result"], [data-current-page="attention"], [data-current-page="updating"]) #phpmyadmin-confirm-folder { display: none; }
+#phpmyadmin-app:not([data-current-page="cleanup"]) :is(#phpmyadmin-finalize-options, #phpmyadmin-finalize) { display: none; }
+#phpmyadmin-app:is([data-current-page="result"], [data-current-page="attention"], [data-current-page="updating"]) #phpmyadmin-lifecycle .confirm-block { display: none; }
 #phpmyadmin-app:not([data-current-page="result"]) #phpmyadmin-result-actions { display: none; }
-#phpmyadmin-app:is([data-current-page="result"], [data-current-page="updating"]) #phpmyadmin-lifecycle-back { display: none; }
+#phpmyadmin-app:is([data-current-page="result"], [data-current-page="updating"]) #phpmyadmin-lifecycle-actions { display: none; }
 #php-app[data-management="result"] :is(#php-finish-extensions, #php-rollback-section, #php-finalize-section) { display: none; }
 #php-app[data-management="extensions"] :is(#php-finish-lead, #php-finish-summary, #php-rollback-section, #php-finalize-section, #php-result-actions) { display: none; }
 #php-app[data-management="rollback"] :is(#php-finish-summary, #php-finish-extensions, #php-finalize-section, #php-result-actions) { display: none; }

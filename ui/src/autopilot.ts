@@ -6,6 +6,7 @@
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { resolve } from "@tauri-apps/api/path";
+import { buildStepper, markStepper } from "./component-pages";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
 import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
@@ -160,6 +161,12 @@ const PAGES: { id: PageId; title: string }[] = [
   { id: "upgrading", title: "Upgrading" },
   { id: "finish", title: "Finished" },
 ];
+/** The stepper groups the eleven pages into four phases; resume/moved sit outside them. */
+const PHASES = ["Setup", "Checks", "Test copy", "Upgrade"];
+const PHASE_OF: Partial<Record<PageId, number>> = {
+  welcome: 0, locations: 0, version: 0, database: 0, options: 0,
+  preflight: 1, preparing: 2, results: 2, confirm: 3, upgrading: 3, finish: 3,
+};
 /** Back works up to here; from Preparing on the flow is forward-only. */
 const LAST_INPUT_PAGE: PageId = "preflight";
 
@@ -222,6 +229,7 @@ const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
 
 export function initAutopilot(host: AutopilotHost): Autopilot {
   const app = $("auto-app");
+  buildStepper("ap", PHASES);
   let page: PageId = "welcome";
   let inputs: AutopilotInputs | null = null;
   // Held in memory for this session only, like the rest of the app.
@@ -285,8 +293,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const title = pageTitle(id);
     $("ap-title").textContent = title;
     const n = pageNumber(id);
-    $("ap-step-badge").textContent = n > 0 ? `Step ${n} of ${PAGES.length}` : "Resume";
-    $("ap-step-badge").hidden = n === 0;
+    markStepper("ap", PHASES, PHASE_OF[id] ?? null);
     document.title = n > 0 ? `${title} (step ${n} of ${PAGES.length}) — ${APP_TITLE}` : `${title} — ${APP_TITLE}`;
     updateFooter();
     if (moveFocus) ($("ap-title") as HTMLHeadingElement).focus();
@@ -1395,6 +1402,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       li.textContent = t.title;
       steps.appendChild(li);
     }
+    $("ap-confirm-steps-summary").textContent = `What happens (${cutoverTitles.length} steps)`;
     $("ap-confirm-path-expected").textContent = i.production_root;
     field("ap-upgrade-password").value = dbPassword;
     await showAdminOrForm("ap-admin-needed", "ap-authorize");
@@ -1491,6 +1499,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     });
     $(adminId).hidden = !!elevated;
     $(formId).hidden = !elevated;
+    if (formId === "ap-authorize") button("ap-upgrade").hidden = !elevated; // lives in the footer, outside the form
   }
 
   /** Field-level check of a typed confirmation; true if it matches. */
@@ -1627,6 +1636,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     // Until it's finalized, the backend refuses a new preparation anyway.
     button("ap-finish-new").hidden = !finalized;
     $("ap-finalize-form").hidden = finalized;
+    button("ap-finalize").hidden = finalized;
     const note = $("ap-finalized");
     note.hidden = !finalized;
     $("ap-finalize-path-expected").textContent = i.production_root;

@@ -4,6 +4,7 @@
 // src-tauri/src/php_update_commands.rs.
 import { invoke } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { buildStepper, markStepper } from "./component-pages";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { loadExtensionReconcile, renderExtensionPanel, repairExtensions } from "./php-extensions";
 
@@ -138,6 +139,9 @@ const PAGES: { id: PageId; title: string }[] = [
   { id: "finish", title: "Finished" },
 ];
 
+// Short stepper labels, one per PAGES entry (the page titles are too long for the segments).
+const STAGES = ["Check", "Version", "Prepare", "Confirm", "Switch", "Finished"];
+
 const APP_TITLE = "XAMPP Toolbox";
 
 /** Same badge styles as the automatic upgrade's checks; the words, not the
@@ -216,7 +220,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   let jobStartedAt = 0;
   let jobMessage = "";
   let jobTimer: number | undefined;
-  $("php-change-mode").textContent = "Back to components";
+  buildStepper("php", STAGES);
   $("php-prepare-results").before($("php-prepare-outcome"));
   function manage(view: "result" | "extensions" | "rollback" | "cleanup") {
     app.dataset.management = view;
@@ -254,7 +258,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     const title = pageTitle(id);
     const n = PAGES.findIndex((p) => p.id === id) + 1;
     $("php-title").textContent = title;
-    $("php-step-badge").textContent = `Step ${n} of ${PAGES.length}`;
+    markStepper("php", STAGES, n - 1);
     document.title = `${title} (step ${n} of ${PAGES.length}) — ${APP_TITLE}`;
     if (moveFocus) ($("php-title") as HTMLHeadingElement).focus();
   }
@@ -762,6 +766,8 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     const elevated = testInstance || (await invoke<boolean>("get_elevation_status").catch(() => false));
     $(adminId).hidden = !!elevated;
     $(formId).hidden = !elevated;
+    // The switch button now lives in the footer, outside the form it belongs to.
+    if (formId === "php-authorize") $("php-switch-now").hidden = !elevated;
   }
 
   async function openConfirm(version: string) {

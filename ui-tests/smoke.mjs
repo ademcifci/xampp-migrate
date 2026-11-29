@@ -65,6 +65,22 @@ async function waitForServer(url, timeoutMs) {
   throw new Error(`dev server at ${url} did not come up within ${timeoutMs}ms`);
 }
 
+// The wizard footer holding this button is position: sticky, and the button
+// and its bar sit inside the visible part of the scroll column with no scrolling.
+async function footerInView(page, buttonSelector) {
+  return page.evaluate((selector) => {
+    const button = document.querySelector(selector);
+    const footer = button?.closest(".wizard-footer");
+    if (!footer) return false;
+    const scroller = document.getElementById("app-scroll");
+    scroller.scrollTop = 0;
+    const view = scroller.getBoundingClientRect();
+    const bar = footer.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return getComputedStyle(footer).position === "sticky" && rect.height > 0 && rect.top >= view.top && rect.bottom <= view.bottom + 1 && bar.bottom <= view.bottom + 1;
+  }, buttonSelector);
+}
+
 // Functional scenarios can request an existing task after the component
 // layout changes. Follow real navigation buttons; never reveal DOM nodes or
 // invoke a backend operation to get there. Page-specific UX assertions below
@@ -1283,6 +1299,10 @@ async function testAutopilotClickThrough(browser) {
   check("automatic mode opens on Welcome", (await apTitle(page)) === "Welcome");
   check("focus moves to the page heading", (await focusedId(page)) === "ap-title");
   check("no Back on the first page", await page.isHidden("#ap-back"));
+  check("the stepper has four labelled phases", JSON.stringify(await page.locator("#auto-app .component-stages li").allTextContents()) === JSON.stringify(["Setup", "Checks", "Test copy", "Upgrade"]));
+  check("Welcome marks Setup as the current phase", (await page.textContent("#ap-stage")) === "Step 1 of 4 · Setup" && (await page.locator("#auto-app .component-stages li[aria-current='step']").allTextContents()).join() === "Setup");
+  check("the old step pill is gone", await page.locator("#ap-step-badge").count() === 0);
+  check("the breadcrumb link names where it goes", (await page.textContent("nav[aria-label='Breadcrumb'] #ap-change-mode")) === "Home");
 
   await page.click("#ap-next");
   await page.waitForTimeout(200);
@@ -1323,6 +1343,7 @@ async function testAutopilotClickThrough(browser) {
   await page.click("#ap-next");
   await page.waitForTimeout(300);
   check("Next goes to Options", (await apTitle(page)) === "Options");
+  check("Options is still in Setup", (await page.locator("#auto-app .component-stages li[aria-current='step']").allTextContents()).join() === "Setup");
   check("database list explains the full backup requirement", (await page.textContent("#ap-db-list-hint")).includes("All databases are required"));
   check("database list cannot exclude databases", (await page.locator('input[name="ap-db"]').count()) === 0);
   check("found databases are listed", (await page.locator("#ap-db-list > div").count()) === 2);
@@ -1345,6 +1366,7 @@ async function testAutopilotClickThrough(browser) {
   await page.waitForTimeout(300);
   check("Next goes to Pre-flight checks", (await apTitle(page)) === "Pre-flight checks");
   check("Next is labelled Start preparing", (await page.textContent("#ap-next")) === "Start preparing");
+  check("Pre-flight checks mark Checks as current and Setup as complete", (await page.locator("#auto-app .component-stages li[aria-current='step']").allTextContents()).join() === "Checks" && await page.locator("#auto-app .component-stages li.is-complete").count() === 1);
   check("failed check is shown with a text status", (await page.textContent("#ap-checks")).includes("Failed:"));
 
   await page.click("#ap-next");
@@ -1372,6 +1394,7 @@ async function testAutopilotClickThrough(browser) {
   check("start sends the password", started?.dbPassword === "pw");
 
   check("finished run opens the results page", (await apTitle(page)) === "Test results");
+  check("Test results belong to the Test copy phase", (await page.locator("#auto-app .component-stages li[aria-current='step']").allTextContents()).join() === "Test copy");
   check("results show the smoke test", (await page.textContent("#ap-summary")).includes("answered at"));
   check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("About 5 minute(s)"));
   // What the new install would drop is decided item by item in the panel above the report.
@@ -1884,7 +1907,8 @@ async function testUpgradeConfirmation(browser) {
   console.log("Automatic upgrade: confirm page, administrator rights, typed confirmation");
   let page = await openAutopilotPage(browser, { ...readyRun, elevated: false });
   check("a prepared run opens on Ready to upgrade", (await apTitle(page)) === "Ready to upgrade");
-  check("it's step 9 of 11", (await page.textContent("#ap-step-badge")) === "Step 9 of 11");
+  check("the breadcrumb link names Home", (await page.textContent("nav[aria-label='Breadcrumb'] #ap-change-mode")) === "Home");
+  check("Ready to upgrade is in the Upgrade phase", (await page.textContent("#ap-stage")) === "Step 4 of 4 · Upgrade");
   check("summary names the rollback folder", (await page.textContent("#ap-confirm-summary")).includes("D:\\xampp-before-upgrade"));
   check("summary shows the downtime estimate", (await page.textContent("#ap-confirm-summary")).includes("About 5 minute(s)"));
   check("steps are listed in the intended order", JSON.stringify(await page.locator("#ap-confirm-steps li").allTextContents()) === JSON.stringify([
@@ -1902,6 +1926,13 @@ async function testUpgradeConfirmation(browser) {
 
   page = await openAutopilotPage(browser, { ...readyRun, elevated: true, release: true });
   check("elevated: confirmation shown", await page.isVisible("#ap-upgrade"));
+  await page.setViewportSize({ width: 1100, height: 760 });
+  check("Ready to upgrade: the sticky footer shows Upgrade now without scrolling", await footerInView(page, "#ap-upgrade"));
+  check("Ready to upgrade: the confirm block holds the acknowledgement, folder and password", await page.evaluate(() => {
+    const block = document.querySelector("#auto-app .confirm-block");
+    return !!block && ["ap-reviewed", "ap-confirm-path", "ap-upgrade-password"].every((id) => block.contains(document.getElementById(id))) && !block.contains(document.getElementById("ap-upgrade"));
+  }));
+  check("Ready to upgrade: the step list is folded away", await page.locator("#ap-confirm-steps").isHidden() && (await page.textContent("#ap-confirm-steps-summary")).startsWith("What happens ("));
   check("expected folder is spelled out", (await page.textContent("#ap-confirm-path-expected")) === "D:\\xampp");
 
   await page.click("#ap-upgrade");
@@ -1942,7 +1973,7 @@ async function testUpgradeRun(browser) {
   check("a double click submits one upgrade", await page.evaluate(() => window.__invokeLog.filter(c => c.cmd === "autopilot_upgrade").length === 1));
   check("a double click opens one confirmation", await page.evaluate(() => window.__invokeLog.filter(c => c.cmd === "plugin:dialog|message" && String(c.args?.message).startsWith("Upgrade now?")).length === 1));
   check("a duplicate action doesn't release the page lock", await page.isDisabled("#ap-change-mode"));
-  check("it's step 10 of 11", (await page.textContent("#ap-step-badge")) === "Step 10 of 11");
+  check("Upgrading is in the Upgrade phase", (await page.textContent("#ap-stage")) === "Step 4 of 4 · Upgrade");
   check("the typed folder is cleared", (await page.inputValue("#ap-confirm-path")) === "");
   check("the swap is marked in progress", (await page.textContent("#ap-cutover-tasks li[aria-current=step]"))?.includes("Swap in the new version"));
   check("point of no return shown", await page.isVisible("#ap-ponr"));
@@ -1956,7 +1987,7 @@ async function testUpgradeRun(browser) {
   await page.evaluate(() => (window.__mockState.release = true));
   await page.waitForTimeout(400);
   check("success opens Finished", (await apTitle(page)) === "Finished");
-  check("it's step 11 of 11", (await page.textContent("#ap-step-badge")) === "Step 11 of 11");
+  check("Finished is in the Upgrade phase", (await page.textContent("#ap-stage")) === "Step 4 of 4 · Upgrade");
   check("focus moves to the Finished heading", (await focusedId(page)) === "ap-title");
   check("success reported", (await page.textContent("#ap-finish-lead")).includes("8.2.12 is installed and running"));
   check("success includes the health check", (await page.textContent("#ap-finish-summary")).includes("No regressions"));
@@ -2347,6 +2378,9 @@ async function testComponentPageLayout(browser) {
     await page.screenshot({path:path.join(folder,`mariadb-review-${viewport.width}.png`)});
     await page.click('#mariadb-review-next');
     check(`${viewport.width}: confirmation is its own page`, await only('mariadb','confirm') && await page.isHidden('#mariadb-review'));
+    check(`${viewport.width}: the confirm block holds the gating inputs and Switch stays disabled until they are met`, await page.evaluate(()=>{const b=document.querySelector('#mariadb-ready .confirm-block');return !!b && ['mariadb-reviewed','mariadb-switch-root','mariadb-switch-password'].every(id=>b.contains(document.getElementById(id))) && !b.contains(document.getElementById('mariadb-switch-run'));}) && await page.isDisabled('#mariadb-switch-run'));
+    check(`${viewport.width}: MariaDB confirm footer is sticky with Switch in view`, await footerInView(page,'#mariadb-switch-run'));
+    check(`${viewport.width}: the breadcrumb link names Components`, (await page.textContent("nav[aria-label='Breadcrumb'] #mariadb-change-mode"))==='Components');
     await page.check('#mariadb-reviewed'); await page.fill('#mariadb-switch-root','D:\\xampp');
     await page.evaluate(()=>window.__mockState.failBackupOnce=true);
     await page.click('#mariadb-switch-run');
@@ -2392,6 +2426,7 @@ async function testComponentPageLayout(browser) {
     await pma.check('#phpmyadmin-switch-reviewed'); await pma.fill('#phpmyadmin-confirm-root','D:\\fixture');
     const spacing=await pma.evaluate(()=>document.querySelector('#phpmyadmin-switch').getBoundingClientRect().top-document.querySelector('#phpmyadmin-confirm-root').getBoundingClientRect().bottom);
     check(`${viewport.width}: install button has space below the confirmation field`, spacing>=12);
+    check(`${viewport.width}: phpMyAdmin confirm block and sticky footer`, await pma.evaluate(()=>{const b=document.querySelector('#phpmyadmin-lifecycle .confirm-block');return !!b && b.contains(document.getElementById('phpmyadmin-confirm-root')) && !b.contains(document.getElementById('phpmyadmin-switch'));}) && await footerInView(pma,'#phpmyadmin-switch'));
     await pma.screenshot({path:path.join(folder,`phpmyadmin-confirm-${viewport.width}.png`)});
     await pma.click('#phpmyadmin-switch');
     await pma.waitForFunction(()=>document.querySelector('#phpmyadmin-app').dataset.currentPage==='result');
@@ -4724,7 +4759,7 @@ async function testPhpUpdateFlow(browser) {
   await page.waitForTimeout(300);
   check("check offers Choose a version", await page.isVisible("#php-to-version"));
   check("no prepared build, no ready note", await page.isHidden("#php-ready-note"));
-  check("step badge counts six steps", (await page.textContent("#php-step-badge")) === "Step 1 of 6");
+  check("stepper counts six steps", (await page.textContent("#php-stage")) === "Step 1 of 6 · Check");
 
   await openComponentTask(page, "#php-to-version"); await page.click("#php-to-version");
   await page.waitForTimeout(300);

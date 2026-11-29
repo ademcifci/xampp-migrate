@@ -454,6 +454,7 @@ export function initSites(host: SitesHost): Sites {
     const elevated = await invoke<boolean>("get_elevation_status").catch(() => false);
     $("sites-admin-needed").hidden = !!elevated;
     $("sites-authorize").hidden = !elevated;
+    $("sites-go").hidden = !elevated; // lives in the footer, outside the form
   }
 
   async function openConfirmAdd() {
