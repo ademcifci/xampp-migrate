@@ -58,7 +58,7 @@ pub fn require_genuine(root: &Path) -> Result<()> {
     let services = crate::services::services_running_from(root)?;
     if !services.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
-            "{} has a test-instance marker ({MARKER_FILE}), but the Windows service(s) {} run from it, \
+            "{} has a test-instance marker ({MARKER_FILE}), but it has Windows services running from it ({}), \
              so it's a real install. Nothing was changed; delete that marker file if it doesn't belong there",
             root.display(),
             services.join(", ")

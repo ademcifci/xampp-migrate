@@ -191,7 +191,10 @@ impl PrepareExecutor for RealExecutor {
                     )));
                 }
                 done(
-                    format!("{} finding(s), no blockers", report.findings.len()),
+                    format!(
+                        "{}, no blockers",
+                        crate::plural(report.findings.len(), "finding")
+                    ),
                     json!({ "report_path": path }),
                 )
             }
@@ -218,15 +221,15 @@ impl PrepareExecutor for RealExecutor {
                 });
                 let ok = failed.len();
                 let message = format!(
-                    "{} database(s) exported, {} failed",
-                    manifest.databases.len() - ok,
+                    "{} exported, {} failed",
+                    crate::plural(manifest.databases.len() - ok, "database"),
                     ok
                 );
                 if !failed.is_empty() && !i.allow_partial_backup {
                     return blocked(
                         format!(
-                            "{} database export(s) failed ({}); see {}",
-                            failed.len(),
+                            "{} failed ({}); see {}",
+                            crate::plural(failed.len(), "database export"),
                             failed.join(", "),
                             dir.display()
                         ),
@@ -245,8 +248,11 @@ impl PrepareExecutor for RealExecutor {
                 let fc = manifest.file_copy.as_ref();
                 done(
                     format!(
-                        "Copied {} file(s) under {}",
-                        fc.and_then(|c| c.files_copied).unwrap_or(0),
+                        "Copied {} under {}",
+                        crate::plural(
+                            fc.and_then(|c| c.files_copied).unwrap_or(0) as usize,
+                            "file"
+                        ),
                         dir.display()
                     ),
                     json!({ "backup_dir": dir }),
@@ -349,7 +355,7 @@ impl PrepareExecutor for RealExecutor {
                     i.allow_partial_backup,
                 )?;
                 done(
-                    format!("Imported {} database(s)", names.len()),
+                    format!("Imported {}", crate::plural(names.len(), "database")),
                     json!({ "imported": names }),
                 )
             }
@@ -446,23 +452,26 @@ impl PrepareExecutor for RealExecutor {
                 if assembled.is_empty() {
                     return blocked(
                         format!(
-                            "could not copy any of the {} selected WordPress site(s) from the backup",
-                            i.wordpress_sites.len()
+                            "could not copy any of the {} from the backup",
+                            crate::plural(i.wordpress_sites.len(), "selected WordPress site")
                         ),
                         output,
                     );
                 }
                 let message = if skipped.is_empty() {
-                    format!("Copied {} selected test site(s)", assembled.len())
+                    format!(
+                        "Copied {}",
+                        crate::plural(assembled.len(), "selected test site")
+                    )
                 } else {
                     let names: Vec<String> = skipped
                         .iter()
                         .filter_map(|s| s.get("site").and_then(|v| v.as_str()).map(str::to_string))
                         .collect();
                     format!(
-                        "Copied {} of {} selected test site(s); skipped: {}",
+                        "Copied {} of {}; skipped: {}",
                         assembled.len(),
-                        i.wordpress_sites.len(),
+                        crate::plural(i.wordpress_sites.len(), "selected test site"),
                         names.join(", ")
                     )
                 };
@@ -557,16 +566,16 @@ impl PrepareExecutor for RealExecutor {
                     );
                 }
                 let message = if skipped.is_empty() {
-                    format!("Rehearsed {} site(s)", rehearsed.len())
+                    format!("Rehearsed {}", crate::plural(rehearsed.len(), "site"))
                 } else {
                     let names: Vec<String> = skipped
                         .iter()
                         .filter_map(|s| s.get("site").and_then(|v| v.as_str()).map(str::to_string))
                         .collect();
                     format!(
-                        "Rehearsed {} of {} site(s); skipped: {}",
+                        "Rehearsed {} of {}; skipped: {}",
                         rehearsed.len(),
-                        total,
+                        crate::plural(total, "site"),
                         names.join(", ")
                     )
                 };
@@ -664,15 +673,15 @@ impl PrepareExecutor for RealExecutor {
                     measured_bytes_per_sec: rate,
                     estimated_seconds,
                     note:
-                        "Rough: based on how fast the preview copy ran, including the check of every \
+                        "This is a rough estimate, based on how fast the preview copy ran, including the check of every \
                            htdocs file while your sites are stopped, plus a fixed allowance for stopping \
                            and starting services. Copying to another drive can be slower."
                             .into(),
                 };
                 done(
                     format!(
-                        "About {} minute(s) of downtime",
-                        estimated_seconds.div_ceil(60)
+                        "About {} of downtime",
+                        crate::plural(estimated_seconds.div_ceil(60) as usize, "minute")
                     ),
                     serde_json::to_value(&estimate)?,
                 )

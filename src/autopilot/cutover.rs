@@ -510,7 +510,7 @@ fn roll_back(
 }
 
 /// Progress messages for the rollback (the UI shows them on page 10).
-pub const ROLLBACK_TITLE: &str = "Put your old XAMPP back";
+pub const ROLLBACK_TITLE: &str = "Restore previous XAMPP";
 pub const ROLLBACK_HEALTH_TITLE: &str = "Check your sites after putting it back";
 
 /// After a live cutover stopped part-way (`NeedsRollback`, or
@@ -975,8 +975,8 @@ impl CutoverExecutor for RealCutoverExecutor {
         if !undecided.is_empty() {
             let shown: Vec<String> = undecided.iter().map(|c| c.title.clone()).collect();
             return Err(MigrateError::GateBlocked(format!(
-                "{} item(s) from your current install need a decision before the upgrade: {}. Open the review page and choose, for each, to carry it into the new install or to handle it yourself. Nothing was stopped",
-                undecided.len(),
+                "A decision is needed on {} from your current install before the upgrade: {}. Open the review page and choose, for each, to carry it into the new install or to handle it yourself. Nothing was stopped",
+                crate::plural(undecided.len(), "item"),
                 crate::config_diff::short_list(&shown)
             )));
         }
@@ -1100,9 +1100,9 @@ impl CutoverExecutor for RealCutoverExecutor {
             let regressions = crate::health::regressions(&baseline, &current);
             if regressions.is_empty() {
                 return Ok(format!(
-                    "Back to how it was before: {} of {} URL(s) answering, MariaDB {}",
+                    "Back to how it was before: {} of {} answering, MariaDB {}",
                     current.responding_urls(),
-                    current.http.len(),
+                    crate::plural(current.http.len(), "URL"),
                     if current.db.responding {
                         "responding"
                     } else {

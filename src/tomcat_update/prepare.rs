@@ -1218,8 +1218,8 @@ fn build(
     if let Some(c) = &configtest {
         if !c.warnings.is_empty() {
             warnings.push(format!(
-                "configtest printed {} warning(s); they're listed in the review.",
-                c.warnings.len()
+                "configtest printed {}; see the review for details.",
+                crate::plural(c.warnings.len(), "warning")
             ));
         }
     }

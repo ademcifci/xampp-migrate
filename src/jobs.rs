@@ -446,7 +446,8 @@ pub fn require_robocopy_integrity(result: &RobocopyResult, what: &str) -> Result
     };
     if failed > 0 {
         return Err(MigrateError::GateBlocked(format!(
-            "{what}: robocopy reported {failed} failed file(s); see {}",
+            "{what}: robocopy failed to copy {}; see {}",
+            crate::plural(failed as usize, "file"),
             result.log_path.display()
         )));
     }

@@ -140,10 +140,12 @@ impl ConfigDifferences {
             )
         };
         format!(
-            "{} carried over; {lost} setting(s) only in the current install, {changed} changed, \
-             {added} new default(s); {} file(s) under apache/conf not carried over{content}",
+            "{} carried over; {} only in the current install, {changed} changed, \
+             {}; {} under apache/conf not carried over{content}",
             self.carried_over.join(", "),
-            self.files_only_in_current.len()
+            crate::plural(lost, "setting"),
+            crate::plural(added, "new default"),
+            crate::plural(self.files_only_in_current.len(), "file")
         )
     }
 }

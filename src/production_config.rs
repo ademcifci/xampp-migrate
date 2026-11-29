@@ -64,8 +64,8 @@ pub fn write_production_configs(
         "configs_written",
         "production_config",
         &format!(
-            "{} file(s) written to preview {} for production {}: {}",
-            written.len(),
+            "{} written to preview {} for production {}: {}",
+            crate::plural(written.len(), "file"),
             preview_root.display(),
             production_root.display(),
             written.join(", ")

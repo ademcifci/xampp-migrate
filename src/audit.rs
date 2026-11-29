@@ -192,8 +192,8 @@ pub fn run_audit_with_password(
             severity: FindingSeverity::Info,
             area: "database".into(),
             message: format!(
-                "{} user database(s) visible via SHOW DATABASES",
-                install.detected_databases.len()
+                "{} visible via SHOW DATABASES",
+                crate::plural(install.detected_databases.len(), "user database")
             ),
         });
     }
@@ -203,8 +203,8 @@ pub fn run_audit_with_password(
         severity: FindingSeverity::Info,
         area: "wordpress".into(),
         message: format!(
-            "{} WordPress site(s) with wp-config.php under htdocs",
-            wp.len()
+            "{} with wp-config.php under htdocs",
+            crate::plural(wp.len(), "WordPress site")
         ),
     });
 

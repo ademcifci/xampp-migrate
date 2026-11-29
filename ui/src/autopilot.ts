@@ -199,7 +199,7 @@ const SUMMARY_TASKS: { task: string; label: string }[] = [
 const PROMOTE_TASK = "promote_tree";
 /** Progress message the backend sends when it starts rolling back
  *  (autopilot::ROLLBACK_TITLE). */
-const ROLLBACK_PROGRESS = "Put your old XAMPP back";
+const ROLLBACK_PROGRESS = "Restore previous XAMPP";
 
 const APP_TITLE = "XAMPP Toolbox";
 const TEST_SITE_BASE = "http://127.0.0.1:8080/";
@@ -1570,12 +1570,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     }
     const typed = field("ap-recover-path").value;
     const ok = await ask(
-      "Put your old XAMPP back? Apache and MariaDB are stopped, the new version is moved aside, and " +
+      "Restore previous XAMPP? Apache and MariaDB are stopped, the new version is moved aside, and " +
         "your old install is restored and started. Its databases and htdocs are as they were before " +
         "the upgrade: anything your sites saved on the new version isn't brought back, but it's kept " +
         "in the moved-aside folder. If the upgrade never got as far as moving it, Apache and MariaDB " +
         "are just started again.",
-      { title: "Put your old XAMPP back?", kind: "warning", okLabel: "Put it back", cancelLabel: "Cancel" },
+      { title: "Restore previous XAMPP?", kind: "warning", okLabel: "Restore", cancelLabel: "Cancel" },
     );
     if (!ok) return;
     if (!setBusy(true, "Putting your old XAMPP back…", false)) return;
@@ -1863,7 +1863,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     if (offerRecover) {
       $("ap-recover-path-expected").textContent = i.production_root;
       button("ap-recover-go").textContent =
-        c?.state === "interrupted" ? "Recover" : "Put my old XAMPP back";
+        c?.state === "interrupted" ? "Recover" : "Restore previous XAMPP";
       showAdminOrForm("ap-recover-admin", "ap-recover-form").catch((e) =>
         showError(`Could not show recovery confirmation: ${String(e)}`),
       );

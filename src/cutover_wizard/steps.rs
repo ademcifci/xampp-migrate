@@ -464,9 +464,9 @@ fn run_review_service_registrations_step(
             save_session(session)?;
         } else {
             return Err(MigrateError::GateBlocked(format!(
-                "{} service registration(s) reference the production path (expected 2); review them \
-                 and confirm which are expected before continuing"
-                , found.len()
+                "{} referencing the production path (expected 2); review them \
+                 and confirm which are expected before continuing",
+                crate::plural(found.len(), "service registration")
             )));
         }
     }
@@ -482,14 +482,20 @@ fn run_review_service_registrations_step(
         .collect();
     let summary = if unmarked.is_empty() {
         format!(
-            "Confirmed {} service registration(s): {}",
-            session.confirmed_service_registrations.len(),
+            "Confirmed {}: {}",
+            crate::plural(
+                session.confirmed_service_registrations.len(),
+                "service registration"
+            ),
             session.confirmed_service_registrations.join(", ")
         )
     } else {
         format!(
-            "Confirmed {} service registration(s): {}; NOT confirmed (unexpected): {}",
-            session.confirmed_service_registrations.len(),
+            "Confirmed {}: {}; NOT confirmed (unexpected): {}",
+            crate::plural(
+                session.confirmed_service_registrations.len(),
+                "service registration"
+            ),
             session.confirmed_service_registrations.join(", "),
             unmarked.join(", ")
         )
@@ -531,8 +537,8 @@ fn run_backup_services_step(session: &CutoverWizardSession) -> Result<StepRunRep
         step: WizardStepId::BackupServices,
         skipped: false,
         summary: format!(
-            "Backed up {} service(s) under work root",
-            report.services.len()
+            "Backed up {} under work root",
+            crate::plural(report.services.len(), "service")
         ),
         dry_run: false,
         report_path: Some(report.backup_dir),
@@ -686,8 +692,9 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         (false, _) => String::new(),
         (true, 0) => " The new version's XAMPP dashboard (htdocs\\dashboard) replaces the current one.".to_string(),
         (true, n) => format!(
-            " The new version's XAMPP dashboard (htdocs\\dashboard) replaces the current one; {n} file(s) only \
+            " The new version's XAMPP dashboard (htdocs\\dashboard) replaces the current one; {} only \
              the current dashboard has are not carried (listed in {}; they stay in the backup and the rollback folder).",
+            crate::plural(n, "file"),
             manifest_path.display()
         ),
     };
@@ -742,8 +749,8 @@ pub fn refresh_config_differences(
         "config_differences_refreshed",
         "cutover_wizard",
         &format!(
-            "{} item(s) won't carry over ({} of your own files, {} replaced, {} review-only); preview {}",
-            differences.not_carried_over_count(),
+            "{} won't carry over ({} of your own files, {} replaced, {} review-only); preview {}",
+            crate::plural(differences.not_carried_over_count(), "item"),
             differences.content_only_in_current.len() + differences.files_only_in_current.len(),
             differences.files_differing.len(),
             differences.files_differing_for_review.len(),
@@ -855,9 +862,9 @@ fn run_review_config_differences(session: &CutoverWizardSession) -> Result<StepR
         step: WizardStepId::ReviewConfigDifferences,
         skipped: false,
         summary: format!(
-            "Reviewed: {}. {} item(s) from the current install will not be carried over",
+            "Reviewed: {}. {} from the current install will not be carried over",
             differences.summary(),
-            differences.not_carried_over_count()
+            crate::plural(differences.not_carried_over_count() as usize, "item")
         ),
         dry_run: false,
         report_path: Some(path),
@@ -1012,8 +1019,8 @@ fn run_capture_health_baseline(
     crate::cutover_wizard::save_session(session)?;
     let ok = snapshot.responding_urls();
     let mut summary = format!(
-        "Baseline: {ok} of {} URL(s) answering 2xx/3xx; MariaDB {}",
-        snapshot.http.len(),
+        "Baseline: {ok} of {} answering 2xx/3xx; MariaDB {}",
+        crate::plural(snapshot.http.len(), "URL"),
         if snapshot.db.responding {
             "responding"
         } else {
@@ -1132,8 +1139,8 @@ fn run_health_check(
         return Err(MigrateError::HealthCheckFailed {
             http_only,
             message: crate::failure_logs::append(&format!(
-                "post-cutover health check found {} regression(s): {}. Review {} and consider Rollback production",
-                regressions.len(), regressions.join("; "), path.display()
+                "post-cutover health check found {}: {}. Review {} and consider Rollback production",
+                crate::plural(regressions.len(), "regression"), regressions.join("; "), path.display()
             ), &session.production_root, &[crate::failure_logs::Server::Apache, crate::failure_logs::Server::Php, crate::failure_logs::Server::MariaDb]),
         });
     }
@@ -1165,9 +1172,9 @@ fn run_health_check(
         step: WizardStepId::HealthCheck,
         skipped: false,
         summary: format!(
-            "No regressions: {} of {} URL(s) answering without a PHP error, MariaDB {}{certificate_note}",
+            "No regressions: {} of {} answering without a PHP error, MariaDB {}{certificate_note}",
             current.responding_urls(),
-            current.http.len(),
+            crate::plural(current.http.len(), "URL"),
             if current.db.responding {
                 "responding"
             } else {
@@ -1497,11 +1504,15 @@ fn run_promote_tree(
                 .collect();
             let more = nested_missing.len().saturating_sub(8);
             return Err(MigrateError::GateBlocked(format!(
-                "promotion preview is missing or out of date for {} file(s) under htdocs (e.g. {}{}); \
+                "promotion preview is missing or out of date for {} under htdocs (e.g. {}{}); \
                  re-run Assembly preview after the latest htdocs resync",
-                nested_missing.len(),
+                crate::plural(nested_missing.len(), "file"),
                 sample.join(", "),
-                if more > 0 { format!("; and {more} more") } else { String::new() }
+                if more > 0 {
+                    format!("; and {more} more")
+                } else {
+                    String::new()
+                }
             )));
         }
     }
@@ -1689,8 +1700,8 @@ fn promote_after_rename(
     // incomplete, so it's rolled back like any other failed copy.
     if !htdocs_links.is_empty() {
         crate::jobs::report_progress(&format!(
-            "Making {} htdocs link(s) again in the new install",
-            htdocs_links.len()
+            "Making {} again in the new install",
+            crate::plural(htdocs_links.len(), "htdocs link")
         ));
         crate::htdocs_links::recreate(&prod.join("htdocs"), htdocs_links).map_err(|e| {
             incomplete_error(session, "making the htdocs links again", e.to_string())
@@ -1729,7 +1740,7 @@ fn promote_after_rename(
             if htdocs_links.is_empty() {
                 String::new()
             } else {
-                format!("; {} htdocs link(s) made again", htdocs_links.len())
+                format!("; {} made again", crate::plural(htdocs_links.len(), "htdocs link"))
             }
         ) + &mailpit_note.map(|n| format!(". {n}")).unwrap_or_default(),
         dry_run: false,
@@ -4180,7 +4191,7 @@ mod tests {
         assert!(
             report
                 .summary
-                .contains("2 item(s) from the current install will not be carried over"),
+                .contains("2 items from the current install will not be carried over"),
             "{}",
             report.summary
         );

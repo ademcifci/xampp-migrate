@@ -163,7 +163,7 @@ pub fn run_rehearsal(opts: RehearseOptions) -> Result<RehearsalReport> {
                 checks.push(check(
                     "Windows services",
                     CheckStatus::Review,
-                    format!("{count} service(s) reference production path"),
+                    format!("{} referencing production path", crate::plural(count, "service")),
                 ));
             }
             Err(e) => checks.push(check(

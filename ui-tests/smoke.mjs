@@ -700,7 +700,7 @@ async function testBackupPartialFailureSurfacing(browser) {
             // otherwise resolves with failed_exports in the payload.
             if (!state.allowPartial) {
               throw new Error(
-                "2 database export(s) failed — see database-failures.json in D:\\xampp-toolbox-work\\backups\\20260101-000000",
+                "2 database exports failed — see database-failures.json in D:\\xampp-toolbox-work\\backups\\20260101-000000",
               );
             }
             return {
@@ -739,7 +739,7 @@ async function testBackupPartialFailureSurfacing(browser) {
         ((await page.textContent("#results-region")) ?? "").includes("HOW-TO-RESTORE.txt"),
       );
     } else {
-      check(`${label}: failure surfaced in output, not silently swallowed`, outputText.includes("database export(s) failed"));
+      check(`${label}: failure surfaced in output, not silently swallowed`, outputText.includes("database exports failed"));
     }
 
     await page.close();
@@ -966,7 +966,7 @@ async function autopilotMock(cmd, args, state) {
     finalized_at: null,
     old_install_deleted: false,
   });
-  const backToNormal = "Back to how it was before: 3 of 3 URL(s) answering, MariaDB responding";
+  const backToNormal = "Back to how it was before: 3 of 3 URLs answering, MariaDB responding";
   if (!state.cutover && state.launchCutover) {
     state.cutover = makeCutover(...state.launchCutover);
   }
@@ -1106,20 +1106,20 @@ async function autopilotMock(cmd, args, state) {
       }
       if (outcome === "rolled_back") {
         state.cutover = makeCutover("rolled_back", "ddddddddfp", {
-          messages: { health_check: "post-cutover health check found 1 regression(s): http://localhost/shop/ 200 -> 500" },
+          messages: { health_check: "post-cutover health check found 1 regression: http://localhost/shop/ 200 -> 500" },
           ponr: true,
           rollback: { automatic: true, status: "done", message: "Restored production from rollback", health: backToNormal, displaced: "D:\\xampp-displaced-promoted-1a2b" },
         });
         state.currentRun = prepared();
-        throw new Error("post-cutover health check found 1 regression(s)");
+        throw new Error("post-cutover health check found 1 regression");
       }
       if (outcome === "site_regressions") {
         state.cutover = makeCutover("site_regressions", "ddddddddfp", {
-          messages: { health_check: "post-cutover health check found 1 regression(s): http://localhost/shop/ 200 -> 500" },
+          messages: { health_check: "post-cutover health check found 1 regression: http://localhost/shop/ 200 -> 500" },
           ponr: true,
         });
         state.currentRun = prepared();
-        throw new Error("post-cutover health check found 1 regression(s)");
+        throw new Error("post-cutover health check found 1 regression");
       }
       if (outcome === "needs_rollback") {
         state.cutover = makeCutover("needs_rollback", "ddddddfppp", {
@@ -1130,7 +1130,7 @@ async function autopilotMock(cmd, args, state) {
         throw new Error("httpd -t failed: syntax error");
       }
       state.cutover = makeCutover("completed", "dddddddddd", {
-        messages: { health_check: "No regressions: 3 of 3 URL(s) answering, MariaDB responding" },
+        messages: { health_check: "No regressions: 3 of 3 URLs answering, MariaDB responding" },
         ponr: true,
       });
       state.currentRun = prepared();
@@ -1456,12 +1456,12 @@ async function testAutopilotCancelAndResume(browser) {
 async function testAutopilotResumeOnLaunch(browser) {
   console.log("Automatic upgrade: an existing run opens on launch");
   const page = await openAutopilotPage(browser, {
-    launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "2 database export(s) failed" }],
+    launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "2 database exports failed" }],
   });
 
   check("mode chooser skipped", await page.isHidden("#mode-app"));
   check("resume page shown", (await apTitle(page)) === "Resume the upgrade");
-  check("resume explains where it stopped", (await page.textContent("#ap-resume-text")).includes("stopped at “Export databases to SQL”: 2 database export(s) failed"));
+  check("resume explains where it stopped", (await page.textContent("#ap-resume-text")).includes("stopped at “Export databases to SQL”: 2 database exports failed"));
 
   await page.fill("#ap-resume-password", "secret");
   await page.click("#ap-resume");
@@ -1482,7 +1482,7 @@ const failedExports = {
   excluded: [],
 };
 const stoppedOnExports = {
-  launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "3 database export(s) failed" }],
+  launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "3 database exports failed" }],
   failedExports,
 };
 
@@ -1693,7 +1693,7 @@ async function testCrashedTablesAndPlainWords(browser) {
 async function testCopiedRunOnLaunch(browser) {
   console.log("Automatic upgrade: a run copied from another work folder isn't offered for Resume");
   const launch = {
-    launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "2 database export(s) failed" }],
+    launchRun: ["failed", ["done", "done", "failed", "pending", "pending"], { backup_databases: "2 database exports failed" }],
     movedFrom: "D:\\xampp-toolbox-work",
   };
   let page = await openAutopilotPage(browser, launch);
@@ -2133,7 +2133,7 @@ async function testAutoRollbackAndRecovery(browser) {
   await page.waitForTimeout(400);
   check("unticked auto-rollback is sent", (await mockState(page)).upgradeArgs?.autoRollback === false);
   check("recovery form offered", await page.isVisible("#ap-recover-form"));
-  check("recovery button names the action", (await page.textContent("#ap-recover-go")) === "Put my old XAMPP back");
+  check("recovery button names the action", (await page.textContent("#ap-recover-go")) === "Restore previous XAMPP");
   await page.click("#ap-recover-go");
   await page.waitForTimeout(200);
   check("recovery needs the typed folder", await page.isVisible("#ap-recover-path-error"));
@@ -2615,10 +2615,10 @@ async function testOtherComponents(browser) {
       case "extra_components_turn_off":
         if (state.refuse) throw "Apache Tomcat is running from the XAMPP Control Panel (java.exe). Stop it there first, then turn it off; XAMPP Toolbox doesn't end programs it didn't start.";
         state.journal = "off";
-        return { id: "tomcat", name: "Apache Tomcat", changed: true, message: "Apache Tomcat is turned off: 1 service(s) stopped and disabled. Nothing was deleted.", state: "off" };
+        return { id: "tomcat", name: "Apache Tomcat", changed: true, message: "Apache Tomcat is turned off: 1 service stopped and disabled. Nothing was deleted.", state: "off" };
       case "extra_components_turn_on":
         state.journal = "on";
-        return { id: "tomcat", name: "Apache Tomcat", changed: true, message: "Apache Tomcat is turned back on: 1 service(s) restored.", state: "on" };
+        return { id: "tomcat", name: "Apache Tomcat", changed: true, message: "Apache Tomcat is turned back on: 1 service restored.", state: "on" };
       default: return null;
     }
   };
@@ -2980,8 +2980,8 @@ async function tomcatSwitchMock(cmd, args, state) {
         component: { id: "tomcat", name: "Apache Tomcat", folder: "tomcat", version: state.step === "switched" ? "9.0.124" : "8.5.96", status: "end_of_life", note: "x" },
         services: state.noService ? [] : [{ name: "Tomcat9", start_type: "automatic", running: true }],
         control_panel_processes: [], autostart: "1", power_journal_state: null, support_warning: null,
-        turn_off_blocked: state.step && state.step !== "rolled_back" ? "An update to Tomcat is still open (" + state.step + "). Finish it first, with Finish or Put my old Tomcat back, then turn it off." : null,
-        turn_on_blocked: state.step && state.step !== "rolled_back" ? "An update to Tomcat is still open (" + state.step + "). Finish it first, with Finish or Put my old Tomcat back, then turn it back on." : null,
+        turn_off_blocked: state.step && state.step !== "rolled_back" ? "An update to Tomcat is still open (" + state.step + "). Finish it first, with Finish or Restore previous Tomcat, then turn it off." : null,
+        turn_on_blocked: state.step && state.step !== "rolled_back" ? "An update to Tomcat is still open (" + state.step + "). Finish it first, with Finish or Restore previous Tomcat, then turn it back on." : null,
       }];
     case "tomcat_check": {
       const java = { path: "C:\\Java\\jdk-17", version: "17.0.9", feature: 17, read_from: "release file" };
@@ -3140,7 +3140,7 @@ async function testTomcatSwitch(browser) {
   const fin = await page.textContent("#tomcat-finish");
   check("Finished says where the old Tomcat is kept", fin.includes("Your old Tomcat is kept inD:\\xampp\\tomcat-previous-8.5.96"));
   check("Finished lists changes outside the folder", fin.includes("xampp-control.ini: the Tomcat entries point at Tomcat9") && fin.includes("Tomcat8 service replaced by Tomcat9"));
-  check("Finished offers Put my old Tomcat back and Finish", await page.isVisible("#tomcat-rollback-run") && await page.isVisible("#tomcat-finalize"));
+  check("Finished offers Restore previous Tomcat and Finish", await page.isVisible("#tomcat-rollback-run") && await page.isVisible("#tomcat-finalize"));
   check("Download and Prepare are gone while an update is open", (await page.$("#tomcat-download")) === null);
   check("keep the old Tomcat is the default", await page.isChecked("#tomcat-finalize-keep") && !(await page.isChecked("#tomcat-finalize-delete")));
   check("the typed folder is not asked for when keeping", await page.isHidden("#tomcat-finalize-typed") && await page.isEnabled("#tomcat-finalize"));
@@ -3174,7 +3174,7 @@ async function testTomcatSwitch(browser) {
   // Rolling back from a finished switch.
   page = await newPage({ step: "switched", holdRollback: true });
   await page.waitForSelector("#tomcat-rollback-run");
-  check("Put my old Tomcat back is disabled until the folder is typed", await page.isDisabled("#tomcat-rollback-run"));
+  check("Restore previous Tomcat is disabled until the folder is typed", await page.isDisabled("#tomcat-rollback-run"));
   await page.fill("#tomcat-rollback-confirm", "D:\\xampp");
   await page.click("#tomcat-rollback-run");
   await page.waitForFunction(() => window.__mockState.rollbackArgs);
@@ -3253,7 +3253,7 @@ async function testTomcatSwitch(browser) {
   await page.waitForSelector("#other-off-tomcat", { state: "attached" });
   await openComponentTask(page, "#other-confirm-tomcat"); await page.fill("#other-confirm-tomcat", "D:\\xampp");
   check("Turn off and Turn back on are unavailable while an update is open", (await page.isDisabled("#other-off-tomcat")) && (await page.isDisabled("#other-on-tomcat")));
-  check("Turn off is described by the open-update sentence", (await page.getAttribute("#other-off-tomcat", "aria-describedby")).includes("other-off-blocked-tomcat") && (await page.textContent("#other-off-blocked-tomcat")).includes("An update to Tomcat is still open (switched). Finish it first, with Finish or Put my old Tomcat back, then turn it off."));
+  check("Turn off is described by the open-update sentence", (await page.getAttribute("#other-off-tomcat", "aria-describedby")).includes("other-off-blocked-tomcat") && (await page.textContent("#other-off-blocked-tomcat")).includes("An update to Tomcat is still open (switched). Finish it first, with Finish or Restore previous Tomcat, then turn it off."));
   await page.close();
 
   page = await newPage({ savedReview: "drift" });
@@ -4781,9 +4781,8 @@ async function testPhpUpdateFlow(browser) {
     (await page.textContent("#php-version-list")).includes("End of life since 31 Dec 2025 · can't be chosen"));
   check("current line, download state and size read as short facts",
     (await page.textContent("#php-version-list")).includes("Your current release line · not downloaded yet · 33.9 MB") && (await page.textContent("#php-version-list")).includes("A different release line · not downloaded yet · 33.9 MB"));
-  check("radio hint tied to its radio",
-    (await page.getAttribute("#php-version-list input[value='8.2.35-1']", "aria-describedby")) ===
-      (await page.$eval("#php-version-list input[value='8.2.35-1'] + label", (l) => l.htmlFor)) + "-hint");
+  check("radio description is inside its label",
+    (await page.$eval("#php-version-list input[value='8.2.35-1'] + label", (l) => l.textContent)).includes("Your current release line"));
   check("no line warning on the current line", await page.isHidden("#php-line-warning"));
   await openComponentTask(page, "#php-version-list input[value='8.4.27-1']"); await page.check("#php-version-list input[value='8.4.27-1']");
   check("line warning on another line", await page.isVisible("#php-line-warning"));

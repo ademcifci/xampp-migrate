@@ -602,7 +602,7 @@ export function initTomcatSwitch(ctx: TomcatSwitchContext): TomcatSwitchUi {
     if (canRollBack) {
       const rb = el("div", { id: "tomcat-rollback-section" });
       rb.append(
-        el("h5", { text: "Put my old Tomcat back" }),
+        el("h5", { text: "Restore previous Tomcat" }),
         el("p", {
           text: switched
             ? `Until you finish, you can go back to Tomcat ${j.from_version}. Tomcat is stopped for a short while.`
@@ -611,7 +611,7 @@ export function initTomcatSwitch(ctx: TomcatSwitchContext): TomcatSwitchUi {
         adminBlock("tomcat-rollback", ctx, "Rolling back"),
       );
       const typed = typedFolder("tomcat-rollback", j.xampp_root, "put the old Tomcat back", () => sync());
-      const run = el("button", { id: "tomcat-rollback-run", className: needsRollback ? "primary-action" : "secondary", text: "Put my old Tomcat back" });
+      const run = el("button", { id: "tomcat-rollback-run", className: needsRollback ? "primary-action" : "secondary", text: "Restore previous Tomcat" });
       run.type = "button";
       run.setAttribute("aria-describedby", typed.hint.id);
       rb.append(typed.row, el("div", { className: "action-row" }, run));
@@ -625,7 +625,7 @@ export function initTomcatSwitch(ctx: TomcatSwitchContext): TomcatSwitchUi {
         if (run.disabled) return;
         const ok = await ask(
           `Put Tomcat ${j.from_version} back? Tomcat is stopped for a short while.`,
-          { title: "Put my old Tomcat back?", kind: "warning", okLabel: "Put it back", cancelLabel: "Cancel" },
+          { title: "Restore previous Tomcat?", kind: "warning", okLabel: "Restore", cancelLabel: "Cancel" },
         );
         if (!ok) return;
         const typedPath = typed.input.value;

@@ -211,7 +211,7 @@ fn automatic_mode_refuses_files_whose_production_copy_would_be_replaced() {
         .to_string();
     assert!(
         error.contains("sendmail/sendmail.ini")
-            && error.contains("need a decision")
+            && error.contains("decision is needed")
             && error.contains("Nothing was stopped"),
         "{error}"
     );
@@ -296,7 +296,7 @@ fn automatic_mode_refuses_an_extra_apache_conf_only_production_has() {
         .to_string();
     assert!(
         error.contains("httpd-mysites.conf")
-            && error.contains("need a decision")
+            && error.contains("decision is needed")
             && error.contains("Nothing was stopped"),
         "{error}"
     );
@@ -320,7 +320,7 @@ fn automatic_mode_refuses_settings_in_production_php_ini_the_new_install_would_d
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("need a decision")
+        error.contains("decision is needed")
             && error.contains("Enable PHP extension intl")
             && error.contains("Nothing was stopped"),
         "{error}"
@@ -345,7 +345,7 @@ fn automatic_mode_refuses_data_format_settings_the_new_my_ini_would_change() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("innodb_page_size") && error.contains("need a decision"),
+        error.contains("innodb_page_size") && error.contains("decision is needed"),
         "{error}"
     );
     // Once every item is decided (here: left alone), the my.ini data-format
@@ -430,7 +430,7 @@ extension=intl
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("2 item(s)") && error.contains("need a decision"),
+        error.contains("2 items") && error.contains("decision is needed"),
         "{error}"
     );
     leave_everything(&f);

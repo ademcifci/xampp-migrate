@@ -1384,8 +1384,8 @@ pub fn assemble(work_root: &Path, production: &Path, preview: &Path) -> Result<A
         "carry_forward_applied",
         "cutover_wizard",
         &format!(
-            "{} candidate(s); carried {}, skipped {}",
-            planned.len(),
+            "{}; carried {}, skipped {}",
+            crate::plural(planned.len(), "candidate"),
             report.carried.len(),
             report.skipped.len()
         ),

@@ -129,6 +129,21 @@ pub use path_defaults::{
     default_config_target_root, default_rollback_root, resolve_rollback_root, suggest_rollback_root,
 };
 
+/// "1 site" / "3 sites": a count with its noun, for user-facing messages.
+pub fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod plural_tests {
+    #[test]
+    fn counts_and_pluralises() {
+        assert_eq!(super::plural(0, "site"), "0 sites");
+        assert_eq!(super::plural(1, "site"), "1 site");
+        assert_eq!(super::plural(2, "site"), "2 sites");
+    }
+}
+
 #[cfg(test)]
 mod default_work_root_tests {
     use super::default_work_root_from;

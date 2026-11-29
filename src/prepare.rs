@@ -188,7 +188,8 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
             let failed = manifest.databases.iter().filter(|d| !d.success).count();
             if failed > 0 {
                 warnings.push(format!(
-                    "{failed} database export failure(s) in backup; no automatic DB migration."
+                    "{} in backup; no automatic DB migration.",
+                    crate::plural(failed, "database export failure")
                 ));
             }
         }
@@ -205,8 +206,8 @@ pub fn run_prepare(opts: PrepareOptions) -> Result<PrepareReport> {
 
     if !absolute_path_hits.is_empty() {
         warnings.push(format!(
-            "{} staged config line(s) reference xampp paths; review before cutover.",
-            absolute_path_hits.len()
+            "Staged config references xampp paths on {}; review before cutover.",
+            crate::plural(absolute_path_hits.len(), "line")
         ));
     }
 

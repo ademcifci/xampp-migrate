@@ -526,7 +526,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     choices.forEach((c, i) => {
       const id = `php-version-${i}`;
       const row = document.createElement("div");
-      row.className = "checkbox-row";
+      row.className = "radio-row";
       const input = document.createElement("input");
       input.type = "radio";
       input.name = "php-version";
@@ -534,20 +534,23 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       input.value = c.version;
       input.disabled = !!unavailable(c);
       input.checked = c.version === selected;
-      input.setAttribute("aria-describedby", `${id}-hint`);
       input.addEventListener("change", () => {
         selected = c.version;
         renderLineWarning();
       });
       const label = document.createElement("label");
       label.htmlFor = id;
-      label.textContent = `PHP ${c.version}`;
+      const title = document.createElement("span");
+      title.className = "choice-title";
+      const name = document.createElement("strong");
+      name.textContent = `PHP ${c.version}`;
+      title.append(name);
+      const meta = document.createElement("span");
+      meta.className = "choice-meta";
+      meta.textContent = describeChoice(c);
+      label.append(title, meta);
       row.append(input, label);
-      const hint = document.createElement("p");
-      hint.id = `${id}-hint`;
-      hint.className = "field-hint checkbox-hint";
-      hint.textContent = describeChoice(c);
-      list.append(row, hint);
+      list.append(row);
     });
     renderLineWarning();
   }
@@ -714,7 +717,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
               : `${d.name}: Apache doesn't have it; the new PHP needs it`,
           ),
           "Apache doesn't look in PHP's folder for these, and its own copies are older or missing. The switch " +
-            "adds LoadFile lines for them to httpd-xampp.conf, and putting the old PHP back removes them.",
+            "adds LoadFile lines for them to httpd-xampp.conf, and restoring the previous PHP removes them.",
           true,
         ),
       );
@@ -1031,7 +1034,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     }
     const ok = await ask(
       `Put PHP ${j.from_version} back? Apache will be stopped for a short while.`,
-      { title: "Put my old PHP back?", kind: "warning", okLabel: "Put it back", cancelLabel: "Cancel" },
+      { title: "Restore previous PHP?", kind: "warning", okLabel: "Restore", cancelLabel: "Cancel" },
     );
     if (!ok) return;
     if (!setBusy(true, `Putting PHP ${j.from_version} back…`, false)) return;
@@ -1042,7 +1045,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       lastSwitch = null;
     } catch (e) {
       setBusy(false);
-      showError(`Couldn't put the old PHP back: ${String(e)}`);
+      showError(`Couldn't restore the previous PHP: ${String(e)}`);
       return;
     }
     setBusy(false);

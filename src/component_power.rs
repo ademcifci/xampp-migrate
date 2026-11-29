@@ -654,7 +654,7 @@ pub fn update_block(root: &Path, work: &Path, id: &str, turning_off: bool) -> Op
     match open_update(root, work, id) {
         Ok(None) => None,
         Ok(Some(state)) => Some(format!(
-            "An update to {name} is still open ({state}). Finish it first, with Finish or Put my old {name} back, then turn it {}.",
+            "An update to {name} is still open ({state}). Finish it first, with Finish or Restore previous {name}, then turn it {}.",
             if turning_off { "off" } else { "back on" }
         )),
         Err(e) => Some(format!(
@@ -784,9 +784,9 @@ pub fn turn_off_with(root: &Path, work: &Path, id: &str, ctx: &Context) -> Resul
         name: spec.name.into(),
         changed: true,
         message: format!(
-            "{} is turned off: {} service(s) stopped and disabled{}. Nothing was deleted.",
+            "{} is turned off: {} stopped and disabled{}. Nothing was deleted.",
             spec.name,
-            journal.services.len(),
+            crate::plural(journal.services.len(), "service"),
             if autostart_changed {
                 ", and it no longer starts with the XAMPP Control Panel"
             } else {
@@ -847,9 +847,9 @@ pub fn turn_on_with(root: &Path, work: &Path, id: &str, ctx: &Context) -> Result
         name: spec.name.into(),
         changed: true,
         message: format!(
-            "{} is turned back on: {} service(s) restored{}.",
+            "{} is turned back on: {} restored{}.",
             spec.name,
-            journal.services.len(),
+            crate::plural(journal.services.len(), "service"),
             if autostart_changed {
                 ", and it starts with the XAMPP Control Panel again"
             } else {
@@ -1229,7 +1229,7 @@ mod tests {
                 .to_string();
             assert!(
                 error.contains(&format!(
-                    "An update to Tomcat is still open ({step}). Finish it first, with Finish or Put my old Tomcat back, then turn it off."
+                    "An update to Tomcat is still open ({step}). Finish it first, with Finish or Restore previous Tomcat, then turn it off."
                 )),
                 "{error}"
             );

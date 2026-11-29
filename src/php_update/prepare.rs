@@ -561,7 +561,8 @@ fn carry_over(old_php: &Path, new_php: &Path) -> Result<(Vec<String>, Vec<String
             let added = fill_missing(&old_php.join(name), &new_php.join(name))?;
             if added > 0 {
                 carry.push(format!(
-                    "{name} ({added} file(s) the new build doesn't have)"
+                    "{name} ({} the new build doesn't have)",
+                    crate::plural(added as usize, "file")
                 ));
             }
         }
@@ -2441,7 +2442,7 @@ session.save_path = "\xampp\tmp"
         );
         assert!(new.join("pear").is_dir());
         assert!(
-            carried.iter().any(|c| c.starts_with("extras (2 file(s)")),
+            carried.iter().any(|c| c.starts_with("extras (2 files")),
             "{carried:?}"
         );
         let _ = std::fs::remove_dir_all(&root);

@@ -243,7 +243,7 @@ pub fn rollout_readiness(
     // nothing to check yet.
     if site_filter.is_none() && catalog.sites.is_empty() {
         return Err(MigrateError::Other(
-            "rollout catalog is empty — run `wordpress init-catalog`, then add site(s) to \
+            "rollout catalog is empty — run `wordpress init-catalog`, then add sites to \
              wordpress-rollout-catalog.json before checking readiness"
                 .into(),
         ));

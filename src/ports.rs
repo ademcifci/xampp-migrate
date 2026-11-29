@@ -162,7 +162,7 @@ pub fn reserved_ports_message(found: &[(u16, (u16, u16))]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "Windows has reserved port(s) {list}, usually for Hyper-V, WSL or Docker, so no program can \
+        "Windows has reserved these ports: {list}, usually for Hyper-V, WSL or Docker, so no program can \
          use them and netstat shows nothing to stop. {WINNAT_ADVICE}"
     )
 }

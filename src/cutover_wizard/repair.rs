@@ -759,10 +759,10 @@ pub(crate) fn run_handle_corrupt_databases_step(
         .collect();
     if staged.is_empty() {
         return Err(MigrateError::GateBlocked(format!(
-            "{} database(s) failed backup verification with a repair-eligible signature ({}); \
+            "{} failed backup verification with a repair-eligible signature ({}); \
              stage rebuild/repair/exclude/leave-failing for each (cutover_wizard_stage_corrupt_db_actions) \
              before running this step",
-            candidates.len(),
+            crate::plural(candidates.len(), "database"),
             candidate_names.join(", ")
         )));
     }
@@ -795,8 +795,8 @@ pub(crate) fn run_handle_corrupt_databases_step(
             step: WizardStepId::HandleCorruptDatabases,
             skipped: false,
             summary: format!(
-                "Dry run: would act on {} staged database(s) (no changes made)",
-                staged.len()
+                "Dry run: would act on {} (no changes made)",
+                crate::plural(staged.len(), "staged database")
             ),
             dry_run: true,
             report_path: None,

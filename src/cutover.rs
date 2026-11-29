@@ -516,8 +516,8 @@ pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<Cutov
         // A listing that failed isn't "0 registrations".
         let detail = match list_services_via_sc() {
             Ok(services) => format!(
-                "{} registration(s) reference production path",
-                crate::services::registrations_under_root(&services, &opts.production_root).len()
+                "{} referencing production path",
+                crate::plural(crate::services::registrations_under_root(&services, &opts.production_root).len(), "registration")
             ),
             Err(e) => format!(
                 "Windows services couldn't be listed ({e}); check which services use the production path by hand"
@@ -575,8 +575,8 @@ pub fn execute_cutover(opts: &CutoverOptions, approve: bool) -> Result<()> {
     let gates = run_gates(opts)?;
     if gates.decision == DECISION_NO_GO {
         return Err(MigrateError::GateBlocked(format!(
-            "{} blocker(s); see {}",
-            gates.blockers,
+            "{}; see {}",
+            crate::plural(gates.blockers as usize, "blocker"),
             gates.report_path.display()
         )));
     }

@@ -1429,8 +1429,8 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             let failed = manifest.databases.iter().filter(|d| !d.success).count();
             if failed > 0 {
                 eprintln!(
-                    "{} database export(s) failed — see database-failures.json",
-                    failed
+                    "{} failed — see database-failures.json",
+                    xampp_toolbox::plural(failed, "database export")
                 );
                 if !allow_partial {
                     eprintln!(
@@ -1589,7 +1589,11 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                         pw.as_deref(),
                         allow_partial_backup,
                     )?;
-                    println!("Imported {} database(s): {}", names.len(), names.join(", "));
+                    println!(
+                        "Imported {}: {}",
+                        xampp_toolbox::plural(names.len(), "database"),
+                        names.join(", ")
+                    );
                 }
                 TestCommands::ApacheSmoke { staged_version } => {
                     let r = apache_smoke_test(&work_root, &staged_version)?;
@@ -1619,7 +1623,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 };
                 let report = scan_wordpress_sites(&htdocs, &work_root, &blocked)?;
                 println!("WordPress scan: {}", report.report_path.display());
-                println!("{} site(s) found", report.sites.len());
+                println!(
+                    "{} found",
+                    xampp_toolbox::plural(report.sites.len(), "site")
+                );
                 for site in &report.sites {
                     println!("{} — {:?} — {}", site.site_folder, site.status, site.reason);
                 }
@@ -3789,7 +3796,7 @@ fn print_filezilla_check(c: &xampp_toolbox::filezilla_update::FileZillaCheck) {
             (Some(s), _) => {
                 let ports: Vec<String> = s.ftp_ports.iter().map(u16::to_string).collect();
                 println!(
-                    "  FTP port(s): {}; admin port: {}",
+                    "  FTP ports: {}; admin port: {}",
                     ports.join(", "),
                     s.admin_port
                 );
@@ -3972,8 +3979,8 @@ fn print_tomcat_prepare(r: &xampp_toolbox::tomcat_update::prepare::TomcatPrepare
                 format!("did not run ({e})")
             } else {
                 format!(
-                    "{} SEVERE line(s), exit code {}",
-                    c.severe.len(),
+                    "{}, exit code {}",
+                    xampp_toolbox::plural(c.severe.len(), "SEVERE line"),
                     c.exit_code.unwrap_or(-1)
                 )
             }
@@ -4509,8 +4516,8 @@ fn run_https(
                 )?
             };
             println!(
-                "Apache's previous HTTPS settings are restored ({} line(s) changed in this call).",
-                r.restored_lines
+                "Apache's previous HTTPS settings are restored ({} changed in this call).",
+                xampp_toolbox::plural(r.restored_lines as usize, "line")
             );
             match &r.trust_error {
                 None if r.was_trusted => println!("Windows no longer trusts the certificate."),

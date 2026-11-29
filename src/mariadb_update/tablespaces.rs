@@ -1111,8 +1111,8 @@ fn recover_with(
             )
         } else {
             format!(
-                "{} file(s) put back and MariaDB is running; the data folder is as it was before the repair",
-                put_back_files.len()
+                "{} put back and MariaDB is running; the data folder is as it was before the repair",
+                crate::plural(put_back_files.len(), "file")
             )
         },
         put_back: put_back_files,

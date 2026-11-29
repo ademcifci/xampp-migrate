@@ -148,8 +148,8 @@ fn quick_files_check(backup_dir: &Path, cache: &VerifyCache) -> Result<(), Strin
     }
     if seen != recorded.len() {
         return Err(format!(
-            "{} backed-up file(s) are missing since the last full verification",
-            recorded.len().saturating_sub(seen)
+            "{} missing since the last full verification",
+            crate::plural(recorded.len().saturating_sub(seen), "backed-up file")
         ));
     }
     Ok(())
@@ -461,12 +461,14 @@ fn verify_backup_inner(backup_dir: &Path, full: bool) -> VerifyReport {
                     .is_some_and(|(p, root)| p.starts_with(root));
             if log_safe {
                 errors.push(format!(
-                    "robocopy reported {failed} failed file(s) during backup; see {}",
+                    "robocopy failed to copy {} during backup; see {}",
+                    crate::plural(failed as usize, "file"),
                     log.display()
                 ));
             } else {
                 errors.push(format!(
-                    "robocopy reported {failed} failed file(s) during backup; see the robocopy log in the backup folder"
+                    "robocopy failed to copy {} during backup; see the robocopy log in the backup folder",
+                    crate::plural(failed as usize, "file")
                 ));
             }
         }
@@ -974,7 +976,10 @@ mod tests {
         let report = verify_backup(&dir);
         assert_eq!(report.file_copy_ok, Some(false));
         assert!(
-            report.errors.iter().any(|e| e.contains("2 failed file")),
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("failed to copy 2 files")),
             "{:?}",
             report.errors
         );

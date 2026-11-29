@@ -748,8 +748,9 @@ pub async fn run_backup_cmd(
         // stage gate's opt-in) rather than adding a second flag.
         if failed_exports > 0 && !s.allow_partial_backup {
             return Err(format!(
-                "{failed_exports} database export(s) failed — see database-failures.json in {dir}. \
-                 latest-backup.json was not updated."
+                "{} failed — see database-failures.json in {dir}. \
+                 latest-backup.json was not updated.",
+                xampp_toolbox::plural(failed_exports, "database export")
             ));
         }
         Ok(serde_json::json!({

@@ -512,7 +512,7 @@ pub fn port_checks_for_production(
             "Current web server",
             CheckStatus::Warn,
             format!(
-                "Nothing is answering on Apache's configured listen port(s) (primary {}). \
+                "Nothing is answering on Apache's listen ports (primary {}). \
                  Preparation doesn't need Apache, but the sites can't be checked before and after \
                  the upgrade unless it's running.",
                 web_port
@@ -1006,7 +1006,10 @@ fn audit_check(inputs: &AutopilotInputs, secrets: &Secrets) -> PreflightCheck {
             "audit",
             "Audit of the current install",
             CheckStatus::Pass,
-            format!("No blockers; {databases} database(s) found"),
+            format!(
+                "No blockers; {} found",
+                crate::plural(databases as usize, "database")
+            ),
         )
     } else {
         PreflightCheck::new(

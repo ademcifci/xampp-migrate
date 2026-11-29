@@ -316,16 +316,16 @@ pub fn run_live(ctx: &TestContext, is_free: &dyn Fn(u16) -> bool) -> Result<Test
         }
     };
     out.notes.push(format!(
-        "Test copy of server.xml: shutdown port {shutdown}, HTTP port {http} (loopback only); removed {} AJP and {} HTTPS connector(s){}{}.",
-        rewrite.removed_ajp,
-        rewrite.removed_https,
+        "Test copy of server.xml: shutdown port {shutdown}, HTTP port {http} (loopback only); removed {} and {}{}{}.",
+        crate::plural(rewrite.removed_ajp as usize, "AJP connector"),
+        crate::plural(rewrite.removed_https as usize, "HTTPS connector"),
         if rewrite.removed_extra_http > 0 {
-            format!(", {} further HTTP connector(s)", rewrite.removed_extra_http)
+            format!(", {}", crate::plural(rewrite.removed_extra_http as usize, "further HTTP connector"))
         } else {
             String::new()
         },
         if rewrite.removed_contexts > 0 {
-            format!(", {} <Context> element(s)", rewrite.removed_contexts)
+            format!(", {}", crate::plural(rewrite.removed_contexts as usize, "<Context> element"))
         } else {
             String::new()
         },
@@ -415,8 +415,8 @@ pub fn run_live(ctx: &TestContext, is_free: &dyn Fn(u16) -> bool) -> Result<Test
     let (severe, warnings, tail) = scan_logs(&logs);
     if !severe.is_empty() && out.started {
         out.blockers.push(format!(
-            "The test copy of Tomcat logged {} SEVERE line(s); the first: {}",
-            severe.len(),
+            "The test copy of Tomcat logged {}; the first: {}",
+            crate::plural(severe.len(), "SEVERE line"),
             crate::diagnostics::sanitize(&severe[0])
         ));
     }

@@ -1007,8 +1007,8 @@ fn after_copy(
             let (severe, _, _) = super::test_instance::scan_logs(&tomcat.join("logs"));
             if !severe.is_empty() {
                 progress.warnings.push(format!(
-                    "The new Tomcat logged {} SEVERE line(s); the first: {}",
-                    severe.len(),
+                    "The new Tomcat logged {}; the first: {}",
+                    crate::plural(severe.len(), "SEVERE line"),
                     severe[0]
                 ));
             }
@@ -1046,8 +1046,8 @@ fn after_copy(
                 }
                 if !severe.is_empty() {
                     return Err(MigrateError::GateBlocked(format!(
-                        "the new Tomcat logged {} SEVERE line(s) while starting; the first: {}",
-                        severe.len(),
+                        "the new Tomcat logged {} while starting; the first: {}",
+                        crate::plural(severe.len(), "SEVERE line"),
                         severe[0]
                     )));
                 }

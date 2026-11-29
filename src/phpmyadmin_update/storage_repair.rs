@@ -640,7 +640,7 @@ fn recover_with(
     Ok(RecoverReport {
         message: format!(
             "MariaDB is running again as it was before the repair{}; the repair record is closed and the backup kept in {}",
-            if restored_files.is_empty() { String::new() } else { format!(" ({} file(s) put back from the backup)", restored_files.len()) },
+            if restored_files.is_empty() { String::new() } else { format!(" ({} put back from the backup)", crate::plural(restored_files.len(), "file")) },
             journal.backup_dir.display()
         ),
         restored_files,
