@@ -1,5 +1,56 @@
 # Pick-up notes
 
+## 3.2.5 built on `ui/desktop-shell` (with 3.2.3 and 3.2.4)
+
+All on branch `ui/desktop-shell`, pushed to origin. It isn't merged into `main` and has
+no pull request. The branch starts with the UI redesign (`0c0fec9` desktop shell, sidebar,
+status bar and dark mode; `2883eb0` shared building blocks and Lucide icons; `5d824eb`
+one wizard layout; `f90002f` reworked pages; `d8b228e` wording polish). Three releases
+followed on 2026-11-29, each from clean source with the canonical script and no
+`-SkipTests`:
+
+- **3.2.3** (`ba33e05`, bump `e8833a3`): finishes the wording work.
+  - Backend "(s)" plurals now use `plural()` in `src/lib.rs`.
+  - The downtime note reads "This is a rough estimate, based on…".
+  - PHP versions are cards like MariaDB's.
+  - Rollback labels say "Restore previous PHP/MariaDB/Tomcat/XAMPP", which is the owner's
+    choice. Ordinary sentences still say "put … back".
+  - Every version page's back button says "Back to check".
+- **3.2.4** (`e7fdb81`, bump `ef4d65d`): Resume re-checks the backup less often.
+  - The quick backup check counts files and folders in its own walk, so it walks the
+    backup once instead of twice.
+  - `verify::reuse_passed_checks` wraps the task loop in `autopilot::prepare::drive`, so a
+    passed routine check is reused while the manifest and inventory hashes are unchanged.
+  - Failures and full verifications are never reused. The checks before stopping
+    production and before promote run outside that scope, so they stay fresh.
+  - VM logs from 13–14 Nov showed 15–40 s of repeated backup checks per Resume. The saving
+    hasn't been timed on the VM yet.
+- **3.2.5** (`e3a6840`, bump `76931c2`): the status bar's Details panel is a native modal
+  `<dialog>` that follows the APG modal dialog pattern.
+  - It has a visible "Details" title and a top-right Close button with the Lucide x icon.
+  - Focus moves to Close on open and back to the Details button on close.
+  - Escape, Close and a backdrop click close it; clicks inside, including its padding,
+    don't.
+  - The trigger has `aria-haspopup="dialog"`.
+  - Checked in screenshots in light, dark and forced-colors modes.
+
+The 3.2.5 gate passed 1,661 library tests (18 ignored) and every workspace suite, plus
+Clippy, the UI build, notices, audits, packaging and the full UI smoke (1,348 checks, no
+failures). Logs: `.local-work/release-3.2.{3,4,5}.log`.
+
+The 3.2.5 `release-hashes.json` (recorded in `5bff171`) has commit `76931c2`,
+`dirty: false` and `msi_payload_matches_exe: true`. The release GUI matches
+`target/release` and release status is CURRENT. Superseded artifacts are in
+`release archive/superseded-3.2.{3,4,5}-20261129-*`.
+
+Not checked yet: the installed MSI and Inno setup on a Windows VM, the real Tauri window,
+keyboard focus order and a screen reader (NVDA) on the new Details dialog, the wizard
+pages and the PHP version cards, and timing a Resume on the VM after the 3.2.4 change.
+
+Next: Windows VM qualification of the 3.2.5 MSI (primary) and Inno setup. Confirm the
+installed exe's SHA-256 against `release-hashes.json`. Decide whether `ui/desktop-shell`
+merges into `main`.
+
 ## 3.2.2 built with the pass 43 fixes
 
 Pass 43 audited all of v3. Its fixes (`be539ac`) and the version bump (`835d915`)
