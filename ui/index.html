@@ -4,10 +4,34 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>XAMPP Toolbox</title>
+    <script src="/theme-init.js"></script>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <a class="skip-link" id="skip-link" href="#mode-main">Skip to main content</a>
+
+    <nav id="app-sidebar" class="sidebar" aria-label="Toolbox tasks">
+      <p class="sidebar-brand">XAMPP Toolbox</p>
+      <ul class="sidebar-list">
+        <li><button type="button" data-task-destination="choose"><span class="nav-icon" aria-hidden="true"></span>Home</button></li>
+        <li><button type="button" data-task-destination="servers"><span class="nav-icon" aria-hidden="true"></span>Servers</button></li>
+        <li><button type="button" data-task-destination="logs"><span class="nav-icon" aria-hidden="true"></span>Logs</button></li>
+        <li><button type="button" data-task-destination="parts"><span class="nav-icon" aria-hidden="true"></span>Components</button></li>
+        <li><button type="button" data-task-destination="https"><span class="nav-icon" aria-hidden="true"></span>Local HTTPS</button></li>
+        <li><button type="button" data-task-destination="sites"><span class="nav-icon" aria-hidden="true"></span>Local domains</button></li>
+        <li><button type="button" data-task-destination="settings"><span class="nav-icon" aria-hidden="true"></span>Settings</button></li>
+      </ul>
+      <div class="sidebar-theme">
+        <label for="theme-select">Theme</label>
+        <select id="theme-select">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </nav>
+
+    <div id="app-main-column" class="shell-main">
 
     <p id="elevated-relaunch-notice" class="callout warning-notice" role="status" hidden>
       This window is running as administrator. Production authorization from before the restart was cleared — type the XAMPP folder again before any live cutover or component switch.
@@ -15,11 +39,12 @@
 
     <div id="app-global-error" class="callout error-notice" role="alert" aria-live="assertive" hidden></div>
 
+    <div id="app-scroll" class="shell-scroll">
     <!-- Mode selection, shown on launch unless an automatic run exists -->
     <div class="app narrow-app" id="mode-app">
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
+          <h1 class="brand-title">Home</h1>
           <p class="subtitle">Upgrade XAMPP without putting your current install at risk.</p>
         </div>
       </header>
@@ -102,9 +127,9 @@
     </div>
 
     <div class="app" id="servers-app" hidden>
-      <header class="app-header"><div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Servers</p></div><button type="button" id="servers-back" class="secondary">Back</button></header>
+      <header class="app-header"><div class="brand"><h1 class="brand-title">Servers</h1></div><button type="button" id="servers-back" class="secondary">Back</button></header>
       <main id="servers-main" class="mode-main">
-        <h2 id="servers-title" class="page-title" tabindex="-1">Servers</h2>
+        <h2 id="servers-title" class="page-title" tabindex="-1">Your servers</h2>
         <p>Start, stop or restart a server without changing its startup settings. Use Components for updates and permanent disable/restore actions.</p>
         <p id="servers-root"></p><p id="servers-elevation"></p>
         <button type="button" id="servers-relaunch" class="secondary" hidden>Restart as administrator</button>
@@ -116,9 +141,9 @@
     </div>
 
     <div class="app" id="logs-app" hidden>
-      <header class="app-header"><div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Logs</p></div><button type="button" id="logs-back" class="secondary">Back to Servers</button></header>
+      <header class="app-header"><div class="brand"><h1 class="brand-title">Logs</h1></div><button type="button" id="logs-back" class="secondary">Back to Servers</button></header>
       <main id="logs-main" class="mode-main">
-        <h2 id="logs-title" class="page-title" tabindex="-1">Logs</h2>
+        <h2 id="logs-title" class="page-title" tabindex="-1">Log viewer</h2>
         <p class="logs-intro">Find errors across your XAMPP servers. Choose a source, then narrow the results below.</p>
         <p id="logs-notice" role="status"></p><p id="logs-status" role="status" aria-live="polite"></p>
         <form id="logs-filters" class="card">
@@ -152,12 +177,12 @@
 
     <div class="app narrow-app" id="parts-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Components</p></div>
+        <div class="brand"><h1 class="brand-title">Components</h1></div>
         <button type="button" id="parts-back" class="secondary">Back</button>
       </header>
       <main id="parts-main" class="mode-main">
         <button type="button" class="secondary servers-link">Servers</button>
-        <h2 id="parts-title" class="page-title" tabindex="-1">Components</h2>
+        <h2 id="parts-title" class="page-title" tabindex="-1">Choose a component</h2>
         <p>Choose what you want to maintain. Each component has its own checks and recovery options.</p>
         <p id="parts-status" role="status">Reading installed versions…</p>
         <ul class="mode-choices">
@@ -205,7 +230,7 @@
 
     <div class="app narrow-app" id="mariadb-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Update MariaDB</p></div>
+        <div class="brand"><h1 class="brand-title">Update MariaDB</h1></div>
         <button type="button" id="mariadb-change-mode" class="secondary">Change mode</button>
       </header>
       <main id="mariadb-main" class="auto-main">
@@ -394,7 +419,7 @@
 
     <div class="app narrow-app" id="phpmyadmin-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1 class="brand-title">XAMPP Toolbox</h1><p class="subtitle">Update phpMyAdmin</p></div>
+        <div class="brand"><h1 class="brand-title">Update phpMyAdmin</h1></div>
         <button type="button" id="phpmyadmin-change-mode" class="secondary">Change mode</button>
       </header>
       <main id="phpmyadmin-main" class="auto-main">
@@ -539,8 +564,7 @@
     <div class="app narrow-app" id="recovery-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
-          <p class="subtitle">Get data back after a rollback</p>
+          <h1 class="brand-title">Recovery</h1>
         </div>
         <div class="header-meta">
           <button type="button" id="recovery-change-mode" class="secondary">Change mode</button>
@@ -644,8 +668,7 @@
     <div class="app narrow-app" id="sites-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
-          <p class="subtitle">Local domains</p>
+          <h1 class="brand-title">Local domains</h1>
         </div>
         <div class="header-meta">
           <button type="button" id="sites-change-mode" class="secondary">Change mode</button>
@@ -810,8 +833,7 @@
     <div class="app narrow-app" id="https-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
-          <p class="subtitle">Local HTTPS</p>
+          <h1 class="brand-title">Local HTTPS</h1>
         </div>
         <div class="header-meta">
           <button type="button" id="https-change-mode" class="secondary">Change mode</button>
@@ -998,8 +1020,7 @@
 <div class="app narrow-app extra-component-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
-          <p class="subtitle" data-component-subtitle></p>
+          <h1 class="brand-title" data-component-subtitle></h1>
         </div>
         <button type="button" id="other-change-mode" class="secondary">Back to components</button>
       </header>
@@ -1044,8 +1065,7 @@
     <div class="app narrow-app" id="php-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
-          <p class="subtitle">Update PHP only</p>
+          <h1 class="brand-title">Update PHP</h1>
         </div>
         <div class="header-meta">
           <span id="php-step-badge" class="step-badge"></span>
@@ -1297,8 +1317,7 @@
     <div class="app narrow-app" id="auto-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
-          <p class="subtitle">Automatic upgrade</p>
+          <h1 class="brand-title">Automatic upgrade</h1>
         </div>
         <div class="header-meta">
           <span id="ap-step-badge" class="step-badge"></span>
@@ -1803,7 +1822,7 @@
     <div class="app narrow-app" id="settings-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
+          <h1 class="brand-title">Settings</h1>
           <p class="subtitle">All migration/cutover settings, in one place.</p>
         </div>
         <div class="header-meta">
@@ -1811,7 +1830,7 @@
         </div>
       </header>
       <main id="settings-main" class="auto-main">
-        <h2 id="settings-title" class="page-title" tabindex="-1">Settings</h2>
+        <h2 id="settings-title" class="page-title" tabindex="-1">Migration settings</h2>
         <p class="hint">
           These are the same settings as the Advanced flow's "Paths &amp; settings" and "Cutover wizard" steps —
           edit them here or there, either way they stay in sync and Save settings saves all of them.
@@ -1997,7 +2016,7 @@
     <div class="app narrow-app" id="wizard-steps-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
+          <h1 class="brand-title">Run a step</h1>
           <p class="subtitle">Force one cutover-wizard step to run, regardless of the session's current step.</p>
         </div>
         <div class="header-meta">
@@ -2109,7 +2128,7 @@
     <div class="app guide-app" id="advanced-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <h1 class="brand-title">XAMPP Toolbox</h1>
+          <h1 class="brand-title">Advanced mode</h1>
           <p class="subtitle">Follow the steps below — production stays safe until you explicitly enable cutover.</p>
         </div>
         <div class="header-meta">
@@ -2776,7 +2795,9 @@
 
     </div>
 
-    <footer class="diagnostic-footer">
+    </div>
+
+    <section id="status-panel" class="status-panel" aria-label="Details" hidden>
       <p id="app-version-status" class="app-version-status"></p>
       <section id="current-stack" class="current-stack" aria-labelledby="current-stack-title">
         <h2 id="current-stack-title">Current stack</h2>
@@ -2813,10 +2834,16 @@
         <button type="button" id="open-update-release" class="secondary" hidden>View the new release</button>
         <p id="update-check-status" role="status"></p>
       </div>
+    </section>
+    <footer id="status-bar" class="status-bar">
+      <p id="status-bar-info" class="status-bar-info"></p>
+      <span id="status-bar-warning" class="status-bar-warning" role="status" hidden></span>
+      <button type="button" id="status-bar-details" class="secondary" aria-expanded="false" aria-controls="status-panel">Details</button>
     </footer>
     <!-- Legacy tab hooks for the UI smoke test; they open Advanced mode -->
     <button type="button" id="tab-compat-wizard" data-tab="wizard" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>
     <button type="button" id="tab-compat-backup" data-tab="backup" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

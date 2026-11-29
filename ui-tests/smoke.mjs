@@ -38,6 +38,10 @@ const BASE_URL = `http://localhost:${PORT}/`;
 
 let failures = 0;
 
+// The footer content lives in the status bar's Details panel.
+const openDetails = (page) => page.click("#status-bar-details");
+const closeDetails = (page) => page.keyboard.press("Escape");
+
 function check(name, condition) {
   if (condition) {
     console.log(`  ok   ${name}`);
@@ -881,12 +885,12 @@ async function testSharedProgressPanelLayout(browser) {
       const spacer = document.createElement("div"); spacer.id = "progress-layout-fixture"; spacer.style.height = "2400px"; app.append(spacer);
       document.getElementById(textId).textContent = "Processing the requested operation. Existing cancellation rules still apply.";
       document.getElementById(rowId).hidden = false;
-      window.scrollTo(0, 1200);
+      document.getElementById("app-scroll").scrollTo(0, 1200);
     }, { appId, rowId, textId });
     const box = await page.locator(`#${rowId}`).boundingBox();
     check(`${appId}: progress stays inside the viewport`, !!box && box.y >= 0 && box.y + box.height <= 680 && box.x >= 0 && box.x + box.width <= 1000);
     check(`${appId}: indeterminate progress is visible`, await page.isVisible(`#${rowId} progress`));
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.evaluate(() => document.getElementById("app-scroll").scrollTo(0, 0));
     const topBox = await page.locator(`#${rowId}`).boundingBox();
     check(`${appId}: panel follows scrolling`, !!topBox && Math.abs(topBox.y - box.y) < 2);
     if (appId === "auto-app") await page.screenshot({ path: path.join(repoRoot, ".local-work", "shared-progress-panel.png") });
@@ -2578,7 +2582,7 @@ async function testOtherComponents(browser) {
   await page.click("#mode-other");
   await page.waitForFunction(() => document.querySelector('#tomcat-other-status').textContent.includes('No tomcat installation'));
   check("missing Tomcat stays on its own screen without substituting another component", await page.isVisible('#tomcat-app') && await page.isHidden('#mailpit-app') && await page.locator('#tomcat-app .other-component').count() === 0);
-  await page.locator('#tomcat-app [data-task-destination="parts"]').click();
+  await page.locator('#app-sidebar [data-task-destination="parts"]').click();
   await page.locator('[data-manage-component="mailpit"]').click();
   await page.waitForFunction(() => document.querySelector('#mailpit-other-status').textContent.includes('No mailpit installation'));
   check("unavailable Mailpit has its own empty-state guidance", await page.isVisible('#mailpit-app') && await page.isHidden('#tomcat-app'));
@@ -2589,8 +2593,8 @@ async function testOtherComponents(browser) {
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-parts"); await page.click("#mode-other");
   await page.waitForFunction(() => !!window.__releaseTomcatRead);
-  check("slow Tomcat lookup does not block component navigation", await page.isVisible('#tomcat-app [data-task-destination="parts"]') && await page.evaluate(() => !!window.__releaseTomcatRead));
-  await page.locator('#tomcat-app [data-task-destination="parts"]').click();
+  check("slow Tomcat lookup does not block component navigation", await page.isVisible('#app-sidebar [data-task-destination="parts"]') && await page.evaluate(() => !!window.__releaseTomcatRead));
+  await page.locator('#app-sidebar [data-task-destination="parts"]').click();
   check("can leave a component while its read-only version lookup waits", await page.isVisible('#parts-app'));
   await page.close();
 
@@ -3066,7 +3070,7 @@ async function testTomcatSwitch(browser) {
   check("switching shows its heading and focuses it", (await page.textContent("#tomcat-switching-heading")).includes("Switching to Tomcat 9.0.124") && (await focusedId(page)) === "tomcat-switching-heading");
   check("progress is a polite status region", (await page.getAttribute("#tomcat-switching-progress", "aria-live")) === "polite" && (await page.getAttribute("#tomcat-switching-progress", "role")) === "status");
   check("every control is locked while the switch runs", await page.isDisabled("#tomcat-other-change-mode") && await page.isDisabled("#other-off-tomcat"));
-  check("task navigation is locked during the switch", await page.isDisabled('#tomcat-app [data-task-destination="logs"]'));
+  check("task navigation is locked during the switch", await page.isDisabled('#app-sidebar [data-task-destination="logs"]'));
   const emit = (payload) => page.evaluate((p) => window.__callbacks?.[window.__mockState.progressHandler]?.({ event: "job-progress", id: 1, payload: p }), payload);
   await emit("Copying the new Tomcat next to the current one (Tomcat keeps running)");
   check("progress text follows the job", (await page.textContent("#tomcat-switching-progress")).includes("Copying the new Tomcat"));
@@ -3403,12 +3407,12 @@ async function testMailpit(browser) {
   check("test-mail panel fits a narrow window", await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await page.screenshot({ path: ".local-work/v3-mailpit-narrow.png", fullPage: true });
   await page.setViewportSize({ width: 1100, height: 1000 });
-  await page.locator('#mailpit-app [data-task-destination="parts"]').click();
+  await page.locator('#app-sidebar [data-task-destination="parts"]').click();
   await page.locator('[data-manage-component="mercury"]').click();
   await page.waitForSelector('#other-heading-mercury');
   await page.screenshot({ path: ".local-work/v3-mercury.png", fullPage: true });
   check("legacy mail stays separate from test-mail setup", await page.isHidden('#mailpit-body') && await page.isVisible('[data-component="mercury"]'));
-  await page.locator('#mercury-app [data-task-destination="parts"]').click();
+  await page.locator('#app-sidebar [data-task-destination="parts"]').click();
   await openOther(page);
   check("component screens retain unique DOM ids after navigation", await page.evaluate(() => { const ids = [...document.querySelectorAll('[id]')].map(el => el.id); return new Set(ids).size === ids.length; }));
   check("not set up: the block has its heading and says what Mailpit does", (await page.textContent("#other-heading-mailpit-block")) === "Use Mailpit for test mail" && (await page.textContent("#mailpit-intro")).includes("http://127.0.0.1:8025"));
@@ -3515,15 +3519,19 @@ async function testMailpit(browser) {
     }
   }, { stackSnapshot: { root: "D:\\xampp", xampp: "8.2.0", php: "8.2.35", mariadb: "10.11.19", phpmyadmin: "5.2.3", extras: [] } });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await openDetails(page);
   await page.locator("#current-stack-php").filter({ hasText: "8.2.35" }).waitFor();
+  await closeDetails(page);
   await page.click('[data-tab="backup"]');
   check("backup: no Mailpit option when Mailpit isn't set up", await page.isHidden("#backup-mailpit-row"));
   await page.evaluate(() => {
     window.__mockState.stackSnapshot = { ...window.__mockState.stackSnapshot, mailpit: { version: "1.34.0", ports: { smtp: 25, http: 8025 }, running: true, task: "none", text: "Mailpit is running." } };
     window.dispatchEvent(new Event("toolbox:stack-refresh"));
   });
+  await openDetails(page);
   await page.locator("#current-stack-mailpit").waitFor();
   check("current stack lists Mailpit with its version and state in words", (await page.textContent("#current-stack-mailpit")) === "Mailpit — Installed: 1.34.0. Mailpit is running." && await page.isVisible("#current-stack-extras"));
+  await closeDetails(page);
   check("backup: the Mailpit option appears, unchecked, with a label", await page.isVisible("#backup-mailpit-row") && !(await page.isChecked("#backup-include-mailpit")) && (await page.textContent('label[for="backup-include-mailpit"]')) === "Include Mailpit's messages");
   await page.click("#btn-backup");
   await page.waitForTimeout(300);
@@ -4312,7 +4320,7 @@ async function testPhpMyAdminProgressVisibility(browser) {
   };
   check("preparing replaces release actions and the old check surface", await page.isHidden("#phpmyadmin-releases") && await page.isHidden("#phpmyadmin-summary") && await page.isVisible('#phpmyadmin-progress'));
   check("live progress and Cancel stay inside the viewport", await visibleInViewport("#phpmyadmin-feedback") && await visibleInViewport("#phpmyadmin-cancel"));
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => document.getElementById("app-scroll").scrollTo(0, 0));
   check("progress remains visible after scrolling elsewhere", await visibleInViewport("#phpmyadmin-feedback"));
   await page.screenshot({ path: path.join(repoRoot, ".local-work", "phpmyadmin-progress-panel.png") });
   await page.evaluate(() => { window.__mockState.holdPrepare = false; });
@@ -4869,6 +4877,7 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   check("refused switch: focus on the outcome", (await focusedId(page)) === "php-switch-outcome-text");
   const loggedFailure = await page.evaluate(() => window.__diagnosticEvents.findLast(e => e.operation === "php_switch" && e.event === "command_failed"));
   check("refused switch: exact failure sent to persistent diagnostics", loggedFailure?.message.includes("a PHP update is already waiting to be finalized"));
+  await openDetails(page);
   check("persistent diagnostic file is visible", (await page.textContent("#diagnostic-log-status")).includes("session-test.jsonl"));
   await page.click("#open-diagnostic-logs");
   check("logs folder can be opened", !!(await lastCall(page, "open_diagnostic_folder")));
@@ -4878,6 +4887,8 @@ async function testPhpUpdateStopsAndRecovery(browser) {
   await page.click("#open-diagnostic-logs");
   await page.waitForTimeout(100);
   check("unwritable logs are reported visibly", (await page.textContent("#diagnostic-log-status")).includes("Diagnostic logging failed: Access denied"));
+  check("unwritable logs also raise a warning in the status bar", await page.isVisible("#status-bar-warning"));
+  await closeDetails(page);
   await page.evaluate(() => { window.__mockState.logError = null; });
   await openComponentTask(page, "#php-switch-back"); await page.click("#php-switch-back");
   await page.waitForTimeout(300);
@@ -5489,13 +5500,19 @@ async function testCurrentStackFooter(browser) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
   await withMockedTauri(page, sitesMock, { stackSnapshot: { root: "D:\\xampp", xampp: "8.2.0", php: "8.2.35", mariadb: "10.11.19", phpmyadmin: "5.2.3", extras: [] } });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await openDetails(page);
   await page.locator("#current-stack-php").filter({ hasText: "8.2.35" }).waitFor();
+  check("status bar mirrors folder, versions and app version", (await page.textContent("#status-bar-info")).includes("D:\\xampp") && (await page.textContent("#status-bar-info")).includes("PHP 8.2.35 · MariaDB 10.11.19 · phpMyAdmin 5.2.3 · v2.0.0"));
   check("panel is beside app identity and shows actual component versions", (await page.textContent("#app-version-status")).includes("v2.0.0") && (await page.textContent("#current-stack-xampp")) === "8.2.0" && (await page.textContent("#current-stack-mariadb")) === "10.11.19" && (await page.textContent("#current-stack-phpmyadmin")) === "5.2.3");
   check("panel identifies the selected folder and distinguishes file versions from running services", (await page.textContent("#current-stack-root")) === "D:\\xampp" && (await page.textContent("#current-stack-note")).includes("running services may differ"));
   for (const [open, back] of [["mode-sites", "sites-change-mode"], ["mode-https", "https-change-mode"], ["mode-settings", "settings-back"], ["mode-parts", "parts-back"]]) {
+    await closeDetails(page);
     await page.click(`#${open}`);
+    await openDetails(page);
     check(`${open}: one shared stack panel remains visible`, await page.isVisible("#current-stack") && await page.locator("#current-stack").count() === 1);
+    await closeDetails(page);
     await page.click(`#${back}`);
+    await openDetails(page);
   }
   await page.locator("#current-stack").screenshot({ path: ".local-work/current-stack-footer-1100.png" });
   await page.evaluate(async () => {
@@ -5746,6 +5763,7 @@ async function testWorkRootLockFooter(browser) {
     return null;
   });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await openDetails(page);
   await page.locator("#work-root-lock-details summary").click();
   await page.waitForTimeout(200);
   check(
@@ -5758,6 +5776,53 @@ async function testWorkRootLockFooter(browser) {
     "remove stale lock refreshes status",
     (await page.textContent("#work-root-lock-status")).includes("No lock files"),
   );
+  await page.close();
+}
+
+async function testAppShell(browser) {
+  console.log("App shell: sidebar, theme, status bar, scrolling");
+  const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+  await withMockedTauri(page, (cmd) => cmd === "get_settings"
+    ? { work_root: "D:\\w", xampp_root: null, staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] }
+    : null);
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  const current = () => page.evaluate(() => [...document.querySelectorAll('#app-sidebar [aria-current="page"]')].map(b => b.dataset.taskDestination).join());
+  check("sidebar marks Home on launch", (await current()) === "choose");
+  await page.click('#app-sidebar [data-task-destination="settings"]');
+  check("sidebar opens Settings and marks it", await page.isVisible("#settings-app") && (await current()) === "settings");
+  await page.click('#app-sidebar [data-task-destination="parts"]');
+  check("sidebar opens Components and marks it", await page.isVisible("#parts-app") && (await current()) === "parts");
+  await page.evaluate(() => { document.getElementById("app-scroll").scrollTop = 400; });
+  await page.click("#mode-php");
+  check("a component sub-screen keeps Components marked", (await current()) === "parts");
+  check("a new screen opens at the top, not at the last screen's scroll position", await page.evaluate(() => document.getElementById("app-scroll").scrollTop === 0));
+  await page.click('#app-sidebar [data-task-destination="choose"]');
+  await page.click("#mode-advanced");
+  check("Advanced mode keeps Home marked", (await current()) === "choose");
+  check("the skip link targets the visible screen's main", (await page.getAttribute("#skip-link", "href")) === "#guide-main");
+  check("the window does not scroll; the main column does", await page.evaluate(() => {
+    const doc = document.scrollingElement;
+    const column = document.getElementById("app-scroll");
+    return doc.scrollHeight <= window.innerHeight && column.scrollHeight > column.clientHeight && getComputedStyle(column).overflowY === "auto";
+  }));
+  check("there is no horizontal page scroll at 900px", await page.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth));
+
+  await page.selectOption("#theme-select", "dark");
+  check("choosing Dark applies data-theme", (await page.getAttribute("html", "data-theme")) === "dark");
+  await page.reload({ waitUntil: "networkidle" });
+  check("the theme survives a reload and the control shows it", (await page.getAttribute("html", "data-theme")) === "dark" && (await page.inputValue("#theme-select")) === "dark");
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const darkBg = await bg();
+  await page.selectOption("#theme-select", "light");
+  check("Light changes the page background", (await bg()) !== darkBg && (await page.getAttribute("html", "data-theme")) === "light");
+  await page.selectOption("#theme-select", "system");
+  check("System removes data-theme and the stored choice", (await page.getAttribute("html", "data-theme")) === null && (await page.evaluate(() => localStorage.getItem("xt-theme"))) === null);
+
+  check("Details starts collapsed", (await page.getAttribute("#status-bar-details", "aria-expanded")) === "false" && await page.isHidden("#status-panel"));
+  await page.click("#status-bar-details");
+  check("Details expands the panel", (await page.getAttribute("#status-bar-details", "aria-expanded")) === "true" && await page.isVisible("#status-panel"));
+  await page.keyboard.press("Escape");
+  check("Escape closes the panel and returns focus to Details", (await page.getAttribute("#status-bar-details", "aria-expanded")) === "false" && await page.isHidden("#status-panel") && (await focusedId(page)) === "status-bar-details");
   await page.close();
 }
 
@@ -5784,6 +5849,7 @@ async function testUpdateCheck(browser) {
   // the handlers stay wired, so the flow is still exercised once shown.
   check("the update check is hidden for now", await page.locator("#update-check").isHidden());
   await page.evaluate(() => { document.getElementById("update-check").hidden = false; });
+  await openDetails(page);
   check("no release link before checking", await page.locator("#open-update-release").isHidden());
   await page.click("#check-for-update");
   await page.waitForFunction(() => document.querySelector("#update-check-status")?.textContent?.includes("available"));
@@ -5881,6 +5947,7 @@ async function main() {
       await testElevatedRelaunchNotice(browser);
       await testWorkRootLockFooter(browser);
       await testUpdateCheck(browser);
+      await testAppShell(browser);
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
       await testCompleteStepWarnsThatRollbackCloses(browser);

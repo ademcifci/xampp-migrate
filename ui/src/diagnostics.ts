@@ -211,7 +211,35 @@ async function showAppVersion() {
   }
 }
 
+// The status bar mirrors the details panel, which holds the real elements.
+function initStatusBar() {
+  const text = (id: string) => document.getElementById(id)?.textContent ?? "";
+  const panel = document.getElementById("status-panel")!;
+  const button = document.getElementById("status-bar-details")!;
+  const sync = () => {
+    const root = document.getElementById("current-stack-root");
+    const folder = root && !root.hidden ? root.textContent : "not chosen";
+    document.getElementById("status-bar-info")!.textContent = [
+      `XAMPP folder: ${folder}`, `PHP ${text("current-stack-php")}`, `MariaDB ${text("current-stack-mariadb")}`,
+      `phpMyAdmin ${text("current-stack-phpmyadmin")}`, text("app-version-status").replace("XAMPP Toolbox ", ""),
+    ].filter(Boolean).join(" · ");
+    // shortcut: matches the status wording, update with diagnostics.ts messages
+    const log = text("diagnostic-log-status");
+    const warning = document.getElementById("status-bar-warning")!;
+    warning.textContent = /failed|unavailable|Could not/.test(log) ? "Warning: diagnostic logging problem" : "";
+    warning.hidden = !warning.textContent;
+  };
+  const setOpen = (open: boolean) => { panel.hidden = !open; button.setAttribute("aria-expanded", String(open)); };
+  button.addEventListener("click", () => setOpen(panel.hidden));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !panel.hidden) { setOpen(false); button.focus(); }
+  });
+  new MutationObserver(sync).observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+  sync();
+}
+
 export function initDiagnostics() {
+  initStatusBar();
   void showAppVersion();
   initUpdateCheck();
   document.getElementById("open-diagnostic-logs")?.addEventListener("click", async () => {

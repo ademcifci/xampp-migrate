@@ -1658,9 +1658,13 @@ function showMode(mode: Mode, moveFocus = true) {
   for (const [m, ids] of Object.entries(MODE_ROOTS)) {
     $(ids.app).hidden = m !== mode;
   }
+  // All screens share one scroll column, so a new screen must not inherit the last one's position.
+  if (entering) $("app-scroll").scrollTop = 0;
   document.querySelectorAll<HTMLButtonElement>("[data-task-destination]").forEach(button => {
     const destination = button.dataset.taskDestination;
-    const selected = destination === mode || destination === "parts" && ["tomcat", "mailpit", "filezilla", "mercury", "php", "mariadb", "phpmyadmin"].includes(mode);
+    const selected = destination === mode
+      || destination === "parts" && ["tomcat", "mailpit", "filezilla", "mercury", "php", "mariadb", "phpmyadmin"].includes(mode)
+      || destination === "choose" && ["auto", "advanced", "recovery", "wizardSteps"].includes(mode);
     if (selected) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
   });
   $("skip-link").setAttribute("href", `#${MODE_ROOTS[mode].main}`);
@@ -1810,22 +1814,24 @@ async function showPhpSecurityNote() {
 function initModes() {
   for (const id of ["servers", "logs", "parts", "tomcat", "mailpit", "filezilla", "mercury", "php", "mariadb", "phpmyadmin"]) {
     const app = $(`${id}-app`);
-    const nav = document.createElement("nav"); nav.className = "task-nav"; nav.setAttribute("aria-label", "Toolbox tasks");
-    for (const [destination, text] of [["choose", "Home"], ["servers", "Servers"], ["logs", "Logs"], ["parts", "Components"]]) {
-      const button = document.createElement("button"); button.type = "button"; button.className = "secondary";
-      button.textContent = text; button.dataset.taskDestination = destination;
-      button.addEventListener("click", () => {
-        if (operationInProgress()) { reportAppError("Wait for the current operation to finish or cancel it before changing tasks."); return; }
-        if (destination === "servers") openServers();
-        else if (destination === "logs") { showMode("logs"); logs.enter(); }
-        else if (destination === "parts") openParts();
-        else showMode("choose");
-      });
-      nav.append(button);
-    }
-    app.querySelector("header")!.after(nav);
     app.querySelectorAll("main > .servers-link").forEach(link => { (link as HTMLElement).hidden = true; });
   }
+  // The global sidebar reuses the home screen's own buttons, so each screen opens exactly as before.
+  const sidebarButtons = document.querySelectorAll<HTMLButtonElement>("#app-sidebar [data-task-destination]");
+  sidebarButtons.forEach(button => button.addEventListener("click", () => {
+    if (operationInProgress()) { reportAppError("Wait for the current operation to finish or cancel it before changing tasks."); return; }
+    const destination = button.dataset.taskDestination!;
+    if (destination === "choose") showMode("choose"); else $(`mode-${destination}`).click();
+  }));
+  const lockSidebar = () => sidebarButtons.forEach(button => { button.disabled = operationInProgress(); });
+  window.addEventListener("toolbox:operation-started", lockSidebar);
+  window.addEventListener("toolbox:operation-ended", lockSidebar);
+  const theme = $("theme-select") as HTMLSelectElement;
+  theme.value = document.documentElement.dataset.theme ?? "system";
+  theme.addEventListener("change", () => {
+    if (theme.value === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme.value;
+    try { if (theme.value === "system") localStorage.removeItem("xt-theme"); else localStorage.setItem("xt-theme", theme.value); } catch { /* choice lasts until restart */ }
+  });
   $("mode-auto").addEventListener("click", () => {
     showMode("auto");
     autopilot.enter().catch((e) => setStatusMessage(String(e), "error"));

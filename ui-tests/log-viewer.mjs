@@ -84,11 +84,11 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   check("Components groups updates, test mail, FTP and legacy mail", await page.isVisible('[data-manage-component="mailpit"]') && await page.isVisible('[data-manage-component="filezilla"]') && await page.isVisible('[data-manage-component="mercury"]'));
   check("component actions use task names instead of Manage", await page.textContent('#mode-other') === 'Update Tomcat' && await page.textContent('#mode-php') === 'Update PHP' && !(await page.locator('#parts-main').innerText()).includes('Manage'));
   await page.screenshot({ path: ".local-work/v3-components.png", fullPage: true });
-  await page.locator('#parts-app [data-task-destination="servers"]').click();
+  await page.locator('#app-sidebar [data-task-destination="servers"]').click();
   await page.waitForSelector(".servers-row");
-  check("shared navigation identifies the current task", await page.getAttribute('#servers-app [data-task-destination="servers"]', 'aria-current') === 'page');
+  check("shared navigation identifies the current task", await page.getAttribute('#app-sidebar [data-task-destination="servers"]', 'aria-current') === 'page');
   await page.screenshot({ path: ".local-work/v3-servers.png", fullPage: true });
-  await page.locator('#servers-app [data-task-destination="choose"]').click();
+  await page.locator('#app-sidebar [data-task-destination="choose"]').click();
   await page.click("#mode-servers"); await page.waitForSelector(".servers-row");
   await page.locator(".servers-row .servers-logs").click();
   await page.waitForSelector("#logs-entries tr"); await page.uncheck("#logs-follow");
