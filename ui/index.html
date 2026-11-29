@@ -2838,10 +2838,14 @@
 
     </div>
 
-    <section id="status-panel" class="status-panel" aria-label="Details" hidden>
+    <dialog id="status-panel" class="status-panel" aria-labelledby="status-panel-title">
+      <div class="status-panel-header">
+        <h2 id="status-panel-title">Details</h2>
+        <button type="button" id="status-panel-close" class="ghost icon-button" aria-label="Close"></button>
+      </div>
       <p id="app-version-status" class="app-version-status"></p>
       <section id="current-stack" class="current-stack" aria-labelledby="current-stack-title">
-        <h2 id="current-stack-title">Current stack</h2>
+        <h3 id="current-stack-title">Current stack</h3>
         <p id="current-stack-root" class="field-hint" hidden></p>
         <ul aria-label="Installed stack versions">
           <li>XAMPP — Installed: <span id="current-stack-xampp">Not detected</span></li>
@@ -2877,11 +2881,11 @@
         <button type="button" id="open-update-release" class="secondary" hidden>View the new release</button>
         <p id="update-check-status" role="status"></p>
       </div>
-    </section>
+    </dialog>
     <footer id="status-bar" class="status-bar">
       <p id="status-bar-info" class="status-bar-info"></p>
       <span id="status-bar-warning" class="status-bar-warning" role="status" hidden></span>
-      <button type="button" id="status-bar-details" class="secondary" aria-expanded="false" aria-controls="status-panel">Details</button>
+      <button type="button" id="status-bar-details" class="secondary" aria-haspopup="dialog">Details</button>
     </footer>
     <!-- Legacy tab hooks for the UI smoke test; they open Advanced mode -->
     <button type="button" id="tab-compat-wizard" data-tab="wizard" class="visually-hidden" aria-hidden="true" tabindex="-1"></button>

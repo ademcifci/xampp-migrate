@@ -229,12 +229,18 @@ function initStatusBar() {
     warning.textContent = /failed|unavailable|Could not/.test(log) ? "Warning: diagnostic logging problem" : "";
     warning.hidden = !warning.textContent;
   };
-  const setOpen = (open: boolean) => { panel.hidden = !open; button.setAttribute("aria-expanded", String(open)); };
-  button.addEventListener("click", () => setOpen(panel.hidden));
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !panel.hidden) { setOpen(false); button.focus(); }
+  const dialog = panel as HTMLDialogElement;
+  button.addEventListener("click", () => { dialog.showModal(); document.getElementById("status-panel-close")!.focus(); });
+  document.getElementById("status-panel-close")!.addEventListener("click", () => dialog.close());
+  // Backdrop clicks also target the dialog, as do clicks in its padding, so compare the pointer
+  // with the dialog's box. detail 0 is a keyboard-generated click.
+  dialog.addEventListener("click", (e) => {
+    const r = dialog.getBoundingClientRect();
+    const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    if (e.target === dialog && e.detail > 0 && outside) dialog.close();
   });
-  new MutationObserver(sync).observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+  dialog.addEventListener("close", () => button.focus());
+  new MutationObserver(sync).observe(panel, { subtree: true, childList: true, characterData: true });
   sync();
 }
 

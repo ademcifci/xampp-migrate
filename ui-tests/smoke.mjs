@@ -5897,11 +5897,27 @@ async function testAppShell(browser) {
   await page.selectOption("#theme-select", "system");
   check("System removes data-theme and the stored choice", (await page.getAttribute("html", "data-theme")) === null && (await page.evaluate(() => localStorage.getItem("xt-theme"))) === null);
 
-  check("Details starts collapsed", (await page.getAttribute("#status-bar-details", "aria-expanded")) === "false" && await page.isHidden("#status-panel"));
+  check("Details starts closed", (await page.getAttribute("#status-panel", "open")) === null && await page.isHidden("#status-panel"));
   await page.click("#status-bar-details");
-  check("Details expands the panel", (await page.getAttribute("#status-bar-details", "aria-expanded")) === "true" && await page.isVisible("#status-panel"));
+  check("Details opens the dialog with focus on Close", (await page.getAttribute("#status-panel", "open")) !== null && await page.isVisible("#status-panel") && (await focusedId(page)) === "status-panel-close");
+  check("the dialog is named Details", await page.getByRole("dialog", { name: "Details" }).count() === 1);
+  let escaped = false;
+  for (let i = 0; i < 14; i++) {
+    await page.keyboard.press("Tab");
+    escaped ||= await page.evaluate(() => { const a = document.activeElement; return a !== document.body && !document.getElementById("status-panel").contains(a); });
+  }
+  check("Tab never reaches the page behind the dialog", !escaped);
   await page.keyboard.press("Escape");
-  check("Escape closes the panel and returns focus to Details", (await page.getAttribute("#status-bar-details", "aria-expanded")) === "false" && await page.isHidden("#status-panel") && (await focusedId(page)) === "status-bar-details");
+  check("Escape closes the dialog and returns focus to Details", await page.isHidden("#status-panel") && (await focusedId(page)) === "status-bar-details");
+  await page.click("#status-bar-details");
+  await page.click("#status-panel-close");
+  check("Close button closes the dialog and returns focus to Details", await page.isHidden("#status-panel") && (await focusedId(page)) === "status-bar-details");
+  await page.click("#status-bar-details");
+  const box = await page.locator("#status-panel").boundingBox();
+  await page.mouse.click(box.x + 4, box.y + 4);
+  check("clicking the dialog's padding leaves it open", await page.isVisible("#status-panel"));
+  await page.mouse.click(10, 10);
+  check("clicking the backdrop closes the dialog and returns focus to Details", await page.isHidden("#status-panel") && (await focusedId(page)) === "status-bar-details");
   await page.close();
 }
 
