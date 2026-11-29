@@ -117,10 +117,15 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   await page.locator("#logs-entries input").first().check(); await page.click("#logs-copy-selected");
   check("copy contains only displayed redacted text", await page.evaluate(() => window.__copiedLogs.includes("private-log-fixture") && window.__copiedLogs.includes("[REDACTED]") && !window.__copiedLogs.includes("Apache fixture")));
   check("log contents and search text stay out of diagnostic events", await page.evaluate(() => !JSON.stringify(window.__diagnosticEvents || []).includes("private-log-fixture")));
+  await page.fill("#logs-text", "no-such-text-fixture"); await page.locator("#logs-filters button[type=submit]").click();
+  await page.waitForFunction(() => window.__mockState.lastQuery?.text === "no-such-text-fixture" && !document.querySelector("#logs-empty").hidden);
+  check("no entries: a short empty state replaces the blank table", await page.isVisible("#logs-empty") && await page.isHidden("#logs-table-wrap") && await page.locator("#logs-entries tr").count() === 0);
+  check("filters apply only through the Apply button, which is the primary action", await page.evaluate(() => document.querySelector("#logs-filters button[type=submit]").classList.contains("primary-action")));
   await page.selectOption("#logs-time", "all"); await page.fill("#logs-text", ""); await page.locator("#logs-filters button[type=submit]").click();
   await page.waitForFunction(() => window.__mockState.lastQuery?.text === "");
   await page.check("#logs-follow");
   await page.waitForFunction(() => document.querySelectorAll("#logs-entries tr").length === 2);
+  check("level is a badge, rows are mono, follow is a switch and the empty state is gone", (await page.locator("#logs-entries .badge.is-warning").innerText()) === "warning" && await page.locator("#logs-entries .badge.is-danger").count() === 1 && await page.locator("#logs-entries").evaluate(el => getComputedStyle(el).fontFamily.includes("Consolas")) && await page.locator("#logs-follow.switch").count() === 1 && await page.isHidden("#logs-empty") && await page.isVisible("#logs-table-wrap"));
   await page.locator("#logs-table-wrap").focus(); await page.evaluate(() => { document.querySelector("#logs-table-wrap").scrollTop = 150; window.__mockState.newEntry = true; });
   await page.waitForFunction(() => !document.querySelector("#logs-latest").disabled);
   check("follow holds new rows and preserves scroll and focus", !(await page.textContent("#logs-entries")).includes("new follow fixture") && await page.locator("#logs-table-wrap").evaluate(el => el.scrollTop === 150 && el === document.activeElement));
@@ -153,7 +158,7 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   await page.setViewportSize({ width: 1100, height: 900 });
   check("requests never overlap", await page.evaluate(() => window.__mockState.maximum === 1));
   await page.click("#logs-back"); await page.waitForSelector("#servers-app:not([hidden])");
-  await page.locator(".servers-row").getByRole("button", { name: "Stop", exact: true }).click();
+  await page.locator(".servers-row").getByRole("button", { name: /^Stop \(/ }).click();
   await page.waitForSelector(".servers-error-logs:not([hidden])");
   await page.locator(".servers-error-logs").click(); await page.waitForSelector("#logs-app:not([hidden])");
   check("failure excerpt links back into that server's logs", await page.inputValue("#logs-source") === "server:apache");

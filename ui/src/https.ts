@@ -146,7 +146,7 @@ export function initHttps(host: HttpsHost): Https {
   // ---- page plumbing ------------------------------------------------------
 
   const TITLES: Record<PageId, () => string> = {
-    overview: () => "Local HTTPS",
+    overview: () => "Trusted certificate for local names",
     confirm: () => (action === "apply" ? "Ready to set up HTTPS" : action === "recover" ? "Restore interrupted changes" : "Ready to remove the certificate"),
     done: () => (action === "apply" ? "HTTPS set up" : "Certificate removed"),
   };

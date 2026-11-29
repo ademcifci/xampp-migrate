@@ -20,6 +20,8 @@ const names: Record<string, string> = { "apache-error": "Apache errors", "apache
 const servers: Record<string, string> = { apache: "Apache and PHP", mariadb: "MariaDB", tomcat: "Tomcat", mailpit: "Mailpit", mercury: "Mercury", filezilla: "FileZilla" };
 const label = (value: string) => value.replace(/_/g, " ");
 const time = (entry: Entry) => entry.utc ? `${entry.utc} (UTC)` : entry.time_text ? `${entry.time_text} (unresolved local time)` : "Unknown time";
+// Colour is never the only cue: the badge carries the level's name and an icon.
+const levelBadge = (severity: string) => { const badge = document.createElement("span"); badge.className = `badge ${({ error: "is-danger", warning: "is-warning", notice: "is-info", info: "is-info" } as Record<string, string>)[severity] ?? ""}`; badge.textContent = label(severity); return badge; };
 function cell(row: HTMLTableRowElement, text: string) { const td = document.createElement("td"); td.textContent = text; row.append(td); return td; }
 
 export function initLogViewer(host: { back(): void }) {
@@ -42,7 +44,7 @@ export function initLogViewer(host: { back(): void }) {
   }
   const close = async (id: string) => { try { await invoke("logs_close", { session: id }); } catch { /* Idle cleanup also releases abandoned sessions. */ } };
   function clearView() {
-    displayed = null; waiting = null; selected.clear();
+    displayed = null; waiting = null; selected.clear(); $("logs-empty").hidden = true; $("logs-table-wrap").hidden = false;
     for (const id of ["logs-entries", "logs-hours", "logs-sources", "logs-counts", "logs-page-status", "logs-coverage-summary", "logs-timeline-note"]) $(id).replaceChildren();
     for (const id of ["logs-copy-page", "logs-copy-selected", "logs-copy-filtered", "logs-export-text", "logs-export-json", "logs-prev", "logs-next", "logs-latest"]) button(id).disabled = true;
     button("logs-latest").textContent = "Latest entries shown";
@@ -220,11 +222,12 @@ export function initLogViewer(host: { back(): void }) {
     if (rows) {
       const scroll = $("logs-table-wrap").scrollTop; selected.clear();
       $("logs-entries").replaceChildren();
+      $("logs-empty").hidden = page.entries.length > 0; $("logs-table-wrap").hidden = page.entries.length === 0;
       for (const entry of page.entries) {
         const row = document.createElement("tr"); row.dataset.entryId = entry.id; row.dataset.severity = entry.severity;
         const box = document.createElement("input"); box.type = "checkbox"; box.setAttribute("aria-label", `Select ${names[entry.source] || entry.source}, ${time(entry)}`);
         box.addEventListener("change", () => { if (box.checked) selected.add(entry.id); else selected.delete(entry.id); button("logs-copy-selected").disabled = selected.size === 0; });
-        cell(row, "").append(box); cell(row, time(entry)); cell(row, entry.aliases.map(alias => names[alias] || alias).join(" / ")); cell(row, label(entry.severity));
+        cell(row, "").append(box); cell(row, time(entry)); cell(row, entry.aliases.map(alias => names[alias] || alias).join(" / ")); cell(row, "").append(levelBadge(entry.severity));
         const message = document.createElement("pre"); message.textContent = entry.message; cell(row, "").append(message); $("logs-entries").append(row);
       }
       $("logs-table-wrap").scrollTop = scroll;

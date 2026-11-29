@@ -315,7 +315,9 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
   template.before(app);
   const $ = (id: string) => app.querySelector<HTMLElement>(`[data-component-control="${id}"]`) || app.querySelector<HTMLElement>(`#${CSS.escape(id)}`)!;
   const button = (id: string) => $(id) as HTMLButtonElement;
-  $("other-title").textContent = titles[component];
+  // The h1 already names the task; the h2 names what this screen does.
+  const sections: Record<ExtraComponentId, string> = { tomcat: "Java check and releases", mailpit: "Set up and open", filezilla: "Migration guide", mercury: "Startup settings" };
+  $("other-title").textContent = sections[component];
   $("other-lead").textContent = descriptions[component];
   app.querySelector("[data-component-subtitle]")!.textContent = titles[component];
   let busy = false;

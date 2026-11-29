@@ -199,34 +199,40 @@ export function initSites(host: SitesHost): Sites {
     const list = $("sites-list");
     list.replaceChildren();
     for (const site of s.sites) {
-      const li = document.createElement("li");
-      li.className = "check check-info site-row";
-      const text = document.createElement("span");
-      text.className = "check-body";
+      const tr = document.createElement("tr");
       const address = site.https_url ?? site.http_url;
-      text.textContent = `${address} → ${site.folder}${site.folder_exists ? "" : " (the folder is missing)"}`;
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "secondary";
-      open.textContent = "Open";
-      open.setAttribute("aria-label", `Open ${address}`);
-      open.addEventListener("click", () => void openHttpUrl(address).catch((e) => showError(String(e))));
-      const remove = document.createElement("button");
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.className = "secondary";
-      edit.textContent = "Edit";
-      edit.setAttribute("aria-label", `Edit ${site.domain}`);
-      edit.addEventListener("click", () => startEdit(site));
-      remove.type = "button";
-      remove.className = "secondary";
-      remove.textContent = "Remove";
-      remove.setAttribute("aria-label", `Remove ${site.domain}`);
-      remove.addEventListener("click", () => void openConfirmRemove(site).catch((e) => showError(String(e))));
-      li.append(text, open, edit, remove);
-      list.appendChild(li);
+      const domain = document.createElement("td");
+      domain.append(Object.assign(document.createElement("strong"), { textContent: site.domain }), Object.assign(document.createElement("span"), { className: "muted", textContent: address }));
+      const folder = document.createElement("td");
+      folder.className = "mono";
+      folder.textContent = `${site.folder}${site.folder_exists ? "" : " (the folder is missing)"}`;
+      const access = document.createElement("td");
+      const badge = (text: string, kind: string) => Object.assign(document.createElement("span"), { className: `badge ${kind}`, textContent: text });
+      access.append(site.https ? badge("HTTPS", "is-success") : badge("HTTP only", ""), " ", site.local_only === true ? badge("This computer only", "") : badge("Network", "is-info"));
+      const actions = document.createElement("td");
+      const row = document.createElement("div");
+      row.className = "row-actions";
+      const action = (text: string, label: string, onClick: () => void) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "secondary";
+        b.textContent = text;
+        b.setAttribute("aria-label", `${label} ${text === "Open" ? address : site.domain}`);
+        b.addEventListener("click", onClick);
+        return b;
+      };
+      row.append(
+        action("Open", "Open", () => void openHttpUrl(address).catch((e) => showError(String(e)))),
+        action("Edit", "Edit", () => startEdit(site)),
+        action("Remove", "Remove", () => void openConfirmRemove(site).catch((e) => showError(String(e)))),
+      );
+      actions.append(row);
+      tr.append(domain, folder, access, actions);
+      list.appendChild(tr);
     }
     $("sites-current").hidden = !s.sites.length;
+    $("sites-empty").hidden = !!s.sites.length;
+    button("sites-add").hidden = false;
     $("sites-out-of-date-text").textContent = s.out_of_date ?? "";
     $("sites-out-of-date").hidden = !s.out_of_date;
     button("sites-recover").hidden = !s.configuration_recovery_pending;
@@ -254,6 +260,7 @@ export function initSites(host: SitesHost): Sites {
     $("sites-editing").hidden = false;
     button("sites-edit-cancel").hidden = false;
     $("sites-form-title").textContent = "Edit this site";
+    setFormOpen(true);
     $("sites-review-title").textContent = "Before applying changes";
     $("sites-scope-group").hidden = !(site.https && !status?.certificate_set_up);
     showPage("overview", "Edit local domain");
@@ -261,7 +268,13 @@ export function initSites(host: SitesHost): Sites {
     scheduleCheck(0);
   }
 
+  function setFormOpen(open: boolean) {
+    $("sites-form").hidden = !open;
+    button("sites-add").setAttribute("aria-expanded", String(open));
+  }
+
   function resetEditor() {
+    setFormOpen(false);
     editing = null;
     pendingSave = null;
     checked = null;
@@ -300,7 +313,6 @@ export function initSites(host: SitesHost): Sites {
         : "The app makes a certificate for localhost and this name (Local HTTPS) and asks Windows to trust it."
       : `Not available: ${s.https_blockers.join(" ")}`;
     $("sites-scope-group").hidden = !(field("sites-https").checked && !s.certificate_set_up);
-    $("sites-form").hidden = false;
   }
 
   async function load() {
@@ -317,8 +329,10 @@ export function initSites(host: SitesHost): Sites {
     } catch (e) {
       status = null;
       $("sites-status").textContent = "";
-      $("sites-form").hidden = true;
+      setFormOpen(false);
+      button("sites-add").hidden = true;
       $("sites-current").hidden = true;
+      $("sites-empty").hidden = true;
       showError(`Couldn't read the settings: ${String(e)}`);
     }
   }
@@ -571,7 +585,7 @@ export function initSites(host: SitesHost): Sites {
       try {
         await invoke("https_recover_configuration", { typedPath: typed });
         setBusy(false);
-        showPage("overview", "Local domains");
+        showPage("overview", "Your local domains");
         await load();
       } catch (e) { setBusy(false); showError(`Couldn't restore the saved settings: ${String(e)}`); }
     }
@@ -652,12 +666,19 @@ export function initSites(host: SitesHost): Sites {
     if (!busy) host.changeMode();
   });
   button("sites-recheck").addEventListener("click", guard(load));
-  button("sites-edit-cancel").addEventListener("click", guard(async () => {
+  const closeForm = guard(async () => {
     if (busy) return;
     resetEditor();
-    showPage("overview", "Local domains");
+    showPage("overview", "Your local domains");
     if (status) renderForm(status);
-  }));
+  });
+  button("sites-edit-cancel").addEventListener("click", closeForm);
+  button("sites-add").addEventListener("click", () => {
+    if (busy) return;
+    if (!$("sites-form").hidden) { closeForm(); return; }
+    setFormOpen(true);
+    $("sites-form-title").focus();
+  });
   $("sites-path-prefixes").addEventListener("input", () => scheduleCheck());
   button("sites-recover").addEventListener("click", guard(openConfirmRecovery));
   ($("sites-folder-pick") as HTMLSelectElement).addEventListener("change", (e) => {
@@ -687,9 +708,9 @@ export function initSites(host: SitesHost): Sites {
   button("sites-to-confirm").addEventListener("click", guard(openConfirmAdd));
   button("sites-relaunch").addEventListener("click", guard(relaunch));
   button("sites-go").addEventListener("click", guard(go));
-  button("sites-confirm-back").addEventListener("click", () => showPage("overview", "Local domains"));
+  button("sites-confirm-back").addEventListener("click", () => showPage("overview", "Your local domains"));
   button("sites-done-back").addEventListener("click", guard(async () => {
-    showPage("overview", "Local domains");
+    showPage("overview", "Your local domains");
     await load();
   }));
   button("sites-open").addEventListener("click", guard(async () => {
@@ -699,7 +720,7 @@ export function initSites(host: SitesHost): Sites {
   return {
     async enter() {
       resetEditor();
-      showPage("overview", "Local domains");
+      showPage("overview", "Your local domains");
       await load();
     },
     onProgress(message: string) {

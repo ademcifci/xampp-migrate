@@ -50,15 +50,20 @@
       </header>
       <main id="mode-main" class="mode-main">
         <h2 id="mode-title" class="page-title" tabindex="-1">What do you want to do?</h2>
-        <p class="callout warning-notice portable-xampp-note" role="note">
-          <strong>Apache and MySQL must be installed as Windows services.</strong>
-          The XAMPP installer doesn’t do this by itself: open the XAMPP Control Panel as administrator
-          and tick the box in the Service column next to Apache and MySQL. Portable XAMPP (on a USB
-          stick, or unpacked from the .zip or .7z) isn’t supported.
-        </p>
+        <div class="callout warning-notice portable-xampp-note" role="note">
+          <p><strong>Apache and MySQL must be installed as Windows services.</strong></p>
+          <details>
+            <summary>Why?</summary>
+            <p>
+              The XAMPP installer doesn’t do this by itself: open the XAMPP Control Panel as administrator
+              and tick the box in the Service column next to Apache and MySQL. Portable XAMPP (on a USB
+              stick, or unpacked from the .zip or .7z) isn’t supported.
+            </p>
+          </details>
+        </div>
         <ul class="mode-choices">
           <li class="card mode-choice">
-            <h3>Automatic upgrade</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>Automatic upgrade</h3>
             <p>
               Answer a few questions, then the app backs up your install, downloads and checks the
               new version, and tests it with your data. Your current XAMPP isn't changed during any
@@ -67,24 +72,29 @@
             <button type="button" id="mode-auto" class="primary-action">Automatic upgrade (recommended)</button>
           </li>
           <li class="card mode-choice">
-            <h3>Advanced</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg>Advanced</h3>
             <p>Run each stage yourself, in order, and see its full output.</p>
             <button type="button" id="mode-advanced" class="secondary">Advanced (step by step)</button>
           </li>
           <li class="card mode-choice">
-            <h3>Components</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.29 7 8.71 5 8.71-5"/><path d="m7.5 4.27 9 5.15"/></svg>Components</h3>
             <p>
               Update individual components, set up test mail, or manage older bundled servers.
             </p>
             <button type="button" id="mode-parts" class="secondary">Components</button>
           </li>
           <li class="card mode-choice">
-            <h3>Servers and logs</h3><p>Check what is running, start or stop servers, and investigate errors.</p>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></svg>Servers</h3>
+            <p>Check what is running, and start or stop servers.</p>
             <button type="button" id="mode-servers" class="secondary">Servers</button>
+          </li>
+          <li class="card mode-choice">
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>Logs</h3>
+            <p>Find errors across your XAMPP servers.</p>
             <button type="button" id="mode-logs" class="secondary">View logs</button>
           </li>
           <li class="card mode-choice">
-            <h3>Local HTTPS</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Local HTTPS</h3>
             <p>
               Give <code>https://localhost</code> and your local site names a certificate your
               browsers trust, without warnings. PHP, MariaDB and your sites stay as they are.
@@ -92,7 +102,7 @@
             <button type="button" id="mode-https" class="secondary">Local HTTPS</button>
           </li>
           <li class="card mode-choice">
-            <h3>Local domains</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>Local domains</h3>
             <p>
               Open a site at a name of its own, such as <code>http://mysite.test/</code> instead of
               <code>http://localhost/mysite/</code>. The site's files stay where they are.
@@ -100,19 +110,11 @@
             <button type="button" id="mode-sites" class="secondary">Local domains</button>
           </li>
           <li class="card mode-choice">
-            <h3>Settings</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>Settings</h3>
             <p>
               Every migration/cutover setting on one screen, instead of spread across the Advanced flow's steps.
             </p>
             <button type="button" id="mode-settings" class="secondary">Settings</button>
-          </li>
-          <li class="card mode-choice">
-            <h3>Run a wizard step out of sequence</h3>
-            <p>
-              For a normal cutover, use Advanced mode instead — this is only for forcing one named step to run on
-              a session that's already ahead of (or behind) it, such as after Automatic upgrade.
-            </p>
-            <button type="button" id="mode-wizard-steps" class="secondary">Run a step out of sequence</button>
           </li>
         </ul>
         <div id="mode-recovery-note" class="mode-note" hidden>
@@ -127,21 +129,27 @@
     </div>
 
     <div class="app" id="servers-app" hidden>
-      <header class="app-header"><div class="brand"><h1 class="brand-title">Servers</h1></div><button type="button" id="servers-back" class="ghost">Back</button></header>
+      <header class="app-header"><div class="brand"><h1 class="brand-title">Servers</h1></div></header>
       <main id="servers-main" class="mode-main">
         <h2 id="servers-title" class="page-title" tabindex="-1">Your servers</h2>
         <p>Start, stop or restart a server without changing its startup settings. Use Components for updates and permanent disable/restore actions.</p>
-        <p id="servers-root"></p><p id="servers-elevation"></p>
-        <button type="button" id="servers-relaunch" class="secondary" hidden>Restart as administrator</button>
+        <div id="servers-elevation-note" class="callout safe-banner" hidden>
+          <p id="servers-elevation"></p>
+          <button type="button" id="servers-relaunch" class="secondary">Restart as administrator</button>
+        </div>
         <p id="servers-status" role="status" aria-live="polite"></p>
         <div id="servers-job" role="status" hidden><span id="servers-progress"></span> <button type="button" id="servers-cancel">Cancel</button></div>
-        <div class="component-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all">Stop all</button><button type="button" id="servers-logs" class="ghost">Logs</button></div>
-        <div id="servers-list"></div>
+        <div class="list-header"><h3>All servers</h3><div class="header-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all" class="secondary">Stop all</button><button type="button" id="servers-logs" class="ghost">Logs</button></div></div>
+        <div class="table-wrap">
+          <table id="servers-list" class="data-table">
+            <thead><tr><th scope="col">Status</th><th scope="col">Server</th><th scope="col">Runs as</th><th scope="col">PID</th><th scope="col">Ports</th><th scope="col">Actions</th></tr></thead>
+          </table>
+        </div>
       </main>
     </div>
 
     <div class="app" id="logs-app" hidden>
-      <header class="app-header"><div class="brand"><h1 class="brand-title">Logs</h1></div><button type="button" id="logs-back" class="ghost">Back to Servers</button></header>
+      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="logs-back" class="ghost">Servers</button><span aria-hidden="true">›</span></nav><h1 class="brand-title">Logs</h1></div></header>
       <main id="logs-main" class="mode-main">
         <h2 id="logs-title" class="page-title" tabindex="-1">Log viewer</h2>
         <p class="logs-intro">Find errors across your XAMPP servers. Choose a source, then narrow the results below.</p>
@@ -154,12 +162,13 @@
             <label id="logs-since-wrap" hidden>Since (include UTC or offset)<input id="logs-since" type="text" placeholder="2026-11-28T12:00:00Z"></label>
             <label>Contains text<input id="logs-text" type="search" maxlength="4096" autocomplete="off"></label>
           </div>
-          <div class="component-actions"><button type="submit">Apply filters</button><button type="button" id="logs-refresh" class="ghost" title="Read sources again and clear session file approvals">Refresh sources</button><label><input id="logs-follow" type="checkbox" checked> Watch for new entries</label></div>
+          <div class="component-actions"><button type="submit" class="primary-action">Apply filters</button><button type="button" id="logs-refresh" class="ghost" title="Read sources again and clear session file approvals">Refresh sources</button><label class="switch-label"><input id="logs-follow" type="checkbox" class="switch" checked> Watch for new entries</label></div>
         </form>
         <div id="logs-counts" class="logs-counts" aria-label="Recent errors and warnings"></div>
         <div class="logs-result-heading"><h3>Entries</h3><button type="button" id="logs-source-health" class="secondary">View sources and coverage</button></div>
         <div class="logs-live-actions"><button type="button" id="logs-latest" disabled>Latest entries shown</button><span class="muted">Recent entries only · history may be incomplete</span></div>
         <p id="logs-page-status"></p>
+        <p id="logs-empty" class="empty-state" hidden>No log entries to show. Try another source or severity, or open Sources and coverage below to see why a source is empty.</p>
         <div id="logs-table-wrap" class="logs-scroll" tabindex="0" role="region" aria-label="Log entries">
           <table><caption>Retained log entries, newest verified times first</caption><thead><tr><th scope="col">Select</th><th scope="col">Time</th><th scope="col">Source</th><th scope="col">Level</th><th scope="col">Message</th></tr></thead><tbody id="logs-entries"></tbody></table>
         </div>
@@ -177,8 +186,10 @@
 
     <div class="app narrow-app" id="parts-app" hidden>
       <header class="app-header">
-        <div class="brand"><h1 class="brand-title">Components</h1></div>
-        <button type="button" id="parts-back" class="ghost">Back</button>
+        <div class="brand">
+          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="parts-back" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
+          <h1 class="brand-title">Components</h1>
+        </div>
       </header>
       <main id="parts-main" class="mode-main">
         <button type="button" class="secondary servers-link">Servers</button>
@@ -187,40 +198,40 @@
         <p id="parts-status" role="status">Reading installed versions…</p>
         <ul class="mode-choices">
           <li class="card mode-choice">
-            <h3>PHP</h3>
-            <p id="parts-php-version">Installed version not checked.</p>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>PHP</h3>
+            <p id="parts-php-version" class="muted">Installed version not checked.</p>
             <p>Check security fixes and update the PHP used by your websites.</p>
             <button type="button" id="mode-php" class="secondary">Update PHP</button>
           </li>
           <li class="card mode-choice">
-            <h3>MariaDB</h3>
-            <p id="parts-mariadb-version">Installed version not checked.</p>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg>MariaDB</h3>
+            <p id="parts-mariadb-version" class="muted">Installed version not checked.</p>
             <p>Check support dates, then move to a supported version after a rehearsal on a copy of your databases.</p>
             <button type="button" id="mode-mariadb" class="secondary">Update MariaDB</button>
           </li>
           <li class="card mode-choice">
-            <h3>phpMyAdmin</h3>
-            <p id="parts-phpmyadmin-version">Installed version not checked.</p>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>phpMyAdmin</h3>
+            <p id="parts-phpmyadmin-version" class="muted">Installed version not checked.</p>
             <p>Check your configuration and PHP compatibility, and see available releases.</p>
             <button type="button" id="mode-phpmyadmin" class="secondary">Update phpMyAdmin</button>
           </li>
           <li class="card mode-choice" id="mode-other-card">
-            <h3>Tomcat</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></svg>Tomcat</h3>
             <p id="mode-other-text">Check Java compatibility, prepare an update, and manage retained versions.</p>
             <button type="button" id="mode-other" class="secondary">Update Tomcat</button>
           </li>
           <li class="card mode-choice">
-            <h3>Test mail · Mailpit</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>Test mail · Mailpit</h3>
             <p>Catch mail from your local sites in a browser. Set up Mailpit or manage an existing setup.</p>
             <button type="button" class="secondary" data-manage-component="mailpit">Set up / open Mailpit</button>
           </li>
           <li class="card mode-choice">
-            <h3>FTP · FileZilla</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>FTP · FileZilla</h3>
             <p>Follow the migration guide for FileZilla 1.x, or disable the old bundled server.</p>
             <button type="button" class="secondary" data-manage-component="filezilla">Migrate FileZilla</button>
           </li>
           <li class="card mode-choice">
-            <h3>Legacy mail · Mercury</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>Legacy mail · Mercury</h3>
             <p>Inspect or disable Mercury. For local test mail, choose Mailpit instead.</p>
             <button type="button" class="secondary" data-manage-component="mercury">Disable / restore Mercury</button>
           </li>
@@ -691,26 +702,33 @@
           <!-- Overview and the add form -->
           <div class="sites-page" data-sites-page="overview">
             <p class="lead">Give a folder its own name, so it opens at <code>http://mysite.test/</code>.</p>
-            <p>
-              The app adds the site to Apache's settings and points the name at this computer in the
-              Windows hosts file. The folder isn't moved or changed, and its current address keeps
-              working.
-            </p>
-            <p id="sites-status" class="result-line" role="status"></p>
+            <div class="list-header">
+              <p id="sites-status" class="result-line" role="status"></p>
+              <button type="button" id="sites-add" class="primary-action" aria-expanded="false" aria-controls="sites-form">Add a site</button>
+            </div>
 
             <div id="sites-out-of-date" class="callout warning-notice" hidden>
               <p id="sites-out-of-date-text"></p>
               <button type="button" id="sites-recover" class="secondary" hidden>Restore interrupted changes</button>
             </div>
-            <div id="sites-current" hidden>
-              <h3 class="block-title">Your local domains</h3>
-              <ul id="sites-list" class="check-list" aria-label="Local domains"></ul>
+            <p id="sites-empty" class="empty-state" hidden>No local domains yet. Choose Add a site to give a folder its own name.</p>
+            <div id="sites-current" class="table-wrap" hidden>
+              <table class="data-table">
+                <caption class="sr-only">Your local domains</caption>
+                <thead><tr><th scope="col">Domain</th><th scope="col">Folder</th><th scope="col">Access</th><th scope="col">Actions</th></tr></thead>
+                <tbody id="sites-list"></tbody>
+              </table>
             </div>
 
-            <div id="sites-form" hidden>
+            <div id="sites-form" class="form-section" hidden>
+              <p>
+                The app adds the site to Apache's settings and points the name at this computer in the
+                Windows hosts file. The folder isn't moved or changed, and its current address keeps
+                working.
+              </p>
               <p id="sites-editing" class="callout" hidden></p>
               <button type="button" id="sites-edit-cancel" class="secondary" hidden>Cancel edit</button>
-              <h3 class="block-title" id="sites-form-title">Add a site</h3>
+              <h3 class="block-title" id="sites-form-title" tabindex="-1">Add a site</h3>
               <div class="field">
                 <label for="sites-folder">Folder <span class="req">(required)</span></label>
                 <p id="sites-folder-hint" class="field-hint">Choose one of your <code>htdocs</code> folders. To use a folder elsewhere under XAMPP, tick the option below.</p>
@@ -1843,9 +1861,6 @@
           <h1 class="brand-title">Settings</h1>
           <p class="subtitle">All migration/cutover settings, in one place.</p>
         </div>
-        <div class="header-meta">
-          <button type="button" id="settings-back" class="ghost">Back to menu</button>
-        </div>
       </header>
       <main id="settings-main" class="auto-main">
         <h2 id="settings-title" class="page-title" tabindex="-1">Migration settings</h2>
@@ -1853,9 +1868,15 @@
           These are the same settings as the Advanced flow's "Paths &amp; settings" and "Cutover wizard" steps —
           edit them here or there, either way they stay in sync and Save settings saves all of them.
         </p>
-
-        <details class="details-block" open>
-          <summary>Paths &amp; version</summary>
+        <nav class="settings-nav" aria-label="Settings sections">
+          <a href="#settings-paths">Paths &amp; version</a>
+          <a href="#settings-backup">Backup &amp; staging</a>
+          <a href="#settings-limits">Upgrade limits</a>
+          <a href="#settings-diagnostics">Diagnostics</a>
+          <a href="#settings-danger">Danger zone</a>
+        </nav>
+        <section id="settings-paths" class="card settings-section" aria-labelledby="settings-paths-title">
+          <h3 id="settings-paths-title">Paths &amp; version</h3>
           <div class="field">
             <label for="settings-work-root">Work root</label>
             <div class="path-row">
@@ -1881,10 +1902,9 @@
               <button type="button" class="browse secondary" data-target="settings-rollback-root" aria-label="Browse for the rollback path folder">Browse…</button>
             </div>
           </div>
-        </details>
-
-        <details class="details-block" open>
-          <summary>Backup &amp; staging options</summary>
+        </section>
+        <section id="settings-backup" class="card settings-section" aria-labelledby="settings-backup-title">
+          <h3 id="settings-backup-title">Backup &amp; staging</h3>
           <div class="field">
             <label for="settings-backup-databases">Include databases</label>
             <p class="field-hint">Comma-separated names. Leave it empty to back up every user database.</p>
@@ -1920,10 +1940,9 @@
             <p class="field-hint">Comma-separated. Leave it empty to detect them from the XAMPP folder.</p>
             <input id="settings-service-backup-names" type="text" spellcheck="false" autocomplete="off" />
           </div>
-        </details>
-
-        <details class="details-block" open>
-          <summary>Promote / htdocs reconcile limits</summary>
+        </section>
+        <section id="settings-limits" class="card settings-section" aria-labelledby="settings-limits-title">
+          <h3 id="settings-limits-title">Upgrade limits</h3>
           <div class="checkbox-row">
             <input id="settings-preserve-promote-acls" class="switch" type="checkbox" />
             <label for="settings-preserve-promote-acls">Preserve NTFS permissions when promoting</label>
@@ -1954,10 +1973,9 @@
             Off by default: a full upgrade installs the new version's <code>htdocs\dashboard</code>, XAMPP's own welcome pages, so they name the version you now run. Anything you added or changed inside that folder is not carried; it stays in the backup and in the old install. Everything else under <code>htdocs</code> is always yours. Turn this on to keep the current dashboard instead. It applies the next time the new install is assembled.
           </p>
           <p id="settings-keep-old-dashboard-effective-hint" class="field-hint" role="status"></p>
-        </details>
-
-        <details class="details-block" open>
-          <summary>Diagnostics, health &amp; production access</summary>
+        </section>
+        <section id="settings-diagnostics" class="card settings-section" aria-labelledby="settings-diagnostics-title">
+          <h3 id="settings-diagnostics-title">Diagnostics &amp; health</h3>
           <div class="checkbox-row">
             <input id="settings-full-snapshot-inventory" class="switch" type="checkbox" />
             <label for="settings-full-snapshot-inventory">Full MariaDB datadir inventory at cold snapshot</label>
@@ -1968,6 +1986,9 @@
             <label for="settings-allow-remote-health-urls">Allow non-loopback health probe URLs</label>
           </div>
           <p id="settings-allow-remote-health-urls-effective-hint" class="field-hint" role="status"></p>
+        </section>
+        <section id="settings-danger" class="card settings-section settings-danger" aria-labelledby="settings-danger-title">
+          <h3 id="settings-danger-title">Danger zone</h3>
           <div class="checkbox-row">
             <input id="settings-allow-production-readonly" class="switch" type="checkbox" />
             <label for="settings-allow-production-readonly">Allow reading production (cold snapshot, httpd -t)</label>
@@ -1978,14 +1999,17 @@
             <label for="settings-allow-production-cutover">Allow production cutover writes</label>
           </div>
           <p class="field-hint checkbox-hint">Requires <em>both</em> this checkbox and <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code> set before launch — deliberately not settable from here either; see below.</p>
-        </details>
-
-        <div class="action-row">
-          <button type="button" id="settings-save" class="primary-action">Save settings</button>
-        </div>
+        </section>
 
         <details class="details-block">
-          <summary>Apply environment overrides on restart</summary>
+          <summary>Environment variables and restart overrides</summary>
+          <h4>If something goes wrong</h4>
+        <p class="hint">
+          <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES</code>/<code>_READS</code> gate production changes
+          independently of the checkboxes above — set them in a shortcut or shell before launch, or use
+          Authorize in the Advanced flow's cutover-wizard step instead.
+        </p>
+          <h4>Apply environment overrides on restart</h4>
           <p class="field-hint">
             These <code>XAMPP_TOOLBOX_*</code> variables are read once when the app starts and override the saved
             settings above, on this machine, until it restarts without them. Using one here saves nothing by
@@ -2022,12 +2046,10 @@
           </div>
         </details>
 
-        <h3 class="block-title">If something goes wrong</h3>
-        <p class="hint">
-          <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES</code>/<code>_READS</code> gate production changes
-          independently of the checkboxes above — set them in a shortcut or shell before launch, or use
-          Authorize in the Advanced flow's cutover-wizard step instead.
-        </p>
+        <div class="wizard-footer settings-savebar">
+          <p id="settings-dirty" class="muted" role="status"></p>
+          <button type="button" id="settings-save" class="primary-action">Save settings</button>
+        </div>
       </main>
     </div>
 
@@ -2151,6 +2173,7 @@
         </div>
         <div class="header-meta">
           <span id="step-badge" class="step-badge">Step 1 of 9</span>
+          <button type="button" id="mode-wizard-steps" class="ghost">Run a step out of sequence</button>
           <button type="button" id="advanced-change-mode" class="ghost">Change mode</button>
         </div>
       </header>

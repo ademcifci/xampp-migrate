@@ -812,6 +812,12 @@ function writeForm(s: AppSettings) {
   updateXamppRootWarning();
   void updateOperatorSettingsEffectiveHints();
   formBaseline = JSON.stringify(readForm());
+  updateSettingsDirty();
+}
+
+/// The Settings save bar says so when the form differs from what was last saved or loaded.
+function updateSettingsDirty() {
+  $("settings-dirty").textContent = formBaseline !== null && JSON.stringify(readForm()) !== formBaseline ? "Unsaved changes" : "";
 }
 
 // `writeForm()` sets each original field's `.value`/`.checked` directly, so
@@ -1400,6 +1406,7 @@ async function saveSettings() {
   if (json === formBaseline) return;
   await invoke("set_settings", { settings });
   formBaseline = json;
+  updateSettingsDirty();
   savedWorkRoot = settings.work_root;
   await updateOperatorSettingsEffectiveHints();
 }
@@ -1679,6 +1686,7 @@ function showMode(mode: Mode, moveFocus = true) {
     showGuideStep(guideIndex);
   } else if (mode === "settings") {
     document.title = `Settings — ${APP_TITLE}`;
+    updateSettingsDirty();
     if (moveFocus) ($("settings-title") as HTMLHeadingElement).focus();
   } else if (mode === "wizardSteps") {
     document.title = `Run a step out of sequence — ${APP_TITLE}`;
@@ -1690,7 +1698,6 @@ function showMode(mode: Mode, moveFocus = true) {
 }
 
 const servers = initServers({
-  back() { showMode("choose"); },
   openLogs(id) { showMode("logs"); logs.enter(id); },
   openUpdate(id) {
     if (id === "mariadb") { showMode("mariadb"); void mariaDbUpdate.enter(); }
@@ -1885,7 +1892,6 @@ function initModes() {
       reportAppError(`Could not load settings: ${statusSummary(String(e))}`);
     }
   });
-  $("settings-back").addEventListener("click", () => showMode("choose"));
   $("mode-wizard-steps").addEventListener("click", () => showMode("wizardSteps"));
   $("wizard-steps-back").addEventListener("click", () => showMode("choose"));
   $("btn-wizard-goto-steps").addEventListener("click", () => showMode("wizardSteps"));
@@ -2017,6 +2023,8 @@ function wireSettingsFieldMirrors() {
 
 function wireSettingsScreen() {
   wireSettingsFieldMirrors();
+  // The mirrors run on the field itself first, so readForm() already sees the edit when this bubbles up.
+  for (const type of ["input", "change"]) $("settings-app").addEventListener(type, updateSettingsDirty);
   $("settings-save").addEventListener("click", () =>
     runAction("Saving…", async () => {
       await saveSettings();

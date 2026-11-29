@@ -2663,7 +2663,7 @@ async function testOtherComponents(browser) {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
   check("keyboard Enter opens the page", await page.isVisible("#tomcat-app"));
-  check("Tomcat has its own task heading and no component tabs", await page.textContent('#tomcat-other-title') === 'Update Tomcat' && await page.locator('[data-other-choice]').count() === 0);
+  check("Tomcat has its own task heading and no component tabs", await page.textContent('#tomcat-other-title') === 'Java check and releases' && await page.locator('[data-other-choice]').count() === 0);
   check("Tomcat screen does not render mail or FTP controls", await page.locator('#tomcat-app #mailpit-body, #tomcat-app [data-component="filezilla"], #tomcat-app [data-component="mercury"]').count() === 0);
   check("focus moves to the heading", (await focusedId(page)) === "tomcat-other-title");
   check("disable controls explain their effect separately from temporary stop", (await page.textContent(".component-disable")).includes("For a temporary stop, use Servers."));
@@ -3384,7 +3384,8 @@ async function testServers(browser) {
       state.concurrent--;
       return { root: "D:\\fixture", elevated: false, rows: [
         { id: "apache", name: "Apache", version: null, status: "Unknown", how: "Windows service", pids: [], ports: [{port: 80, holder: "Other PID 7"}], can_start: true, can_stop: false, can_restart: false, needs_admin_start: true, needs_admin_stop: true, needs_admin_restart: true, stop_needs_password: false, reason: "Not available" },
-        { id: "mariadb", name: "MariaDB", version: "11.4", status: "Running", how: "Control Panel", pids: [42], ports: [{port: 3306, holder: null}], can_start: false, can_stop: true, can_restart: false, needs_admin_start: true, needs_admin_stop: false, needs_admin_restart: true, stop_needs_password: true, reason: null }
+        { id: "mariadb", name: "MariaDB", version: "11.4", status: "Running", how: "Control Panel", pids: [42], ports: [{port: 3306, holder: null}], can_start: false, can_stop: true, can_restart: false, needs_admin_start: true, needs_admin_stop: false, needs_admin_restart: true, stop_needs_password: true, reason: null },
+        { id: "mercury", name: "Mercury", version: null, status: "Stopped", how: "Not running", pids: [], ports: [], can_start: false, can_stop: false, can_restart: false, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null }
       ] };
     }
     if (cmd === "servers_action") { state.action = args; return { outcomes: [{id: "mariadb", action: args.action, success: false, message: "Failed <img src=x>\\nlog tail"}, {id: "apache", action: args.action, success: true, message: "Done"}] }; }
@@ -3395,15 +3396,18 @@ async function testServers(browser) {
   await page.waitForSelector(".servers-row");
   const rows = page.locator(".servers-row");
   check("unknown version and status, PID and port owner render", (await rows.nth(0).innerText()).includes("Unknown") && (await rows.nth(0).innerText()).includes("Other PID 7") && (await rows.nth(1).innerText()).includes("42"));
-  check("status gets an icon state besides its text", (await rows.nth(0).locator('dd[data-status="other"]').innerText()) === "Unknown" && (await rows.nth(1).locator('dd[data-status="running"]').innerText()) === "Running");
-  check("capability and administrator rights disable actions independently", await rows.nth(0).getByRole("button", {name:"Start", exact:true}).isDisabled() && await rows.nth(1).getByRole("button", {name:"Stop", exact:true}).isEnabled());
+  check("one compact table row per server, PID and ports in the mono font", await page.locator("#servers-list th[scope=col]").count() === 6 && await rows.count() === 3 && await rows.nth(1).locator("td.mono").first().evaluate(el => getComputedStyle(el).fontFamily.includes("Consolas")) && (await rows.nth(1).locator("td.mono").first().innerText()) === "42");
+  check("a server that is not installed is dimmed but still has its actions", await page.locator(".servers-row.is-absent").count() === 1 && await rows.nth(2).getByRole("button", { name: "Logs (Mercury)", exact: true }).isVisible());
+  check("the administrator note is one callout above the list, with its action", await page.isVisible("#servers-elevation-note") && await page.isVisible("#servers-relaunch") && await page.locator("#servers-back").count() === 0);
+  check("status gets an icon state besides its text", (await rows.nth(0).locator('[data-status="other"]').innerText()) === "Unknown" && (await rows.nth(1).locator('[data-status="running"]').innerText()) === "Running");
+  check("capability and administrator rights disable actions independently", await rows.nth(0).getByRole("button", {name:"Start (Apache)", exact:true}).isDisabled() && await rows.nth(1).getByRole("button", {name:"Stop (MariaDB)", exact:true}).isEnabled());
   await page.fill("#servers-db-password", "secret");
-  await rows.nth(1).getByRole("button", {name:"Stop", exact:true}).click();
+  await rows.nth(1).getByRole("button", {name:"Stop (MariaDB)", exact:true}).click();
   await page.waitForFunction(() => !!window.__mockState.action);
   check("action sends snapshot root and temporary password", await page.evaluate(() => window.__mockState.action.root === "D:\\fixture" && window.__mockState.action.id === "mariadb" && window.__mockState.action.password === "secret") && await page.inputValue("#servers-db-password") === "");
   await page.waitForFunction(() => document.querySelector(".servers-error:not([hidden])"));
   check("failure log is text, not HTML", (await rows.nth(1).locator(".servers-error").innerText()).includes("<img src=x>") && await rows.nth(1).locator("img").count() === 0);
-  const stop = rows.nth(1).getByRole("button", {name:"Stop", exact:true}); await stop.focus();
+  const stop = rows.nth(1).getByRole("button", {name:"Stop (MariaDB)", exact:true}); await stop.focus();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForTimeout(150);
   check("refresh preserves focused action", await stop.evaluate(el => el === document.activeElement));
@@ -5556,13 +5560,13 @@ async function testCurrentStackFooter(browser) {
   check("status bar mirrors folder, versions and app version", (await page.textContent("#status-bar-info")).includes("D:\\xampp") && (await page.textContent("#status-bar-info")).includes("PHP 8.2.35 · MariaDB 10.11.19 · phpMyAdmin 5.2.3 · v2.0.0"));
   check("panel is beside app identity and shows actual component versions", (await page.textContent("#app-version-status")).includes("v2.0.0") && (await page.textContent("#current-stack-xampp")) === "8.2.0" && (await page.textContent("#current-stack-mariadb")) === "10.11.19" && (await page.textContent("#current-stack-phpmyadmin")) === "5.2.3");
   check("panel identifies the selected folder and distinguishes file versions from running services", (await page.textContent("#current-stack-root")) === "D:\\xampp" && (await page.textContent("#current-stack-note")).includes("running services may differ"));
-  for (const [open, back] of [["mode-sites", "sites-change-mode"], ["mode-https", "https-change-mode"], ["mode-settings", "settings-back"], ["mode-parts", "parts-back"]]) {
+  for (const [open, back] of [["mode-sites", "sites-change-mode"], ["mode-https", "https-change-mode"], ["mode-settings", "app-sidebar-home"], ["mode-parts", "parts-back"]]) {
     await closeDetails(page);
     await page.click(`#${open}`);
     await openDetails(page);
     check(`${open}: one shared stack panel remains visible`, await page.isVisible("#current-stack") && await page.locator("#current-stack").count() === 1);
     await closeDetails(page);
-    await page.click(`#${back}`);
+    await (back === "app-sidebar-home" ? page.locator('#app-sidebar [data-task-destination="choose"]') : page.locator(`#${back}`)).click();
     await openDetails(page);
   }
   await page.locator("#current-stack").screenshot({ path: ".local-work/current-stack-footer-1100.png" });
@@ -5621,7 +5625,9 @@ async function testSiteEditingAndPaths(browser) {
   await withMockedTauri(page, sitesMock, { elevated: true, sites: [seed("dashboard.test", "D:\\xampp\\htdocs\\dashboard", true), seed("other.test", "D:\\xampp\\htdocs\\other")] });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-sites");
+  check("existing domains come first as a table; the add form is collapsed", await page.locator("#sites-list tr").count() === 2 && await page.isHidden("#sites-form") && await page.evaluate(() => !!(document.getElementById("sites-current").compareDocumentPosition(document.getElementById("sites-form")) & Node.DOCUMENT_POSITION_FOLLOWING)) && (await page.locator("#sites-list tr").first().innerText()).includes("HTTPS"));
   await page.getByRole("button", { name: "Edit dashboard.test", exact: true }).click();
+  check("Edit opens the same form, expanded", await page.isVisible("#sites-form") && await page.getAttribute("#sites-add", "aria-expanded") === "true");
   await page.locator("#sites-path-suggestions").filter({ hasText: "index.html: /dashboard/stylesheets/all.css" }).waitFor();
   check("editing an older saved site loads folder, name and HTTPS with no implicit aliases", await page.inputValue("#sites-folder") === "D:\\xampp\\htdocs\\dashboard" && await page.inputValue("#sites-domain") === "dashboard.test" && await page.isChecked("#sites-https") && await page.inputValue("#sites-path-prefixes") === "");
   check("suggestions show evidence and explain generated-URL limits", (await page.textContent("#sites-path-scan-note")).includes("generated URLs"));
@@ -5684,6 +5690,9 @@ async function testSites(browser) {
   check("Local domains screen shown", await page.isVisible("#sites-app"));
   check("focus on the heading", (await focusedId(page)) === "sites-title");
   check("no sites yet: list hidden", await page.isHidden("#sites-current"));
+  check("no sites yet: empty state shown and the form is collapsed", await page.isVisible("#sites-empty") && await page.isHidden("#sites-form") && await page.getAttribute("#sites-add", "aria-expanded") === "false");
+  await page.click("#sites-add");
+  check("Add a site expands the form and moves focus to its heading", await page.isVisible("#sites-form") && await page.getAttribute("#sites-add", "aria-expanded") === "true" && (await focusedId(page)) === "sites-form-title");
   check("htdocs folders offered", (await page.$$("#sites-folder-pick option")).length === 4);
   check("asks for a folder and domain", (await page.textContent("#sites-check-status")) === "Choose a folder and a domain.");
 
@@ -5743,7 +5752,7 @@ async function testSites(browser) {
 
   await page.click("#sites-done-back");
   await page.waitForTimeout(300);
-  check("site listed", (await page.textContent("#sites-list")).includes("https://blog.test/ → D:\\xampp\\htdocs\\blog"));
+  check("site listed with its address and folder", (await page.textContent("#sites-list")).includes("https://blog.test/") && (await page.textContent("#sites-list")).includes("D:\\xampp\\htdocs\\blog"));
   check("form cleared", (await page.inputValue("#sites-domain")) === "");
   await page.click("#sites-list button[aria-label='Remove blog.test']");
   await page.waitForTimeout(300);
@@ -5833,14 +5842,26 @@ async function testWorkRootLockFooter(browser) {
 async function testAppShell(browser) {
   console.log("App shell: sidebar, theme, status bar, scrolling");
   const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
-  await withMockedTauri(page, (cmd) => cmd === "get_settings"
-    ? { work_root: "D:\\w", xampp_root: null, staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] }
-    : null);
+  await withMockedTauri(page, (cmd, args, state) => {
+    if (cmd === "set_settings") state.saved = true;
+    return cmd === "get_settings"
+      ? { work_root: "D:\\w", xampp_root: null, staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] }
+      : null;
+  });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
-  const current = () => page.evaluate(() => [...document.querySelectorAll('#app-sidebar [aria-current="page"]')].map(b => b.dataset.taskDestination).join());
+  const current =() => page.evaluate(() => [...document.querySelectorAll('#app-sidebar [aria-current="page"]')].map(b => b.dataset.taskDestination).join());
   check("sidebar marks Home on launch", (await current()) === "choose");
+  await page.locator("#mode-parts").locator("xpath=ancestor::li").click({ position: { x: 8, y: 8 } });
+  check("a click anywhere on a Home card opens its screen", await page.isVisible("#parts-app"));
+  await page.click('#app-sidebar [data-task-destination="choose"]');
   await page.click('#app-sidebar [data-task-destination="settings"]');
   check("sidebar opens Settings and marks it", await page.isVisible("#settings-app") && (await current()) === "settings");
+  check("Settings starts without an unsaved-changes notice", (await page.textContent("#settings-dirty")) === "");
+  await page.fill("#settings-work-root", "D:\\w-edited");
+  check("an edit shows Unsaved changes in the save bar", (await page.textContent("#settings-dirty")) === "Unsaved changes");
+  await page.click("#settings-save");
+  await page.waitForFunction(() => document.getElementById("settings-dirty").textContent === "");
+  check("saving clears the notice", await page.evaluate(() => window.__mockState.saved === true));
   await page.click('#app-sidebar [data-task-destination="parts"]');
   check("sidebar opens Components and marks it", await page.isVisible("#parts-app") && (await current()) === "parts");
   await page.evaluate(() => { document.getElementById("app-scroll").scrollTop = 400; });

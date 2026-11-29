@@ -1108,24 +1108,69 @@ code {
 }
 
 .mode-choice {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
 }
 
 .mode-choice h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   margin: 0;
   font-size: var(--text-md);
+}
+
+.card-icon {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .mode-choice p {
   margin: 0 0 0.5rem;
   color: var(--text-secondary);
+}
+
+.mode-choice p:last-of-type {
   flex: 1;
+}
+
+.mode-choice p.muted {
+  color: var(--text-muted);
+  flex: none;
 }
 
 .mode-choice button {
   align-self: flex-start;
+}
+
+/* The card's own button stretches over the whole card, so a click anywhere opens it. */
+.mode-choice button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+}
+
+.mode-choice:hover {
+  border-color: var(--input-border);
+  background: var(--surface-muted);
+}
+
+.mode-choice:has(button:focus-visible) {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.mode-choice button:focus-visible {
+  outline: none;
 }
 
 /* Shown under the mode choices when the installed PHP is behind on security
@@ -1368,7 +1413,8 @@ select[aria-invalid="true"] {
 
 .check-badge,
 .task-badge,
-.seq-status {
+.seq-status,
+.badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1396,7 +1442,8 @@ select[aria-invalid="true"] {
 .check-badge::before,
 .task-badge::before,
 .seq-status::before,
-dd[data-status]::before {
+.badge::before,
+[data-status]::before {
   content: "";
   flex: none;
   width: 1rem;
@@ -1897,6 +1944,24 @@ dd[data-status]::before {
 .update-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
 .update-check p { margin: 0; }
 .portable-xampp-note { margin: 0 0 1rem; max-width: 42rem; }
+.portable-xampp-note summary { cursor: pointer; margin-top: 0.25rem; }
+.portable-xampp-note summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: var(--focus-offset); }
+.portable-xampp-note details p { margin: 0.35rem 0 0; }
+
+/* Local domains: the add form opens in place under the list. */
+.form-section { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); }
+
+/* Settings: one card per group, a section nav under the page header, a save bar at the foot of the column. */
+.settings-section { margin-top: 1rem; scroll-margin-top: 8rem; }
+.settings-section > h3 { margin: 0 0 0.75rem; font-size: var(--text-md); color: var(--text); }
+.settings-nav { position: sticky; top: 4.75rem; z-index: 15; display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; margin: 0.5rem 0; padding: 0.4rem 0.5rem; background: var(--bg); border-bottom: 1px solid var(--border-subtle); }
+.settings-nav a { padding: 0.2rem 0.6rem; border-radius: 999px; color: var(--primary); font-size: var(--text-base); font-weight: 600; }
+.settings-nav a:hover { background: var(--primary-soft); }
+.settings-nav a:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: var(--focus-offset); }
+.settings-danger { border-color: var(--danger-border); background: var(--danger-tint); }
+.settings-danger > h3 { color: var(--danger-strong); }
+.settings-savebar { margin: 1rem -1.5rem 0; border-radius: 0; justify-content: space-between; }
+.settings-savebar p { margin: 0; font-weight: 600; }
 
 :is(.job-row:not([hidden]), #phpmyadmin-feedback.is-busy) {
   position: fixed;
@@ -2076,15 +2141,37 @@ dd[data-status]::before {
 #fz-result { margin-block-start: .75rem; }
 #fz-result ul { padding-inline-start: 1.25rem; }
 
-.servers-row { margin-top: 1rem; }
-.servers-error { white-space: pre-wrap; overflow-wrap: anywhere; }
-.server-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .75rem; }
-.server-facts dt { font-size: var(--text-base); color: var(--text-muted); }
-.server-facts dd { margin: .15rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
-.server-facts dd[data-status]::before { display: inline-block; vertical-align: -.2em; margin-right: .35rem; }
-dd[data-status="running"] { --icon: var(--i-circle-check); --icon-color: var(--success); }
-dd[data-status="stopped"] { --icon: var(--i-circle); --icon-color: var(--text-muted); }
-dd[data-status="other"] { --icon: var(--i-alert); --icon-color: var(--warning); }
+/* Small status pills (log level, site access): the text is the cue, the icon and colour back it up. */
+.badge { --icon: var(--i-circle); padding-right: 0.55rem; font-size: var(--text-sm); white-space: nowrap; }
+.badge.is-success { --icon: var(--i-check); color: var(--success); background: var(--success-soft); }
+.badge.is-warning { --icon: var(--i-alert); color: var(--warning); background: var(--warning-soft); }
+.badge.is-danger { --icon: var(--i-x); color: var(--danger); background: var(--danger-soft); }
+.badge.is-info { --icon: var(--i-info); color: var(--primary-on-soft); background: var(--primary-soft); }
+
+.muted { color: var(--text-muted); }
+.mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+.empty-state { margin: 1rem 0; padding: 2rem 1rem; text-align: center; color: var(--text-secondary); border: 1px dashed var(--border); border-radius: var(--radius); }
+
+/* Lists as tables: one row per item, wrapping inside the page width; the wrapper scrolls only as a last resort. */
+.list-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin: 1rem 0 0.5rem; }
+.list-header h3, .list-header p { margin: 0; }
+.header-actions, .row-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--card); }
+.data-table { width: 100%; border-collapse: collapse; text-align: left; }
+.data-table th, .data-table td { padding: 0.6rem 0.75rem; vertical-align: top; overflow-wrap: break-word; }
+.data-table th { font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); background: var(--surface-muted); border-bottom: 1px solid var(--border); }
+.data-table tr + tr > td, .data-table tbody + tbody > tr:first-child > td { border-top: 1px solid var(--border-subtle); }
+.data-table td > strong, .data-table td > .muted { display: block; }
+.servers-row tr + tr > td { border-top: 0; padding-top: 0; }
+.servers-detail p { margin: 0 0 0.35rem; }
+.servers-error { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.25rem 0; }
+.servers-row.is-absent .server-name strong { font-weight: 500; color: var(--text-muted); }
+.servers-row.is-absent > tr:first-child > td { background: var(--surface-muted); color: var(--text-muted); }
+[data-status]::before { display: inline-block; vertical-align: -.2em; margin-right: .35rem; }
+[data-status] { font-weight: 600; white-space: nowrap; }
+[data-status="running"] { --icon: var(--i-circle-check); --icon-color: var(--success); }
+[data-status="stopped"] { --icon: var(--i-circle); --icon-color: var(--text-muted); }
+[data-status="other"] { --icon: var(--i-alert); --icon-color: var(--warning); }
 .component-disable { border-top: 1px solid var(--border-subtle); margin-top: 1.5rem; padding-top: 1rem; }
 .component-disable summary { cursor: pointer; font-weight: 600; }
 .extra-component-app [hidden] { display: none !important; }
@@ -2106,22 +2193,22 @@ dd[data-status="other"] { --icon: var(--i-alert); --icon-color: var(--warning); 
 #logs-app .logs-output-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
 #logs-app .logs-output > p { flex-basis: 100%; margin: 0; }
 #logs-app #logs-status:empty, #logs-app #logs-notice:empty { display: none; }
-#logs-app tr[data-severity="error"] td:nth-child(4) { color: var(--danger); font-weight: 700; }
-#logs-app tr[data-severity="warning"] td:nth-child(4) { color: var(--warning); font-weight: 700; }
+#logs-app #logs-entries { font-family: var(--font-mono); font-size: var(--text-sm); }
+#logs-app .switch-label { display: inline-flex; align-items: center; gap: 0.5rem; }
 @media (max-width: 600px) { #logs-app .logs-counts { grid-template-columns: 1fr; } }
 #logs-app [hidden] { display: none !important; }
-#logs-app .logs-scroll { height: 28rem; overflow: auto; border: 1px solid var(--border); }
+#logs-app .logs-scroll { max-height: 28rem; overflow: auto; border: 1px solid var(--border); }
 #logs-app .logs-timeline-scroll { max-height: 18rem; overflow: auto; }
 #logs-app table { border-collapse: collapse; width: 100%; text-align: left; }
 #logs-app th, #logs-app td { padding: .5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 #logs-app th { position: sticky; top: 0; background: var(--card); }
 #logs-app caption { text-align: left; padding: .5rem; }
-#logs-app pre { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 18rem; margin: 0; }
+#logs-app pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 18rem; margin: 0; }
 #logs-app meter { width: 8rem; }
 #logs-app details { margin-top: 1rem; }
 #logs-app summary { cursor: pointer; }
 #logs-app li { overflow-wrap: anywhere; }
-#logs-app input[type="checkbox"] { display: inline-block; width: 1.15rem; height: 1.15rem; margin: 0 .4rem 0 0; padding: 0; vertical-align: middle; accent-color: var(--primary); }
+#logs-app input[type="checkbox"]:not(.switch) { display: inline-block; width: 1.15rem; height: 1.15rem; margin: 0 .4rem 0 0; padding: 0; vertical-align: middle; accent-color: var(--primary); }
 #servers-db-password-wrap label { display: block; }
 
 /* On/off setting: a checkbox drawn as a switch. Still a checkbox for keyboard and screen readers. */
@@ -2182,7 +2269,8 @@ input[type="checkbox"].switch:disabled {
   .check-badge::before,
   .task-badge::before,
   .seq-status::before,
-  dd[data-status]::before,
+  .badge::before,
+  [data-status]::before,
   :is(.callout:is(.safe-banner, .success-notice, .warning-notice, .ponr-notice, .error-notice), .mode-note, .outcome, .error-summary)::before {
     forced-color-adjust: none;
     background: CanvasText;
@@ -2190,7 +2278,8 @@ input[type="checkbox"].switch:disabled {
 
   .check-badge,
   .task-badge,
-  .seq-status {
+  .seq-status,
+  .badge {
     border: 1px solid CanvasText;
   }
 
@@ -2231,3 +2320,8 @@ input[type="checkbox"].switch:disabled {
     background: HighlightText;
   }
 }
+.data-table td.mono { overflow-wrap: normal; }
+.row-actions button { min-height: 2rem; padding: 0.2rem 0.65rem; }
+#servers-db-password-wrap { margin-top: 0.5rem; }
+#servers-db-password-wrap input { max-width: 22rem; }
+#logs-app #logs-entries td:nth-child(2) { min-width: 11rem; }

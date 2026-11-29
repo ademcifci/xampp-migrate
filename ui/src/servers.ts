@@ -10,45 +10,50 @@ type Outcome = { id: string; action: string; success: boolean; message: string }
 const $ = (id: string) => document.getElementById(id)!;
 const btn = (id: string) => $(id) as HTMLButtonElement;
 
-export function initServers(host: { back(): void; openUpdate(id: string): void; openLogs(id?: string): void }) {
+export function initServers(host: { openUpdate(id: string): void; openLogs(id?: string): void }) {
   let active = false, busy = false, pending = false, valid = false, generation = 0;
   let snapshot: Snapshot | null = null;
   let resultMessage = "";
   const errors = new Map<string, string>();
-  const nodes = new Map<string, { section: HTMLElement; details: HTMLElement; reason: HTMLElement; error: HTMLElement; buttons: Record<Action, HTMLButtonElement> }>();
+  const nodes = new Map<string, { section: HTMLElement; cells: Record<"status" | "name" | "how" | "pids" | "ports", HTMLElement>; detail: HTMLElement; reason: HTMLElement; error: HTMLElement; buttons: Record<Action, HTMLButtonElement> }>();
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => { const e = document.createElement(tag); if (className) e.className = className; if (text) e.textContent = text; return e; };
+  // One <tbody> per server: the main row plus a second line that exists only when there is something to say.
   function rowNode(row: Row) {
-    const section = document.createElement("section"); section.className = "card servers-row";
-    const heading = document.createElement("h3"); heading.textContent = row.name; section.append(heading);
-    const details = document.createElement("dl"), reason = document.createElement("p"), error = document.createElement("pre");
-    details.className = "server-facts";
-    error.className = "servers-error"; error.setAttribute("role", "alert");
-    const errorLogs = document.createElement("button"); errorLogs.type = "button"; errorLogs.className = "ghost servers-error-logs"; errorLogs.textContent = "Open logs"; errorLogs.hidden = true;
-    errorLogs.addEventListener("click", () => host.openLogs(row.id));
-    section.append(details, reason, error, errorLogs);
-    if (row.id === "mariadb") {
-      const label = document.createElement("label"); label.htmlFor = "servers-db-password"; label.textContent = "MariaDB root password (if required for a clean stop)";
-      const password = document.createElement("input"); password.type = "password"; password.id = "servers-db-password"; password.autocomplete = "off";
-      const wrap = document.createElement("div"); wrap.id = "servers-db-password-wrap"; wrap.append(label, password); section.append(wrap);
-    }
-    const actions = document.createElement("div"); actions.className = "component-actions";
-    const logs = document.createElement("button"); logs.type = "button"; logs.className = "ghost servers-logs"; logs.textContent = "Logs"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
+    const section = el("tbody", "servers-row");
+    const main = el("tr");
+    const cells = { status: el("td"), name: el("td", "server-name"), how: el("td"), pids: el("td", "mono"), ports: el("td", "mono") };
+    const status = el("span"); cells.status.append(status);
+    main.append(cells.status, cells.name, cells.how, cells.pids, cells.ports);
+    const name = (text: string, button: HTMLButtonElement) => { button.setAttribute("aria-label", `${text} (${row.name})`); return button; };
+    const actions = el("div", "row-actions");
     const buttons = {} as Record<Action, HTMLButtonElement>;
     for (const action of ["start", "stop", "restart"] as Action[]) {
-      const b = document.createElement("button"); b.type = "button"; b.textContent = action[0].toUpperCase() + action.slice(1); b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; actions.append(b);
+      const label = action[0].toUpperCase() + action.slice(1);
+      const b = name(label, el("button", "secondary", label)); b.type = "button"; b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; actions.append(b);
     }
+    const logs = name("Logs", el("button", "ghost servers-logs", "Logs")); logs.type = "button"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
     if (["apache", "mariadb", "tomcat", "mailpit", "mercury", "filezilla"].includes(row.id)) {
-      const update = document.createElement("button"); update.type = "button"; update.className = "secondary servers-update";
-      update.textContent = row.id === "filezilla" ? "FileZilla guide" : row.id === "mercury" ? "Other components" : row.id === "apache" ? "Update PHP" : "Update";
+      const text = row.id === "filezilla" ? "FileZilla guide" : row.id === "mercury" ? "Other components" : row.id === "apache" ? "Update PHP" : "Update";
+      const update = name(text, el("button", "secondary servers-update", text)); update.type = "button";
       update.addEventListener("click", () => host.openUpdate(row.id)); actions.append(update);
     }
-    section.append(actions); $("servers-list").append(section);
-    const node = { section, details, reason, error, buttons }; nodes.set(row.id, node); return node;
+    const act = el("td"); act.append(actions); main.append(act);
+    const detail = el("tr", "servers-detail"), cell = el("td"), reason = el("p", "muted"), error = el("pre", "servers-error");
+    cell.colSpan = 6; error.setAttribute("role", "alert");
+    const errorLogs = el("button", "ghost servers-error-logs", "Open logs"); errorLogs.type = "button"; errorLogs.hidden = true;
+    errorLogs.addEventListener("click", () => host.openLogs(row.id));
+    cell.append(reason, error, errorLogs);
+    if (row.id === "mariadb") {
+      const label = el("label", "", "MariaDB root password (if required for a clean stop)"); label.htmlFor = "servers-db-password";
+      const password = el("input"); password.type = "password"; password.id = "servers-db-password"; password.autocomplete = "off";
+      const wrap = el("div"); wrap.id = "servers-db-password-wrap"; wrap.append(label, password); cell.append(wrap);
+    }
+    detail.append(cell); section.append(main, detail); $("servers-list").append(section);
+    const node = { section, cells, detail, reason, error, buttons }; nodes.set(row.id, node); return node;
   }
   function render(data: Snapshot) {
-    $("servers-root").textContent = `XAMPP folder: ${data.root}`;
-    $("servers-elevation").textContent = data.elevated ? "Running as administrator." : "Not running as administrator. Service and task actions may need administrator rights.";
-    $("servers-relaunch").hidden = data.elevated;
-    btn("servers-back").disabled = busy;
+    $("servers-elevation").textContent = "Not running as administrator. Service and task actions may need administrator rights.";
+    $("servers-elevation-note").hidden = data.elevated;
     btn("servers-logs").disabled = busy;
     btn("servers-relaunch").disabled = busy;
     document.querySelectorAll<HTMLButtonElement>("#servers-list .servers-update, #servers-list .servers-logs, #servers-list .servers-error-logs").forEach(b => { b.disabled = busy; });
@@ -56,19 +61,22 @@ export function initServers(host: { back(): void; openUpdate(id: string): void; 
     for (const [id, node] of nodes) if (!ids.has(id)) { node.section.remove(); nodes.delete(id); }
     for (const row of data.rows) {
       const node = nodes.get(row.id) ?? rowNode(row);
-      const ports = row.ports.map(p => `${p.port}${p.holder ? ` (${p.holder})` : ""}`).join(", ") || "Unknown";
-      node.details.replaceChildren();
-      for (const [name, value] of [["Status", row.status || "Unknown"], ["Version", row.version || "Unknown"], ["Runs as", row.how || "Unknown"], ["PID", row.pids.join(", ") || "None"], ["Ports", ports]]) {
-        const fact = document.createElement("div"), term = document.createElement("dt"), description = document.createElement("dd");
-        term.textContent = name; description.textContent = value;
-        // Running is good, Stopped is neutral, anything else needs a look; the text stays the real cue.
-        if (name === "Status") description.dataset.status = value === "Running" ? "running" : value === "Stopped" ? "stopped" : "other"; fact.append(term, description); node.details.append(fact);
-      }
+      const ports = row.ports.map(p => `${p.port}${p.holder ? ` (${p.holder})` : ""}`).join(", ") || "—";
+      const status = node.cells.status.firstElementChild as HTMLElement;
+      // Running is good, Stopped is neutral, anything else needs a look; the text stays the real cue.
+      status.textContent = row.status || "Unknown"; status.dataset.status = row.status === "Running" ? "running" : row.status === "Stopped" ? "stopped" : "other";
+      node.cells.name.replaceChildren(el("strong", "", row.name), el("span", "muted", row.version || "Version unknown"));
+      node.cells.how.textContent = row.how || "Unknown";
+      node.cells.pids.textContent = row.pids.join(", ") || "—";
+      node.cells.ports.textContent = ports;
+      // shortcut: the backend has no installed flag; no version, no process and no possible action is read as not installed. Replace with a real field if one is added.
+      node.section.classList.toggle("is-absent", !row.version && !row.pids.length && !row.can_start && !row.can_stop && !row.can_restart);
       const adminActions = (["start", "stop", "restart"] as Action[]).filter(a => row[`can_${a}`] && row[`needs_admin_${a}`]);
-      node.reason.textContent = [row.reason, !data.elevated && adminActions.length ? `Administrator rights required: ${adminActions.join(", ")}.` : ""].filter(Boolean).join(" ");
+      node.reason.textContent = [row.reason, !data.elevated && adminActions.length ? `Administrator rights required: ${adminActions.join(", ")}.` : ""].filter(Boolean).join(" "); node.reason.hidden = !node.reason.textContent;
       if (row.id === "mariadb") $("servers-db-password-wrap").hidden = !row.stop_needs_password;
       node.error.textContent = errors.get(row.id) || ""; node.error.hidden = !node.error.textContent;
-      (node.section.querySelector(".servers-error-logs") as HTMLButtonElement).hidden = !node.error.textContent;
+      (node.detail.querySelector(".servers-error-logs") as HTMLButtonElement).hidden = !node.error.textContent;
+      node.detail.hidden = !node.detail.querySelector(":scope > td > :not([hidden])");
       for (const action of ["start", "stop", "restart"] as Action[]) node.buttons[action].disabled = busy || !valid || !row[`can_${action}`] || (row[`needs_admin_${action}`] && !data.elevated);
     }
     for (const action of ["start", "stop"] as const) btn(`servers-${action}-all`).disabled = busy || !valid || !data.rows.some(r => r[`can_${action}`] && (!r[`needs_admin_${action}`] || data.elevated));
@@ -103,7 +111,6 @@ export function initServers(host: { back(): void; openUpdate(id: string): void; 
     } catch (e) { if (snapshot?.root === root) { if (id === "all") { resultMessage = String(e); $("servers-status").textContent = resultMessage; } else errors.set(id, redactSessionSecrets(String(e))); } }
     finally { busy = false; endOperation(); $("servers-job").hidden = true; if (snapshot && active) render(snapshot); void refresh(); }
   }
-  btn("servers-back").addEventListener("click", () => { if (!busy) host.back(); });
   btn("servers-logs").addEventListener("click", () => { if (!busy) host.openLogs(); });
   btn("servers-relaunch").addEventListener("click", async () => { if (await ask("Restart XAMPP Toolbox as administrator? Windows will ask for permission.", { title: "Restart as administrator?", kind: "warning", okLabel: "Restart", cancelLabel: "Cancel" })) { try { await invoke("relaunch_elevated"); } catch (e) { $("servers-status").textContent = String(e); } } });
   btn("servers-cancel").addEventListener("click", async () => { btn("servers-cancel").disabled = true; try { const cancelled = await invoke<boolean>("cancel_job"); $("servers-progress").textContent = cancelled ? "Cancelling at the next safe point..." : "This action can no longer be cancelled."; } catch (e) { $("servers-progress").textContent = `Could not cancel: ${String(e)}`; } });
