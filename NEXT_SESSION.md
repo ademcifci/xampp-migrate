@@ -2,10 +2,25 @@
 
 ## Start here
 
-The owner confirmed carry review first on 2026-11-30. Its 3.2.6 source is
-implemented on `ui/desktop-shell`; final canonical release validation is in
-progress. See [the change audit](docs/CARRY_REVIEW_REDESIGN_AUDIT.md).
+The owner confirmed carry review first on 2026-11-30. **3.2.6 is built and
+verified** on `ui/desktop-shell` from clean source `20fd9a9`. See
+[the change audit and artifact hashes](docs/CARRY_REVIEW_REDESIGN_AUDIT.md).
 Ponytail is active for the main agent and implementation subagents.
+
+The canonical script passed its complete gate without skips: 1,798 Rust
+tests (27 ignored), Clippy, UI build, notices, audits, packaging regressions,
+1,341 browser checks and the focused 5,000-candidate carry review checks.
+Log: `.local-work/release-3.2.6-retry.log`. The first attempt stopped on stale
+integration expectations; those were corrected and all 14 cutover integration
+tests passed before the full retry.
+
+`release-hashes.json` records `dirty: false` and
+`msi_payload_matches_exe: true`. All five artifact hashes and sizes were
+recomputed independently and match. GUI and CLI match `target/release`, the
+Inno embedded MSI matches the standalone MSI, and release status is CURRENT.
+Older 3.2.5 artifacts moved to
+`release archive/superseded-3.2.6-20261130-194341`. This release has not been
+installed or published. Commits are local; this session did not push or merge.
 
 The review now separates personal decisions, routine vendor folders and
 information-only items; accepts recommendations explicitly; preserves manual
@@ -28,10 +43,10 @@ The plan is [docs/CARRY_REVIEW_REDESIGN_PLAN.md](docs/CARRY_REVIEW_REDESIGN_PLAN
 On a real cross-version upgrade (owner's screenshot, 2026-11-29) the review asked
 for a separate choice on 2,261 items, with no defaults.
 
-**The likely cause:** in program folders (`php`, `perl`, `apache`, `mysql`,
+**A possible cause:** in program folders (`php`, `perl`, `apache`, `mysql`,
 `phpmyadmin`, `tomcat`), every file that only the old install has becomes its own
-item (`config_diff.rs` `scan_shared_folder`). Those are mostly PEAR and Perl vendor
-files that newer XAMPP versions dropped.
+item (`config_diff.rs` `scan_shared_folder`). Missing PHP, Perl and other vendor
+files could contribute; S0 did not establish the source of the 2,261 count.
 
 **Decisions R1–R5 were taken by the owner on 2026-11-29, all as recommended:**
 - **R1:** accepting a group's recommendations counts as the choice for that group,
@@ -43,14 +58,13 @@ files that newer XAMPP versions dropped.
 - **R5:** old vendor files default to Leave.
 
 **S0 (measure), completed 2026-11-30.** Results are in plan §2.
-- Build a cross-version preview on a lean copy under `.local-work`: an older XAMPP
-  zip against the current release, never `D:\xampp`.
-- Dump the candidates by kind, folder and whether they can be carried.
-- Confirm the cause and write the real numbers into plan §2.
+- Compared lean copies of 8.2.0 and 7.4.33 ZIPs against 8.2.12 under `.local-work`.
+- Dumped candidates by kind, folder and whether they can be carried.
+- Recorded measured counts and the unconfirmed cause in plan §2.
 
 S2 (backend tiers, recommendations and folder summaries), S3 (shared panel and
-automatic page), and local S4 checks are implemented. S5 docs and change audit
-are written; the canonical release build is the final development check.
+automatic page), local S4 checks and S5 docs, change audit and canonical release
+build are complete.
 Both automatic and Advanced flows use the panel. Native NVDA and VM testing
 remain outstanding.
 
@@ -59,7 +73,7 @@ remain outstanding.
 The plan is [docs/PHP_SETTINGS_AND_VERSIONS_PLAN.md](docs/PHP_SETTINGS_AND_VERSIONS_PLAN.md).
 It covers 3.3 (PHP settings, extensions on and off, and one-click Xdebug) and 3.4
 (several PHP versions side by side). Each is its own release with its own audit pass
-and VM qualification. Work on branch `ui/desktop-shell` (3.2.5), or a branch off it.
+and VM qualification. Work on branch `ui/desktop-shell` (now 3.2.6), or a branch off it.
 
 All decisions are taken (owner, 2026-11-29; plan §1):
 

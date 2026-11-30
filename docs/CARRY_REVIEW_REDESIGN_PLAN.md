@@ -1,6 +1,6 @@
 # Plan: redesign "Settings that won't carry over"
 
-**Status:** implemented for 3.2.6; final release gate pending. S0 measured on
+**Status:** implemented, audited and built as 3.2.6; VM qualification pending. S0 measured on
 2026-11-30 (below). Change review: [audit](CARRY_REVIEW_REDESIGN_AUDIT.md).
 Decisions R1–R5 taken by the owner on
 2026-11-29, as recommended (§4). Written 2026-11-29 against 3.2.5 (branch
