@@ -8,6 +8,11 @@ lto = true
 opt-level = "s"
 strip = true
 
+[profile.dev]
+# target\debug once reached ~700 GB, mostly incremental caches and full debug info.
+incremental = false
+debug = "line-tables-only"
+
 [package]
 name = "xampp-toolbox"
 version = "3.2.5"
