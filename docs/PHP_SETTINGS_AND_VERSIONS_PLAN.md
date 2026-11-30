@@ -1,6 +1,7 @@
 # Plan: PHP settings and Xdebug (3.3), several PHP versions (3.4)
 
-**Status:** 3.3 implemented and locally qualified; canonical release gate pending.
+**Status:** 3.3.0 built and verified; Windows VM qualification pending.
+See [the change audit and hashes](PHP_SETTINGS_3_3_AUDIT.md).
 3.4 is not started. Decisions D1–D8 taken by the owner on
 2026-11-29 (§1). Written 2026-11-29 against 3.2.5 (branch
 `ui/desktop-shell`). It replaces the C2 and C3 sketches in

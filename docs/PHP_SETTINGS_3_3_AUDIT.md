@@ -70,7 +70,39 @@ behavior outside those URLs; the report lists every attempted change.
 - Earlier runtime attempts safely refused stale scratch configuration paths,
   then reproduced the loaded-DLL issue described above. No real XAMPP files,
   services or ports were changed.
-- Canonical 3.3.0 gate/build and final artifact verification: pending.
+- The canonical retry passed without skips: **1,825 Rust tests** across 24
+  suites (29 ignored), Clippy, UI build, notices, dependency audits, packaging
+  regressions, **1,356 browser checks** and the focused carry assertions.
+  Log: `.local-work/release-3.3.0-retry.log`.
+- The raw-vendor INI test was rerun with warning-boundary checks and passed.
+  All ten transaction unit checks passed. A direct built-CLI probe confirmed
+  that recovery reaches the journal without discovering the configured root.
+
+## Verified 3.3.0 release
+
+The canonical script regenerated `release-hashes.json` from clean source
+`6fd0272e3ceb7dc2e23613042754f5de3f542cae`. It records `dirty: false`
+and `msi_payload_matches_exe: true`. All five artifact hashes and sizes were
+independently recomputed and match. The release GUI and CLI match
+`target/release`, the CLI reports 3.3.0, notices match the repository, and the
+Inno embedded-MSI hash matches the standalone MSI. Release status is **CURRENT**.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `xampp-toolbox-gui-3.3.0.exe` | 23765504 | `B319836D4BEE00623166BCE70A942E04B5F71113A5636BC04CE4C8F8902C90A8` |
+| `XAMPP Toolbox_3.3.0_x64_en-US.msi` | 9031680 | `36766BFC36002E81215BD4A60F89A9EBDA21C7DB1BDD9EDB60838EBD660861A7` |
+| `xampp-toolbox-3.3.0.exe` | 12678144 | `923ADEDC13A308C2BEFAFA2D072570A16D50C6A90CDDE99160C7E1DD27EEC946` |
+| `XAMPP-Toolbox-3.3.0-x64-setup.exe` | 10851104 | `C8F196772CD13EC8A2635E71E3C1DE28F589E69806817561D1E0A5F4082CAAB2` |
+| `THIRD-PARTY-NOTICES.txt` | 772904 | `4562C9D13DF0D680BC180CC825C6629981555E50F2108B591D15603543D7ED45` |
+
+The 3.2.6 test installers are preserved under
+`release archive/superseded-3.3.0-20261130-203832/`; their hashes remain in
+`CARRY_REVIEW_REDESIGN_AUDIT.md`. The 3.3.0 build has not been installed or
+published. Commits are local; no branch was pushed or merged.
+
+The real-runtime Xdebug build was
+`php_xdebug-3.5.3-8.2-ts-vs16-x86_64.dll`, 372,736 bytes, with SHA-256
+`56a62ebd342a143ced245f30de375f5b907ba50efaacf42801a5dd280006e127`.
 
 ## VM qualification still required
 

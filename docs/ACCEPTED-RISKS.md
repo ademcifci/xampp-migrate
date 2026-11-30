@@ -64,7 +64,7 @@ by pass 19 L6. The historical deferral and its re-open condition follow.
 
 ## AR-7. Xdebug downloads are checked against xdebug.org's same-host SHA-256
 
-- **Decided:** 2026-11-29 by the owner, while planning 3.3 ([plan](PHP_SETTINGS_AND_VERSIONS_PLAN.md#1-decisions), D1). Status: accepted. It applies once 3.3's Xdebug install is built.
+- **Decided:** 2026-11-29 by the owner, while planning 3.3 ([plan](PHP_SETTINGS_AND_VERSIONS_PLAN.md#1-decisions), D1). Status: accepted. Implemented in 3.3.0.
 - **What it is:** a Windows Xdebug DLL will be pinned only when its SHA-256 equals the value xdebug.org shows for that file. The hash is in the download link's `title` attribute on `https://xdebug.org/download`, the same host that serves the DLL. xdebug.org publishes no signature, checksum file or machine-readable list. PHP's PECL Windows builds are separate builds with different hashes and no checksums, so they can't serve as a second source. A compromised xdebug.org could serve a matching DLL and hash.
 - **Why accepted:** the same class of risk as AR-1 and AR-6: the attack needs a compromised download server, or a network position over HTTPS, against one person installing a debugging extension on their own machine. Checked on 2026-11-29: `php_xdebug-3.5.3-8.3-ts-vs16-x86_64.dll` hashed to the published `c178f05068a6f0cef4a37eaca6003a56120004bf4ac20db6ff20f6f1ce0b439e`.
 - **What stays in place as the mitigation:**

@@ -4,8 +4,8 @@
 
 The gated 3.2.6 build includes the shared desktop shell and grouped carry
 review. The 3.3 source adds PHP settings, extension on/off controls and verified
-Xdebug installation with journalled Apply/recovery. Canonical 3.3 release
-validation is pending; Windows VM qualification remains separate.
+Xdebug installation with journalled Apply/recovery. The canonical 3.3.0 gate
+and build passed; Windows VM qualification remains separate.
 
 | Capability | Status |
 |---|---|
@@ -13,7 +13,7 @@ validation is pending; Windows VM qualification remains separate.
 | Tomcat update, FileZilla migration guide, Mercury power controls and Mailpit test mail | Implemented; service, task and migration paths still need Windows VM qualification |
 | Servers inventory and supported Start, Stop and Restart; ordered Start all / Stop all | Implemented in GUI and CLI; isolated detached Tomcat lifecycle passed locally, full Windows VM qualification pending |
 | Unified log viewer | Included in the locally gated 3.2.1 build: CLI queries and desktop filters/counts/timeline/paging/copy/follow, bounded automatic discovery and exact-file session approval implemented. Full filtered clipboard copy and UTF-8 text/JSON export include filters and coverage; export uses a native Save dialog and protects source logs. Supported registered MariaDB/Apache/Tomcat configuration selection is implemented; pre-build runtime/trust qualification is complete ([evidence](LOG_VIEWER_3_2_QUALIFICATION.md)); the canonical 3.2.1 gate/build passed; Windows VM qualification remains pending. Not included in the 3.1 installers. See [progress and limits](LOG_VIEWER_3_2_PLAN.md). |
-| PHP settings, extension on/off controls and Xdebug | Implemented for 3.3 in GUI and CLI; final release gate and Windows VM qualification pending |
+| PHP settings, extension on/off controls and Xdebug | Built and verified as 3.3.0 in GUI and CLI; Windows VM qualification pending |
 | Side-by-side PHP versions | Planned for 3.4; not part of 3.3 |
 | Windows CI | Runs on pushes to main/master, pull requests and manual dispatch ([workflow](../.github/workflows/ci.yml)) |
 
