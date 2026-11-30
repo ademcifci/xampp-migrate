@@ -1609,6 +1609,7 @@ fn run_promote_tree(
     // Past the rename, stopping halfway is worse than finishing: the copies
     // below ignore cancel requests. A panic becomes an error, so the caller
     // records the failure and (in the automatic upgrade) rolls back.
+    crate::jobs::report_progress(SWAP_STARTING);
     crate::jobs::uncancellable_guarded(|| {
         promote_after_rename(session, &preview, &db_snapshot, &htdocs_links, planned)
     })
@@ -1627,6 +1628,10 @@ fn ensure_no_retained_component_copies(production_root: &std::path::Path) -> Res
         ))
     }
 }
+
+/// Progress messages the automatic-upgrade UI matches (ui/src/autopilot.ts).
+pub const SWAP_STARTING: &str = "Starting the swap; it can't be cancelled now";
+pub const MOVED_ASIDE: &str = "Your old XAMPP has been moved aside";
 
 fn promote_after_rename(
     session: &mut CutoverWizardSession,
@@ -1664,6 +1669,7 @@ fn promote_after_rename(
         )));
     }
     session.promote_live_completed = true;
+    crate::jobs::report_progress(MOVED_ASIDE);
     save_session(session).map_err(|e| {
         incomplete_error(
             session,
@@ -3303,6 +3309,14 @@ pub struct StepDescription {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swap_progress_messages_match_the_ui() {
+        let ui = include_str!("../../ui/src/autopilot.ts");
+        for m in [SWAP_STARTING, MOVED_ASIDE] {
+            assert!(ui.contains(&format!("\"{m}\"")), "{m}");
+        }
+    }
 
     #[test]
     fn an_accepted_session_cannot_stop_production_for_another_window() {

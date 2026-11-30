@@ -1397,7 +1397,7 @@ async function testAutopilotClickThrough(browser) {
   check("finished run opens the results page", (await apTitle(page)) === "Test results");
   check("Test results belong to the Test copy phase", (await page.locator("#auto-app .component-stages li[aria-current='step']").allTextContents()).join() === "Test copy");
   check("results show the smoke test", (await page.textContent("#ap-summary")).includes("answered at"));
-  check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("About 5 minutes"));
+  check("results show the downtime estimate", (await page.textContent("#ap-summary")).includes("Not estimated"));
   // What the new install would drop is decided item by item in the panel above the report.
   check("results still point to the full report", (await page.textContent("#ap-differences")).includes("Full report:"));
   check("results list review-only changes", (await page.textContent("#ap-differences")).includes("review if you customised them") && (await page.textContent("#ap-differences")).includes("xampp-control.ini"));
@@ -1912,7 +1912,8 @@ async function testUpgradeConfirmation(browser) {
   check("the breadcrumb link names Home", (await page.textContent("nav[aria-label='Breadcrumb'] #ap-change-mode")) === "Home");
   check("Ready to upgrade is in the Upgrade phase", (await page.textContent("#ap-stage")) === "Step 4 of 4 · Upgrade");
   check("summary names the rollback folder", (await page.textContent("#ap-confirm-summary")).includes("D:\\xampp-before-upgrade"));
-  check("summary shows the downtime estimate", (await page.textContent("#ap-confirm-summary")).includes("About 5 minutes"));
+  const confirmSummary = await page.textContent("#ap-confirm-summary");
+  check("summary says the downtime isn't estimated", confirmSummary.includes("Not estimated. Your sites stay stopped while every htdocs file is checked twice") && !confirmSummary.includes("About 5 minutes"));
   check("steps are listed in the intended order", JSON.stringify(await page.locator("#ap-confirm-steps li").allTextContents()) === JSON.stringify([
     "Stop the test copy of Apache and MariaDB", "Confirm the settings that won't carry over",
     "Check your sites before the upgrade", "Stop Apache and MariaDB", "Copy the database files",
@@ -1978,11 +1979,20 @@ async function testUpgradeRun(browser) {
   check("Upgrading is in the Upgrade phase", (await page.textContent("#ap-stage")) === "Step 4 of 4 · Upgrade");
   check("the typed folder is cleared", (await page.inputValue("#ap-confirm-path")) === "");
   check("the swap is marked in progress", (await page.textContent("#ap-cutover-tasks li[aria-current=step]"))?.includes("Swap in the new version"));
-  check("point of no return shown", await page.isVisible("#ap-ponr"));
-  // 250 s estimated, a second or so elapsed: counts down from the estimate.
-  check("time left counts down from the downtime estimate", (await page.textContent("#ap-job-progress")).includes("about 5 min left"));
-  check("cancel disabled past the point of no return", await page.isDisabled("#ap-cancel"));
+  const progressText = await page.textContent("#ap-job-progress");
+  check("no countdown or estimate wording", !/min left|longer than estimated/.test(progressText));
+  check("sites-down time shown once the services stopped", progressText.includes("sites down"));
+  check("no point of no return while site files are checked", await page.isHidden("#ap-ponr"));
+  check("cancel still offered while site files are checked", await page.isEnabled("#ap-cancel"));
+  check("the file check is announced", (await page.textContent("#ap-live")).includes("Your current XAMPP is still in place"));
+  const emitProgress = (payload) => page.evaluate((p) => window.__callbacks?.[window.__mockState.progressHandler]?.({ event: "job-progress", id: 1, payload: p }), payload);
+  await emitProgress("Starting the swap; it can't be cancelled now");
+  check("point of no return shown once the swap starts", await page.isVisible("#ap-ponr"));
+  check("swap start says it can't be cancelled", (await page.textContent("#ap-ponr")).includes("can't be cancelled") && !(await page.textContent("#ap-ponr")).includes("moved aside"));
+  check("cancel disabled once the swap starts", await page.isDisabled("#ap-cancel"));
   check("point of no return announced", (await page.textContent("#ap-live")).includes("can't be cancelled"));
+  await emitProgress("Your old XAMPP has been moved aside");
+  check("banner says the old XAMPP was moved aside only after that message", (await page.textContent("#ap-ponr")).includes("moved aside"));
 
   check("auto-rollback is on by default", (await mockState(page)).upgradeArgs?.autoRollback === true);
   check("no addresses and no go-ahead are sent by default", (await mockState(page)).upgradeArgs?.acceptWeakBaseline === false && (await mockState(page)).upgradeArgs?.extraHealthUrls?.length === 0);

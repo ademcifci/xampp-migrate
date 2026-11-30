@@ -196,12 +196,21 @@ const SUMMARY_TASKS: { task: string; label: string }[] = [
   { task: "rehearse", label: "Cutover checklist" },
 ];
 
-/** Cutover task whose start is treated as the point of no return: the
- *  UI stops offering Cancel there (the backend ignores it after the swap). */
+/** Cutover tasks the UI watches: the first starts the downtime clock, the
+ *  second runs the long site-file check before the swap. */
+const STOP_TASK = "stop_production_services";
 const PROMOTE_TASK = "promote_tree";
+/** Progress messages the backend sends around the swap
+ *  (cutover_wizard::steps SWAP_STARTING / MOVED_ASIDE); Cancel is ignored
+ *  from the first on. */
+const SWAP_STARTING = "Starting the swap; it can't be cancelled now";
+const MOVED_ASIDE = "Your old XAMPP has been moved aside";
 /** Progress message the backend sends when it starts rolling back
  *  (autopilot::ROLLBACK_TITLE). */
 const ROLLBACK_PROGRESS = "Restore previous XAMPP";
+
+const DOWNTIME_NOTE =
+  "Not estimated. Your sites stay stopped while every htdocs file is checked twice (your current install, then the copy). With many small files this can take an hour or more.";
 
 const APP_TITLE = "XAMPP Toolbox";
 const TEST_SITE_BASE = "http://127.0.0.1:8080/";
@@ -267,8 +276,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   let busy = false;
   let jobStartedAt = 0;
   let jobMessage = "";
-  /** Set only for the real upgrade, from the run's downtime estimate. */
-  let jobEstimateSeconds: number | null = null;
+  /** When the real upgrade stopped the sites; null before and for a rehearsal. */
+  let sitesDownSince: number | null = null;
   let jobTimer: number | undefined;
   let currentTaskIndex = -1;
 
@@ -353,24 +362,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
   }
 
-  /**
-   * "about N min left" from the downtime estimate, counting down with the
-   * elapsed time. The estimate is rough, so once it is used up the line says
-   * so in words rather than showing zero or a negative time: a counter that
-   * hits zero mid-swap reads as "something is wrong", and the swap must not
-   * be interrupted.
-   */
-  function formatRemaining(estimateSeconds: number, elapsedMs: number): string {
-    const left = estimateSeconds - elapsedMs / 1000;
-    if (left <= 0) return "taking longer than estimated, still running";
-    if (left < 60) return "under a minute left";
-    return `about ${Math.ceil(left / 60)} min left`;
-  }
-
   function renderJobProgress() {
     const elapsed = Date.now() - jobStartedAt;
     const parts = [jobMessage, formatElapsed(elapsed)];
-    if (jobEstimateSeconds !== null) parts.push(formatRemaining(jobEstimateSeconds, elapsed));
+    if (sitesDownSince !== null) parts.push(`sites down ${formatElapsed(Date.now() - sitesDownSince)}`);
     $("ap-job-progress").textContent = parts.join(" · ");
   }
 
@@ -411,7 +406,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
         }
       });
       window.clearInterval(jobTimer);
-      jobEstimateSeconds = null;
+      sitesDownSince = null;
       $("ap-job-row").hidden = true;
     }
     updateFooter();
@@ -423,6 +418,17 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     jobMessage = message;
     renderJobProgress();
     const cutoverPage = page === "upgrading";
+    if (cutoverPage && !run?.cutover?.rehearsal && (message === SWAP_STARTING || message === MOVED_ASIDE)) {
+      const moved = message === MOVED_ASIDE;
+      const ponr = $("ap-ponr");
+      ponr.textContent = moved
+        ? "Your old XAMPP has been moved aside, so the upgrade can't be cancelled from here."
+        : "The swap has started, so the upgrade can't be cancelled from here.";
+      ponr.hidden = false;
+      button("ap-cancel").disabled = true;
+      $("ap-live").textContent = ponr.textContent;
+      return;
+    }
     if (cutoverPage && message === ROLLBACK_PROGRESS) {
       $("ap-live").textContent = "The upgrade failed. Putting your old XAMPP back.";
       return;
@@ -455,10 +461,12 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     let announcement = `Task ${index + 1} of ${titles.length}: ${message}`;
     if (cutoverPage) {
       renderCutoverTasks();
-      if (titles[index].id === PROMOTE_TASK && !run?.cutover?.rehearsal) {
-        $("ap-ponr").hidden = false;
-        button("ap-cancel").disabled = true;
-        announcement += ". The upgrade can't be cancelled from here.";
+      if (!run?.cutover?.rehearsal) {
+        if (titles[index].id === STOP_TASK) sitesDownSince = Date.now();
+        // Cancel still works here: the backend checks it while reading files.
+        if (titles[index].id === PROMOTE_TASK) {
+          announcement += ". Checking site files. Your current XAMPP is still in place and its services are stopped.";
+        }
       }
     } else {
       renderTasks();
@@ -1225,10 +1233,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       const rec = run?.tasks.find((r) => r.task === task);
       if (rec?.message) summaryRow(dl, label, rec.message);
     }
-    const estimate = run?.downtime_estimate;
-    if (estimate) {
-      summaryRow(dl, "Estimated downtime", `About ${plural(downtimeMinutes()!, "minute")}. ${estimate.note}`);
-    }
+    if (run?.downtime_estimate) summaryRow(dl, "Downtime", DOWNTIME_NOTE);
 
     const review = await invoke<CarryView | null>("autopilot_carry_plan").catch(() => null);
     $("ap-carry-summary").textContent = review ? `${plural(review.decide_open ?? review.unsettled, "item")} ${(review.decide_open ?? review.unsettled) === 1 ? "needs" : "need"} your decision and ${plural(review.routine_groups_open ?? 0, "routine group")} ${(review.routine_groups_open ?? 0) === 1 ? "needs" : "need"} your OK. Review what to bring over before upgrading.` : "Review what to bring over before upgrading.";
@@ -1315,11 +1320,6 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     dl.append(dt, dd);
   }
 
-  function downtimeMinutes(): number | null {
-    const estimate = run?.downtime_estimate;
-    return estimate ? Math.max(1, Math.ceil(estimate.estimated_seconds / 60)) : null;
-  }
-
   function phpSubdir(root: string) {
     return `${root.replace(/[\\/]+$/, "")}\\php`;
   }
@@ -1397,8 +1397,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     summaryRow(dl, "XAMPP folder", i.production_root);
     summaryRow(dl, "New version", i.staged_version);
     summaryRow(dl, "Your current install moves to", i.rollback_root);
-    const minutes = downtimeMinutes();
-    summaryRow(dl, "Estimated downtime", minutes ? `About ${plural(minutes, "minute")}` : "Not measured");
+    summaryRow(dl, "Downtime", DOWNTIME_NOTE);
     const steps = $("ap-confirm-steps");
     steps.replaceChildren();
     for (const t of cutoverTitles) {
@@ -1433,10 +1432,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       field(invalid[0]).focus();
       return;
     }
-    const minutes = downtimeMinutes();
     const ok = await ask(
-      `Upgrade now? Apache and MariaDB will be stopped${minutes ? ` for about ${plural(minutes, "minute")}` : ""} ` +
-        "while the new version is swapped in.",
+      "Upgrade now? Apache and MariaDB will be stopped while the new version is swapped in.",
       { title: "Upgrade now?", kind: "warning", okLabel: "Upgrade now", cancelLabel: "Cancel" },
     );
     if (!ok) return;
@@ -1523,10 +1520,6 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   /** Runs a rehearsal or the upgrade, then shows how it ended. */
   async function runCutover(call: () => Promise<AutopilotRun>, rehearsal: boolean) {
     if (!setBusy(true, rehearsal ? "Starting the rehearsal…" : "Starting the upgrade…")) return;
-    // A rehearsal changes nothing and takes no downtime, so no countdown.
-    const estimate = run?.downtime_estimate?.estimated_seconds;
-    jobEstimateSeconds = !rehearsal && typeof estimate === "number" && estimate > 0 ? estimate : null;
-    renderJobProgress();
     try {
       await loadCutoverTitles();
     } catch (e) {

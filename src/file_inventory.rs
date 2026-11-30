@@ -130,6 +130,15 @@ pub struct FileInventory {
 /// How often a long hashing walk reports that it is still running.
 const HASH_PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
+fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+}
+
+fn mins_secs(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    format!("{}m {:02}s", s / 60, s % 60)
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
@@ -141,20 +150,27 @@ impl FileInventory {
         max_depth: usize,
         max_files: usize,
     ) -> std::io::Result<Self> {
-        Self::capture_walk(root, max_depth, max_files, false)
+        Self::capture_walk(root, max_depth, max_files, false, None)
     }
 
     /// `carry_htdocs_links`: `root` is an `htdocs`, and a link in it to
     /// another of its folders is passed over (its content is listed through
     /// the real path; the promote makes the link again). Any other link is
     /// refused either way.
+    ///
+    /// `pass`: set for the htdocs check as (number of 2, what is read); its
+    /// progress lines then name the pass and it reports totals at the end.
     fn capture_walk(
         root: &Path,
         max_depth: usize,
         max_files: usize,
         carry_htdocs_links: bool,
+        pass: Option<(u32, &str)>,
     ) -> std::io::Result<Self> {
         let mut files = Vec::new();
+        let mut hashed_bytes = 0u64;
+        let started = std::time::Instant::now();
+        let (retries0, wait0) = crate::component_swap::lock_retry_totals();
         // Hashing a large tree takes minutes; without a line now and then the
         // log and the progress panel look stuck (the promote's htdocs check
         // ran silent for over ten minutes with production stopped).
@@ -163,11 +179,20 @@ impl FileInventory {
             crate::jobs::check_cancelled().map_err(std::io::Error::other)?;
             if std::time::Instant::now() >= next_report {
                 next_report = std::time::Instant::now() + HASH_PROGRESS_INTERVAL;
-                crate::jobs::report_progress(&format!(
-                    "Still hashing files in {} ({} so far)",
-                    root.display(),
-                    files.len()
-                ));
+                crate::jobs::report_progress(&match pass {
+                    Some((n, what)) => format!(
+                        "Checking site files, pass {n} of 2 ({what}, {}): {} files, {}, {}",
+                        root.display(),
+                        files.len(),
+                        gb(hashed_bytes),
+                        mins_secs(started.elapsed())
+                    ),
+                    None => format!(
+                        "Still hashing files in {} ({} so far)",
+                        root.display(),
+                        files.len()
+                    ),
+                });
             }
             let entry = entry?;
             if entry.depth() > max_depth {
@@ -198,15 +223,35 @@ impl FileInventory {
                     root,
                 )));
             }
+            let bytes = entry.metadata()?.len();
+            hashed_bytes += bytes;
             files.push(InventoryEntry {
                 path: entry
                     .path()
                     .strip_prefix(root)
                     .map_err(std::io::Error::other)?
                     .to_owned(),
-                bytes: entry.metadata()?.len(),
+                bytes,
                 sha256: crate::hash::sha256_file(entry.path())?,
             });
+        }
+        if let Some((n, _)) = pass {
+            let (retries, wait) = crate::component_swap::lock_retry_totals();
+            let locks = if retries > retries0 {
+                format!(
+                    ", {} lock retries ({}s waiting)",
+                    retries - retries0,
+                    (wait - wait0) / 1000
+                )
+            } else {
+                String::new()
+            };
+            crate::jobs::report_progress(&format!(
+                "Pass {n} of 2 done: {} files, {}, {}{locks}",
+                files.len(),
+                gb(hashed_bytes),
+                mins_secs(started.elapsed())
+            ));
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(Self {
@@ -233,14 +278,20 @@ impl FileInventory {
                 max_files,
             );
         }
-        crate::jobs::report_progress(
-            "Checking the copied htdocs against production (hashing production's files)",
-        );
-        let prod = Self::capture_walk(production_htdocs, max_depth, max_files, true)?;
-        crate::jobs::report_progress(
-            "Checking the copied htdocs against production (hashing the copy)",
-        );
-        let preview = Self::capture_limited(preview_htdocs, max_depth, max_files)?;
+        let prod = Self::capture_walk(
+            production_htdocs,
+            max_depth,
+            max_files,
+            true,
+            Some((1, "current install")),
+        )?;
+        let preview = Self::capture_walk(
+            preview_htdocs,
+            max_depth,
+            max_files,
+            false,
+            Some((2, "the copy")),
+        )?;
         // Matched by path without regard to case, as Windows does: a folder
         // renamed only in case after the backup is the same folder.
         let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();

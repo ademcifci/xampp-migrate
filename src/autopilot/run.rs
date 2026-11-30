@@ -117,6 +117,9 @@ pub struct DowntimeEstimate {
     /// Read to check htdocs while stopped (0 with the quick check).
     #[serde(default)]
     pub htdocs_check_bytes: u64,
+    /// Files under production htdocs when measured (0 in older saved runs).
+    #[serde(default)]
+    pub htdocs_files: u64,
     pub measured_bytes_per_sec: f64,
     pub estimated_seconds: u64,
     pub note: String,

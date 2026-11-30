@@ -663,6 +663,16 @@ pub(crate) fn is_lock_error(e: &std::io::Error) -> bool {
         ))
 }
 
+static LOCK_RETRIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LOCK_WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Process-wide (lock retries, milliseconds slept) so far in `retry_io_value`;
+/// a caller reports the difference between two readings.
+pub(crate) fn lock_retry_totals() -> (u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (LOCK_RETRIES.load(Relaxed), LOCK_WAIT_MS.load(Relaxed))
+}
+
 /// Like `retry_io`, but for operations that hand back a value, such as
 /// opening a file antivirus or an indexer may still have locked right after
 /// a download finished.
@@ -675,6 +685,9 @@ pub(crate) fn retry_io_value<T>(
         match op() {
             Ok(v) => return Ok(v),
             Err(e) if is_lock_error(&e) && start.elapsed() < timeout => {
+                use std::sync::atomic::Ordering::Relaxed;
+                LOCK_RETRIES.fetch_add(1, Relaxed);
+                LOCK_WAIT_MS.fetch_add(100, Relaxed);
                 std::thread::sleep(Duration::from_millis(100))
             }
             Err(e) => return Err(e),

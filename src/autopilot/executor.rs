@@ -663,25 +663,30 @@ impl PrepareExecutor for RealExecutor {
                 // twice (production and the copy) to check it, unless the
                 // quick check (sizes and dates) is on. Counted at the copy
                 // rate, which is the slower of the two.
-                let htdocs_check_bytes =
-                    htdocs_check_bytes(crate::disk::dir_size(&prod.join("htdocs")));
+                let htdocs = prod.join("htdocs");
+                let htdocs_bytes = crate::disk::dir_size(&htdocs);
+                let htdocs_files = walkdir::WalkDir::new(&htdocs)
+                    .into_iter()
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.file_type().is_file())
+                    .count() as u64;
+                let htdocs_check_bytes = htdocs_check_bytes(htdocs_bytes);
                 let estimated_seconds = SERVICE_STOP_START_SECS
                     + ((bytes_to_copy + htdocs_check_bytes) as f64 / rate).ceil() as u64;
                 let estimate = DowntimeEstimate {
                     bytes_to_copy,
                     htdocs_check_bytes,
+                    htdocs_files,
                     measured_bytes_per_sec: rate,
                     estimated_seconds,
-                    note:
-                        "This is a rough estimate, based on how fast the preview copy ran, including the check of every \
-                           htdocs file while your sites are stopped, plus a fixed allowance for stopping \
-                           and starting services. Copying to another drive can be slower."
-                            .into(),
+                    note: "The downtime can't be predicted: while your sites are stopped, every htdocs file is read twice (your current install, then the copy), and many small files take far longer than their size suggests."
+                        .into(),
                 };
                 done(
                     format!(
-                        "About {} of downtime",
-                        crate::plural(estimated_seconds.div_ceil(60) as usize, "minute")
+                        "Not estimated. htdocs holds {} ({:.1} GB); sites stay stopped while each is checked twice",
+                        crate::plural(htdocs_files as usize, "file"),
+                        htdocs_bytes as f64 / (1u64 << 30) as f64
                     ),
                     serde_json::to_value(&estimate)?,
                 )
