@@ -34,6 +34,12 @@ remain separate 3.4 work.
   changed-pin and cache-tampering tests pass.
 - Kept the matching-Xdebug PHP-update download explicitly opt-in in all three
   entry points: GUI, IPC and CLI. Existing callers keep the old default.
+- Made CLI settings recovery use the saved journal even when the current
+  configured install cannot be discovered. Apply still checks its current root.
+- The first canonical gate exposed the new download client's missing proxy
+  annotation/allow-list entry, and a test that incorrectly rejected a zero
+  size. Registered the official-only Xdebug downloader with the existing proxy
+  policy and corrected the test; no checks were waived.
 
 No unresolved code findings remain from this change review. Health comparison
 covers only baseline URLs that worked. A setting can still affect application

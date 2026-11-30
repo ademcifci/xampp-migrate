@@ -403,7 +403,7 @@ mod settings_tests {
         assert!(checked("date.timezone", "invalid", &["UTC".into()]).is_err());
         assert!(checked("unknown", "1", &[]).is_err());
         for (key, valid, invalid) in [
-            ("upload_max_filesize", "64M", "0"),
+            ("upload_max_filesize", "64M", "-1"),
             ("post_max_size", "1G", "-1"),
             ("max_execution_time", "3600", "-1"),
             ("max_input_time", "0", "3601"),

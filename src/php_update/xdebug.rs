@@ -223,6 +223,7 @@ fn read_capped(mut reader: impl std::io::Read, max: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn fetch(url: &str, max: u64) -> Result<Vec<u8>> {
+    // download client: proxy wanted
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())

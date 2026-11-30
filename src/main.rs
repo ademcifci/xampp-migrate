@@ -3314,9 +3314,10 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
         Commands::Php { command } => match command {
             PhpCommands::Settings { command } => {
                 use xampp_toolbox::php_update::{settings, settings_apply};
-                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                 match command {
                     PhpSettingsCommands::Show => {
+                        let root =
+                            xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                         println!("{}", serde_json::to_string_pretty(&settings::read(&root)?)?)
                     }
                     PhpSettingsCommands::Set {
@@ -3327,6 +3328,8 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                         if !approve {
                             anyhow::bail!("changing PHP settings requires --approve");
                         }
+                        let root =
+                            xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
                         let view = settings::read(&root)?;
                         let mut changes = settings::SettingsChanges::default();
                         for value in values {
