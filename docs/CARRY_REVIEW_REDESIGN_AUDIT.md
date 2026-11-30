@@ -40,6 +40,11 @@ never accepts a recommendation. All left files remain in the rollback folder.
 - Frontend build and focused 5,000-item, search, filter, override, pagination
   and keyboard checks passed. Light, dark and forced-colors screenshots are in
   `.local-work/carry-review-screenshots/`.
+- The first unrestricted gate passed all 1,665 library tests, then exposed
+  five stale cutover integration expectations. Updated the refusal wording
+  and the approved information-only behavior for an unavailable PHP extension;
+  all 14 cutover integration tests now pass. A new end-to-end rehearsal check
+  verifies one choice per vendor folder and no choice for old binaries.
 - Canonical full release validation and artifact hashes: to be recorded after
   `scripts/build-gui-release.ps1` completes without skips.
 

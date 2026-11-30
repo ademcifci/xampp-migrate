@@ -211,7 +211,7 @@ fn automatic_mode_refuses_files_whose_production_copy_would_be_replaced() {
         .to_string();
     assert!(
         error.contains("sendmail/sendmail.ini")
-            && error.contains("decision is needed")
+            && error.contains("1 item and 0 groups need your choice")
             && error.contains("Nothing was stopped"),
         "{error}"
     );
@@ -296,7 +296,7 @@ fn automatic_mode_refuses_an_extra_apache_conf_only_production_has() {
         .to_string();
     assert!(
         error.contains("httpd-mysites.conf")
-            && error.contains("decision is needed")
+            && error.contains("2 items and 0 groups need your choice")
             && error.contains("Nothing was stopped"),
         "{error}"
     );
@@ -320,8 +320,9 @@ fn automatic_mode_refuses_settings_in_production_php_ini_the_new_install_would_d
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("decision is needed")
-            && error.contains("Enable PHP extension intl")
+        error.contains("1 item and 0 groups need your choice")
+            && error.contains("memory_limit")
+            && !error.contains("Enable PHP extension intl")
             && error.contains("Nothing was stopped"),
         "{error}"
     );
@@ -345,7 +346,8 @@ fn automatic_mode_refuses_data_format_settings_the_new_my_ini_would_change() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("innodb_page_size") && error.contains("decision is needed"),
+        error.contains("innodb_page_size")
+            && error.contains("1 item and 0 groups need your choice"),
         "{error}"
     );
     // Once every item is decided (here: left alone), the my.ini data-format
@@ -402,6 +404,50 @@ fn reading_the_results_never_reuses_a_leave_decision_for_new_mail() {
 }
 
 #[test]
+fn automatic_mode_requires_one_choice_per_vendor_folder_and_none_for_old_binaries() {
+    let f = prepared("routine-folder");
+    let preview = f.work.join("cutover-wizard/promotion-preview/9.9.9");
+    std::fs::create_dir_all(f.production.join("php/pear/legacy")).unwrap();
+    std::fs::create_dir_all(f.production.join("php/ext")).unwrap();
+    std::fs::create_dir_all(preview.join("php")).unwrap();
+    std::fs::write(f.production.join("php/ext/old.dll"), "old binary").unwrap();
+    for name in ["one.php", "two.php"] {
+        let path = f.production.join("php/pear/legacy").join(name);
+        std::fs::write(&path, "vendor").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+            .unwrap();
+    }
+    record_preview_fingerprint(&f);
+    xampp_toolbox::cutover_wizard::refresh_config_differences(&load_session(&f.work).unwrap())
+        .unwrap();
+    let error = start_cutover(&f.work, None, &Secrets::default(), false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("0 items and 1 group need your choice"),
+        "{error}"
+    );
+    assert!(error.contains("Nothing was stopped"), "{error}");
+    let candidates = xampp_toolbox::carry_forward::plan(&f.production, &preview).unwrap();
+    let decisions = xampp_toolbox::carry_forward::Decisions {
+        choices: candidates
+            .iter()
+            .filter(|c| c.tier == xampp_toolbox::carry_forward::Tier::Routine)
+            .map(|c| (c.id.clone(), xampp_toolbox::carry_forward::Choice::Leave))
+            .collect(),
+        ..Default::default()
+    };
+    assert_eq!(decisions.choices.len(), 2);
+    xampp_toolbox::carry_forward::save_decisions(&f.work, &decisions).unwrap();
+    let outcome = start_cutover(&f.work, None, &Secrets::default(), false, true).unwrap();
+    assert_eq!(outcome, CutoverOutcome::Rehearsed);
+}
+
+#[test]
 fn automatic_mode_goes_ahead_once_every_dropped_item_has_a_decision() {
     let f = prepared("decided");
     std::fs::create_dir_all(f.production.join("projects")).unwrap();
@@ -430,7 +476,9 @@ extension=intl
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("2 items") && error.contains("decision is needed"),
+        error.contains("1 item and 0 groups need your choice")
+            && error.contains("projects/")
+            && !error.contains("Enable PHP extension intl"),
         "{error}"
     );
     leave_everything(&f);
