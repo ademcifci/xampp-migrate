@@ -133,6 +133,7 @@ type PageId =
   | "preflight"
   | "preparing"
   | "results"
+  | "carry"
   | "confirm"
   | "upgrading"
   | "finish"
@@ -157,6 +158,7 @@ const PAGES: { id: PageId; title: string }[] = [
   { id: "preflight", title: "Pre-flight checks" },
   { id: "preparing", title: "Preparing" },
   { id: "results", title: "Test results" },
+  { id: "carry", title: "Choose what to bring over" },
   { id: "confirm", title: "Ready to upgrade" },
   { id: "upgrading", title: "Upgrading" },
   { id: "finish", title: "Finished" },
@@ -165,7 +167,7 @@ const PAGES: { id: PageId; title: string }[] = [
 const PHASES = ["Setup", "Checks", "Test copy", "Upgrade"];
 const PHASE_OF: Partial<Record<PageId, number>> = {
   welcome: 0, locations: 0, version: 0, database: 0, options: 0,
-  preflight: 1, preparing: 2, results: 2, confirm: 3, upgrading: 3, finish: 3,
+  preflight: 1, preparing: 2, results: 2, carry: 2, confirm: 3, upgrading: 3, finish: 3,
 };
 /** Back works up to here; from Preparing on the flow is forward-only. */
 const LAST_INPUT_PAGE: PageId = "preflight";
@@ -314,6 +316,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     if (id === "options") renderOptions();
     if (id === "preflight") await runChecks();
     if (id === "results") await renderResults();
+    if (id === "carry") await renderCarry();
     if (id === "confirm") await renderConfirm();
     if (id === "finish") renderFinish();
   }
@@ -1105,10 +1108,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       hint.textContent = "The review couldn't be loaded. Return to this page to try again before upgrading.";
       return;
     }
-    const apply = async (choices: Record<string, CarryChoice>, label: string, carryMailpitMessages?: boolean) => {
+    const apply = async (choices: Record<string, CarryChoice>, label: string, carryMailpitMessages?: boolean, acceptGroups?: string[]) => {
       if (!setBusy(true, label, false)) return;
       try {
-        await invoke("autopilot_carry_apply", { choices, carryMailpitMessages, runId: run?.id ?? null });
+        await invoke("autopilot_carry_apply", { choices, carryMailpitMessages, acceptGroups, runId: run?.id ?? null });
       } catch (e) {
         showError(String(e));
       } finally {
@@ -1175,11 +1178,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     renderCarryPanel(host, view, {
       idPrefix: "ap",
       onDirty: (dirty) => { next.disabled = dirty || view.unsettled > 0; },
-      onApply: (choices, messages) => apply(choices, "Rebuilding the new install with your choices...", messages),
+      onApply: (choices, messages, groups) => apply(choices, "Rebuilding the new install with your choices...", messages, groups),
     });
     hint.textContent =
       view.unsettled > 0
-        ? `${plural(view.unsettled, "item")} above still need${view.unsettled === 1 ? "s" : ""} a decision before you can continue to the upgrade.`
+        ? `${plural(view.decide_open ?? view.unsettled, "item")} and ${plural(view.routine_groups_open ?? 0, "routine group")} above need your choice before you can continue to the upgrade.`
         : "";
   }
 
@@ -1227,7 +1230,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       summaryRow(dl, "Estimated downtime", `About ${plural(downtimeMinutes()!, "minute")}. ${estimate.note}`);
     }
 
-    await renderCarry();
+    const review = await invoke<CarryView | null>("autopilot_carry_plan").catch(() => null);
+    $("ap-carry-summary").textContent = review ? `${plural(review.decide_open ?? review.unsettled, "item")} ${(review.decide_open ?? review.unsettled) === 1 ? "needs" : "need"} your decision and ${plural(review.routine_groups_open ?? 0, "routine group")} ${(review.routine_groups_open ?? 0) === 1 ? "needs" : "need"} your OK. Review what to bring over before upgrading.` : "Review what to bring over before upgrading.";
 
     const box = $("ap-differences");
     box.replaceChildren();
@@ -1383,7 +1387,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const carry = await invoke<CarryView | null>("autopilot_carry_plan");
     if (page !== "confirm") return;
     if (!carry || !Array.isArray(carry.items) || carry.needs_restart || carry.needs_rebuild || carry.unsettled > 0) {
-      showPage("results");
+      showPage("carry");
       return;
     }
     await loadCutoverTitles();
@@ -1421,7 +1425,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const typed = field("ap-confirm-path").value;
     const invalid: string[] = [];
     if (!field("ap-reviewed").checked) {
-      setFieldError("ap-reviewed", "Confirm you've reviewed the settings that won't carry over.");
+      setFieldError("ap-reviewed", "Confirm you've reviewed what to bring over.");
       invalid.push("ap-reviewed");
     }
     if (!checkTypedPath("ap-confirm-path")) invalid.push("ap-confirm-path");
@@ -2064,8 +2068,11 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   button("ap-retry-test-site").addEventListener("click", () => {
     ensureTestSite().catch((e) => showError(String(e)));
   });
+  button("ap-review-carry").addEventListener("click", () => showPage("carry"));
+  button("ap-to-carry").addEventListener("click", () => showPage("carry"));
+  button("ap-carry-back").addEventListener("click", () => showPage("results"));
   button("ap-to-confirm").addEventListener("click", () => showPage("confirm"));
-  button("ap-confirm-back").addEventListener("click", () => showPage("results"));
+  button("ap-confirm-back").addEventListener("click", () => showPage("carry"));
   button("ap-relaunch").addEventListener("click", () => {
     relaunchElevated().catch((e) => showError(String(e)));
   });

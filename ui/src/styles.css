@@ -2373,3 +2373,5 @@ input[type="checkbox"].switch:disabled {
 /* Servers table: short values stay on one line; tighter buttons so the row's actions fit at ~1100px. */
 #servers-list td.mono { white-space: nowrap; }
 #servers-list .row-actions button { padding-inline: 0.65rem; }
+
+.difference-group > summary > h3 { display: inline; margin: 0; font: inherit; }

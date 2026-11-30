@@ -510,11 +510,10 @@ async function testWizardCarryPanel(browser, needsRebuild = false) {
     await page.close();
     return;
   }
-  check("both items are listed", (await page.locator("#wizard-carry fieldset").count()) === 2);
-  // Items are listed by group: PHP settings come before files.
-  check("a choice made earlier is shown", await page.isChecked('#wizard-carry input[id$="-0-leave"]'));
+  check("both items and Mailpit are listed", (await page.locator("#wizard-carry fieldset").count()) === 3);
+  check("a choice made earlier is shown", await page.locator("#wizard-carry fieldset").filter({ hasText: "Enable PHP extension gd" }).locator("input[value=leave]").isChecked());
   check("apply waits for the undecided one", await page.isDisabled("#wizard-carry .primary-action"));
-  await page.check('#wizard-carry input[id$="-1-carry"]');
+  await page.locator("#wizard-carry fieldset").filter({ hasText: "Copy the folder php7" }).locator("input[value=carry]").check();
   await page.check("#wz-carry-mailpit-messages");
   await page.click("#wizard-carry .primary-action");
   await page.waitForTimeout(500);
@@ -1782,40 +1781,34 @@ const carryItems = [
 ];
 
 async function testCarryDecisions(browser) {
-  console.log("Automatic upgrade: decide what the new install would drop");
-  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: carryItems, unsettled: carryItems.length, carry_mailpit_messages: false } });
+  console.log("Automatic upgrade: choose what to bring over");
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: carryItems, unsettled: 3, decide_open: 3, routine_groups_open: 0, carry_mailpit_messages: false } });
   await page.waitForTimeout(400);
-  check("reopening a prepared run goes straight to its pending review", (await apTitle(page)) === "Test results");
+  check("reopening a pending review shows test results", (await apTitle(page)) === "Test results");
   check("no upgrade was attempted before deciding", !(await mockState(page)).upgradeArgs);
-  check("the results page lists the items to decide", (await page.locator("#ap-carry fieldset").count()) === 4);
-  check("items are grouped by what they are", (await page.locator("#ap-carry summary").allTextContents()).some((t) => t.startsWith("Sites and Apache settings (1)")));
+  check("test results summarize the review", (await page.textContent("#ap-carry-summary")).includes("3 items"));
+  await page.click("#ap-review-carry");
+  check("the review link opens the carry page", (await apTitle(page)) === "Choose what to bring over");
+  await page.locator("#ap-carry fieldset").first().waitFor();
+  check("decisions and Mailpit are listed", (await page.locator("#ap-carry fieldset").count()) === 4);
   check("Next waits for the decisions", await page.isDisabled("#ap-to-confirm"));
-  check("the hint says how many are left", (await page.textContent("#ap-carry-hint")).includes("4 items"));
-  check("an item that can't be carried says why", (await page.textContent("#ap-carry")).includes("Can't be carried: this option can't be checked"));
-  check("and its carry choice is off", await page.isDisabled('#ap-carry input[type=radio][value=carry] >> nth=2'));
   check("applying waits until every item has a choice", await page.isDisabled("#ap-carry .primary-action"));
-
-  await page.click("#ap-carry button:has-text('Carry everything that can be carried')");
-  check("carry-all chooses only what can be carried", (await page.locator('#ap-carry input[value=carry]:checked').count()) === 3);
-  check("one item is still undecided", (await page.textContent("#ap-carry-status")).includes("1 item still needs a choice"));
-  await page.click("#ap-carry button:has-text(\"Leave everything that can't\")");
-  check("every item now has a choice", await page.isEnabled("#ap-carry .primary-action"));
-
+  for (const field of await page.locator("#ap-carry fieldset").all()) {
+    if (await field.locator("input[value=carry]").count()) await field.locator("input[value=carry]").check();
+  }
   await page.check("#ap-carry-mailpit-messages");
+  check("every item now has a choice", await page.isEnabled("#ap-carry .primary-action"));
   await page.click("#ap-carry .primary-action");
   await page.waitForTimeout(500);
-  check("Mailpit choice remains checked after rebuild", await page.isChecked("#ap-carry-mailpit-messages"));
   const sent = (await mockState(page)).carryArgs;
   check("Mailpit opt-in reaches the backend", sent?.carryMailpitMessages === true);
+  check("the choices go to the backend with the run it showed", sent?.runId === "20261016-090000" && sent?.choices?.["content|php7/"] === "carry");
   await page.uncheck("#ap-carry-mailpit-messages");
   check("pending Mailpit change blocks continuing", await page.isDisabled("#ap-to-confirm"));
   await page.click("#ap-carry .primary-action");
   await page.waitForTimeout(500);
   check("Mailpit opt-out reaches the backend", (await mockState(page)).carryArgs?.carryMailpitMessages === false);
-  check("the choices go to the backend with the run it showed", sent?.runId === "20261016-090000");
-  check("each item is carried or left as chosen", sent?.choices?.["content|php7/"] === "carry" && sent?.choices?.["ini|mysql/bin/my.ini|[mysqld] query_cache_size = 16M"] === "leave");
   check("Next opens once everything is decided", await page.isEnabled("#ap-to-confirm"));
-  check("the hint is gone", (await page.textContent("#ap-carry-hint")) === "");
   check("the applied state is shown", (await page.textContent("#ap-carry-status")).includes("Your choices are applied"));
   await page.click("#ap-to-confirm");
   await page.locator("#ap-upgrade:enabled").waitFor();
@@ -1826,6 +1819,8 @@ async function testCarryDecisions(browser) {
 async function testCarryMailpitOnly(browser) {
   const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: [], unsettled: 0, carry_mailpit_messages: false } });
   await page.waitForTimeout(400);
+  await page.click("#ap-review-carry");
+  await page.locator("#ap-to-confirm:enabled").waitFor();
   check("empty review can continue", await page.isEnabled("#ap-to-confirm"));
   check("Mailpit starts off", !(await page.isChecked("#ap-carry-mailpit-messages")));
   await page.check("#ap-carry-mailpit-messages");
@@ -1850,6 +1845,8 @@ async function testCarryRebuildForOlderPreview(browser, changedInstall = false) 
     carryAfterRebuild: carryItems,
   });
   await page.waitForTimeout(400);
+  if (await page.isVisible("#ap-review-carry")) await page.click("#ap-review-carry");
+  await page.locator("#ap-carry-rebuild").waitFor();
   check("the page explains the list is missing", (await page.textContent("#ap-carry")).includes("earlier version"));
   if (changedInstall) check("changes since preparation are explained", (await page.textContent("#ap-carry")).includes("current install changed"));
   check("a rebuild is offered", await page.isVisible("#ap-carry-rebuild"));
@@ -1859,7 +1856,7 @@ async function testCarryRebuildForOlderPreview(browser, changedInstall = false) 
   await page.click("#ap-carry-rebuild");
   await page.waitForTimeout(500);
   check("the rebuild sends no choices", JSON.stringify((await mockState(page)).carryArgs?.choices) === "{}");
-  check("the decisions appear after the rebuild", (await page.locator("#ap-carry fieldset").count()) === 4);
+  check("the decisions appear after the rebuild", (await page.locator("#ap-carry fieldset").count()) === 3);
   check("Next now waits for the decisions", await page.isDisabled("#ap-to-confirm"));
   check("the hint counts them", (await page.textContent("#ap-carry-hint")).includes("4 items"));
   await page.close();
@@ -1873,6 +1870,8 @@ async function testCarryRestartForOutdatedStage(browser) {
     carry: { items: [], unsettled: 0, needs_rebuild: false, needs_restart: true },
   });
   await page.waitForTimeout(400);
+  if (await page.isVisible("#ap-review-carry")) await page.click("#ap-review-carry");
+  await page.locator("#ap-carry-restart").waitFor();
   check("the page says the preparation can't be continued", (await page.textContent("#ap-carry")).includes("can't be continued"));
   check("no rebuild is offered", await page.locator("#ap-carry-rebuild").count() === 0);
   check("Start over is offered", await page.isVisible("#ap-carry-restart"));
@@ -1891,13 +1890,14 @@ async function testCarryLoadingAndFailure(browser) {
   await page.click("#ap-to-confirm");
   check("Upgrade stays disabled while checking the review", await page.isDisabled("#ap-upgrade"));
   await page.locator("#ap-carry fieldset").first().waitFor();
-  check("new decisions discovered at confirmation return to review", (await apTitle(page)) === "Test results");
+  check("new decisions discovered at confirmation return to review", (await apTitle(page)) === "Choose what to bring over");
   check("checking the review never starts an upgrade", !(await mockState(page)).upgradeArgs);
   await page.close();
 
   for (const state of [{ carry: null }, { carryError: "review unavailable" }]) {
     const failed = await openAutopilotPage(browser, { ...readyRun, elevated: true, ...state });
     if (await failed.isVisible("#ap-confirm-back")) await failed.click("#ap-confirm-back");
+    else if (await failed.isVisible("#ap-review-carry")) await failed.click("#ap-review-carry");
     await failed.waitForTimeout(200);
     check("a missing or failed review keeps Next disabled", await failed.isDisabled("#ap-to-confirm"));
     check("the review failure explains how to retry", (await failed.textContent("#ap-carry-hint")).includes("try again"));

@@ -974,9 +974,15 @@ impl CutoverExecutor for RealCutoverExecutor {
             crate::carry_forward::unsettled(&i.work_root, &i.production_root, &preview)?;
         if !undecided.is_empty() {
             let shown: Vec<String> = undecided.iter().map(|c| c.title.clone()).collect();
+            let items = undecided
+                .iter()
+                .filter(|c| c.tier == crate::carry_forward::Tier::Decide)
+                .count();
+            let groups: std::collections::BTreeSet<_> =
+                undecided.iter().filter_map(|c| c.folder.as_ref()).collect();
             return Err(MigrateError::GateBlocked(format!(
-                "A decision is needed on {} from your current install before the upgrade: {}. Open the review page and choose, for each, to carry it into the new install or to handle it yourself. Nothing was stopped",
-                crate::plural(undecided.len(), "item"),
+                "{} and {} need your choice before the upgrade: {}. Open the review page. Nothing was stopped",
+                crate::plural(items, "item"), crate::plural(groups.len(), "group"),
                 crate::config_diff::short_list(&shown)
             )));
         }

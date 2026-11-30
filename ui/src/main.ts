@@ -1292,9 +1292,9 @@ async function renderWizardCarry(session: WizardSession | null) {
   }
   renderCarryPanel($("wizard-carry-panel"), view, {
     idPrefix: "wz",
-    onApply: async (choices, carryMailpitMessages) => {
+    onApply: async (choices, carryMailpitMessages, acceptGroups) => {
       await runAction("Rebuilding the new install with your choices…", async () => {
-        const rebuilt = await invoke<CarryView>("cutover_wizard_carry_apply", { choices, carryMailpitMessages });
+        const rebuilt = await invoke<CarryView>("cutover_wizard_carry_apply", { choices, carryMailpitMessages, acceptGroups });
         await refreshWizardSession();
         return { still_to_decide: rebuilt.unsettled };
       });

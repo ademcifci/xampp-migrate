@@ -465,7 +465,7 @@ fn is_vendor_managed(rel_lower: &str) -> bool {
 }
 
 /// Settings and certificates, listed even in program folders.
-const SETTINGS_EXTENSIONS: &[&str] = &[
+pub(crate) const SETTINGS_EXTENSIONS: &[&str] = &[
     "ini",
     "conf",
     "cnf",
@@ -516,7 +516,7 @@ fn under(rel_lower: &str, folders: &[&str]) -> bool {
     })
 }
 
-fn is_program_area(rel_lower: &str) -> bool {
+pub(crate) fn is_program_area(rel_lower: &str) -> bool {
     (under(rel_lower, PROGRAM_FOLDERS) && !under(rel_lower, CONTENT_IN_PROGRAM_FOLDERS))
         || under(rel_lower, STOCK_TOMCAT_WEBAPPS)
 }

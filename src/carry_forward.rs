@@ -57,6 +57,8 @@ pub struct Decisions {
     #[serde(default)]
     pub choices: BTreeMap<String, Choice>,
     #[serde(default)]
+    pub accepted_groups: BTreeSet<String>,
+    #[serde(default)]
     pub saved_at: Option<DateTime<Utc>>,
 }
 
@@ -96,7 +98,7 @@ pub fn save_decisions(work_root: &Path, decisions: &Decisions) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// A `php.ini` setting (an extension, a limit).
@@ -114,7 +116,16 @@ pub enum Kind {
 }
 
 /// One thing the upgrade would drop, and what carrying it would do.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    #[default]
+    Decide,
+    Routine,
+    Info,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Candidate {
     /// Stable across rebuilds of the preview: derived from the content, so a
     /// changed production never keeps an old decision alive.
@@ -130,7 +141,16 @@ pub struct Candidate {
     pub why_not: Option<String>,
     /// Candidates that are carried along with this one (a carried virtual
     /// host brings the certificate files it names).
+    #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub tier: Tier,
+    #[serde(default)]
+    pub recommend: Option<Choice>,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 enum Payload {
@@ -668,6 +688,10 @@ fn ini_candidates(
                 carryable: why_not.is_none(),
                 why_not,
                 requires: Vec::new(),
+                tier: Tier::Decide,
+                recommend: None,
+                reason: String::new(),
+                folder: None,
             },
             payload: Payload::Ini {
                 file: rel.to_string(),
@@ -867,11 +891,101 @@ fn content_candidate(path: &str, replace: bool) -> Planned {
             carryable: why_not.is_none(),
             why_not,
             requires: Vec::new(),
+            tier: Tier::Decide,
+            recommend: None,
+            reason: String::new(),
+            folder: None,
         },
         payload: Payload::Content {
             path: path.to_string(),
             replace,
         },
+    }
+}
+
+type FolderTimes = BTreeMap<PathBuf, (Option<std::time::SystemTime>, usize, usize)>;
+
+fn classify(c: &mut Candidate, production: &Path, preview: &Path, times: &mut FolderTimes) {
+    c.folder = None;
+    if !c.carryable {
+        c.tier = Tier::Info;
+        c.recommend = None;
+        c.reason = c.why_not.clone().unwrap_or_default();
+        return;
+    }
+    c.tier = Tier::Decide;
+    c.recommend = Some(Choice::Carry);
+    c.reason = match c.kind {
+        Kind::PhpSetting | Kind::DatabaseSetting => "You changed this setting.",
+        Kind::ApacheDirective | Kind::ApacheBlock => "Your site may need this setting.",
+        Kind::ReplacedFile if is_certificate_or_key(&c.file.to_ascii_lowercase()) => {
+            "Keep yours if you installed your own certificate or key."
+        }
+        Kind::ReplacedFile => "You changed this file.",
+        Kind::Content => "The new install does not have your file or folder.",
+    }
+    .into();
+    if c.kind != Kind::Content {
+        return;
+    }
+    let parts: Vec<&str> = c.file.split('/').collect();
+    if parts.len() < 3
+        || !crate::config_diff::is_program_area(&c.file.replace('/', "\\").to_ascii_lowercase())
+    {
+        return;
+    }
+    let parent = Path::new(&c.file).parent().unwrap_or(Path::new(""));
+    let ext = Path::new(&c.file)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let settings = [
+        "ini", "conf", "cnf", "cfg", "config", "xml", "yaml", "yml", "json", "key", "crt", "pem",
+    ]
+    .contains(&ext.as_str())
+        || crate::config_diff::SETTINGS_EXTENSIONS.contains(&ext.as_str());
+    let source = production.join(&c.file);
+    let modified = std::fs::metadata(&source).and_then(|m| m.modified()).ok();
+    let (latest, latest_count, count) =
+        *times.entry(production.join(parent)).or_insert_with(|| {
+            let mut latest = None;
+            let mut latest_count = 0;
+            let mut count = 0;
+            for time in std::fs::read_dir(production.join(parent))
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| {
+                    let m = e.metadata().ok()?;
+                    if !m.is_file() {
+                        return None;
+                    }
+                    m.modified().ok()
+                })
+            {
+                count += 1;
+                match latest {
+                    Some(t) if t > time => {}
+                    Some(t) if t == time => latest_count += 1,
+                    _ => {
+                        latest = Some(time);
+                        latest_count = 1;
+                    }
+                }
+            }
+            (latest, latest_count, count)
+        });
+    let newer = count > 1 && latest_count == 1 && modified.is_some() && modified == latest;
+    if preview.join(parent).is_dir() || settings || newer {
+        c.recommend = None;
+        c.reason = "This may be your own file.".into();
+    } else {
+        c.tier = Tier::Routine;
+        c.recommend = Some(Choice::Leave);
+        c.reason = "The new version ships its own copy.".into();
+        c.folder = Some(format!("{}/{}/", parts[0], parts[1]));
     }
 }
 
@@ -1147,6 +1261,7 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
                             "the file's structure couldn't be read ({why}); check it by hand after the upgrade"
                         )),
                         requires: Vec::new(),
+                tier: Tier::Decide, recommend: None, reason: String::new(), folder: None,
                     },
                     payload: Payload::Content {
                         path: f.file.clone(),
@@ -1202,6 +1317,10 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
                     carryable: why_not.is_none(),
                     why_not,
                     requires,
+                    tier: Tier::Decide,
+                    recommend: None,
+                    reason: String::new(),
+                    folder: None,
                 },
                 payload: Payload::Apache {
                     file: f.file.clone(),
@@ -1210,6 +1329,10 @@ fn plan_internal(production: &Path, preview: &Path) -> Result<Vec<Planned>> {
                 },
             });
         }
+    }
+    let mut times = FolderTimes::new();
+    for item in &mut planned {
+        classify(&mut item.candidate, production, preview, &mut times);
     }
     planned.sort_by(|a, b| a.candidate.id.cmp(&b.candidate.id));
     planned.dedup_by(|a, b| a.candidate.id == b.candidate.id);
@@ -1271,7 +1394,11 @@ fn apply_planned(
         .iter()
         .filter(|(_, c)| **c == Choice::Carry)
         .map(|(id, _)| id.clone())
-        .filter(|id| by_id.contains_key(id.as_str()))
+        .filter(|id| {
+            by_id
+                .get(id.as_str())
+                .is_some_and(|p| p.candidate.tier != Tier::Info)
+        })
         .collect();
     // What a chosen item needs comes with it, whatever was chosen for that.
     loop {
@@ -1419,7 +1546,18 @@ pub struct Item {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct FolderSummary {
+    pub folder: String,
+    pub count: usize,
+    pub settled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct PlanView {
+    pub decide_open: usize,
+    pub routine_groups_open: usize,
+    pub info: usize,
+    pub folders: Vec<FolderSummary>,
     /// None when this install has no recognised Mailpit.
     pub carry_mailpit_messages: Option<bool>,
     pub items: Vec<Item>,
@@ -1435,50 +1573,18 @@ pub struct PlanView {
 }
 
 fn saved_plan(work_root: &Path) -> Result<Vec<Candidate>> {
-    #[derive(Deserialize)]
-    struct Saved {
-        id: String,
-        kind: String,
-        file: String,
-        title: String,
-        detail: String,
-        carryable: bool,
-        why_not: Option<String>,
-        #[serde(default)]
-        requires: Vec<String>,
-    }
     let path = cutover_dir(work_root).join(PLAN_FILE);
     let bytes = std::fs::read(&path).map_err(|_| {
         MigrateError::GateBlocked(
             "the preview hasn't been built, so there is nothing to decide yet".into(),
         )
     })?;
-    let saved: Vec<Saved> = serde_json::from_slice(&bytes).map_err(|_| {
+    serde_json::from_slice(&bytes).map_err(|_| {
         MigrateError::GateBlocked(format!(
             "{} is damaged; build the preview again",
             path.display()
         ))
-    })?;
-    Ok(saved
-        .into_iter()
-        .map(|s| Candidate {
-            kind: match s.kind.as_str() {
-                "php_setting" => Kind::PhpSetting,
-                "database_setting" => Kind::DatabaseSetting,
-                "apache_directive" => Kind::ApacheDirective,
-                "apache_block" => Kind::ApacheBlock,
-                "replaced_file" => Kind::ReplacedFile,
-                _ => Kind::Content,
-            },
-            id: s.id,
-            file: s.file,
-            title: s.title,
-            detail: s.detail,
-            carryable: s.carryable,
-            why_not: s.why_not,
-            requires: s.requires,
-        })
-        .collect())
+    })
 }
 
 fn applied_report(work_root: &Path) -> ApplyReport {
@@ -1493,6 +1599,12 @@ fn applied_report(work_root: &Path) -> ApplyReport {
 pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanView> {
     let mut all = saved_plan(work_root)?;
     let decisions = load_decisions(work_root)?;
+    let mut times = FolderTimes::new();
+    for c in &mut all {
+        if c.reason.is_empty() {
+            classify(c, production, preview, &mut times);
+        }
+    }
     let current = plan(production, preview)?;
     let remaining: BTreeSet<String> = current.iter().map(|c| c.id.clone()).collect();
     // A fresh candidate must not be invisible while the upgrade gate asks
@@ -1504,8 +1616,10 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
     let needs_rebuild = !additions.is_empty();
     all.extend(additions);
     let applied = applied_report(work_root);
-    let mut unsettled = 0;
-    let items = all
+    let mut decide_open = 0;
+    let mut info = 0;
+    let mut folders: BTreeMap<String, (usize, bool)> = BTreeMap::new();
+    let items: Vec<Item> = all
         .into_iter()
         .map(|candidate| {
             let choice = decisions.choices.get(&candidate.id).copied();
@@ -1528,8 +1642,26 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
                 (None, false) => (State::Carried, None),
                 (None, true) => (State::Undecided, None),
             };
-            if matches!(state, State::Undecided | State::NotApplied) {
-                unsettled += 1;
+            let (state, problem) = if candidate.tier == Tier::Info {
+                (State::Left, None)
+            } else {
+                (state, problem)
+            };
+            let open = matches!(state, State::Undecided | State::NotApplied);
+            match candidate.tier {
+                Tier::Info => info += 1,
+                Tier::Decide => {
+                    if open {
+                        decide_open += 1;
+                    }
+                }
+                Tier::Routine => {
+                    if let Some(folder) = &candidate.folder {
+                        let entry = folders.entry(folder.clone()).or_insert((0, true));
+                        entry.0 += 1;
+                        entry.1 &= !open;
+                    }
+                }
             }
             Item {
                 candidate,
@@ -1538,11 +1670,24 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
             }
         })
         .collect();
+    let folders: Vec<FolderSummary> = folders
+        .into_iter()
+        .map(|(folder, (count, settled))| FolderSummary {
+            folder,
+            count,
+            settled,
+        })
+        .collect();
+    let routine_groups_open = folders.iter().filter(|f| !f.settled).count();
     Ok(PlanView {
+        decide_open,
+        routine_groups_open,
+        info,
+        unsettled: decide_open + routine_groups_open,
+        folders,
         carry_mailpit_messages: crate::mailpit_update::carry::recognised(production)
             .map(|_| decisions.carry_mailpit_messages),
         items,
-        unsettled,
         needs_rebuild,
         needs_restart: false,
     })
@@ -1554,7 +1699,7 @@ pub fn unsettled(work_root: &Path, production: &Path, preview: &Path) -> Result<
     let decisions = load_decisions(work_root)?;
     Ok(plan(production, preview)?
         .into_iter()
-        .filter(|c| decisions.choices.get(&c.id) != Some(&Choice::Leave))
+        .filter(|c| c.tier != Tier::Info && decisions.choices.get(&c.id) != Some(&Choice::Leave))
         .collect())
 }
 
@@ -1605,6 +1750,15 @@ pub fn apply_choices_with_mailpit(
     work_root: &Path,
     choices: BTreeMap<String, Choice>,
     carry_mailpit_messages: Option<bool>,
+) -> Result<PlanView> {
+    apply_choices_with_groups(work_root, choices, carry_mailpit_messages, Vec::new())
+}
+
+pub fn apply_choices_with_groups(
+    work_root: &Path,
+    choices: BTreeMap<String, Choice>,
+    carry_mailpit_messages: Option<bool>,
+    accept_groups: Vec<String>,
 ) -> Result<PlanView> {
     crate::work_root_guard::assert_wizard_step_may_start(work_root)?;
     let initial = crate::cutover_wizard::ensure_session(work_root)?;
@@ -1667,12 +1821,40 @@ pub fn apply_choices_with_mailpit(
     }
     // No list yet (a preview built by an older version): nothing to
     // validate, and the rebuild below makes the list.
-    let known = if cutover_dir(work_root).join(PLAN_FILE).is_file() {
+    let mut known = if cutover_dir(work_root).join(PLAN_FILE).is_file() {
         saved_plan(work_root)?
     } else {
         Vec::new()
     };
-    let mut kept = BTreeMap::new();
+    let mut times = FolderTimes::new();
+    for c in &mut known {
+        if c.reason.is_empty() {
+            classify(
+                c,
+                &session.production_root,
+                &work_root
+                    .join("cutover-wizard")
+                    .join("promotion-preview")
+                    .join(&session.staged_version),
+                &mut times,
+            );
+        }
+    }
+    let previous = load_decisions(work_root)?;
+    let mut kept: BTreeMap<String, Choice> = if accept_groups.is_empty() {
+        BTreeMap::new()
+    } else {
+        previous
+            .choices
+            .iter()
+            .filter(|(id, choice)| {
+                known
+                    .iter()
+                    .any(|c| c.id == **id && (c.carryable || **choice == Choice::Leave))
+            })
+            .map(|(id, choice)| (id.clone(), *choice))
+            .collect()
+    };
     for (id, choice) in choices {
         let Some(candidate) = known.iter().find(|c| c.id == id) else {
             continue;
@@ -1686,6 +1868,7 @@ pub fn apply_choices_with_mailpit(
         }
         kept.insert(id, choice);
     }
+    let accepted_groups = accept_recommendations(&known, &previous, &mut kept, accept_groups);
     if let Some(reason) = split_certificate_pair(&known, &kept) {
         return Err(MigrateError::GateBlocked(format!(
             "{reason}. Nothing was changed"
@@ -1704,6 +1887,7 @@ pub fn apply_choices_with_mailpit(
         &Decisions {
             carry_mailpit_messages: messages,
             choices: kept,
+            accepted_groups,
             saved_at: Some(Utc::now()),
         },
     )?;
@@ -1783,6 +1967,31 @@ fn split_certificate_pair(
     None
 }
 
+fn accept_recommendations(
+    known: &[Candidate],
+    previous: &Decisions,
+    kept: &mut BTreeMap<String, Choice>,
+    accept_groups: Vec<String>,
+) -> BTreeSet<String> {
+    let mut accepted_groups = previous.accepted_groups.clone();
+    for group in accept_groups {
+        let mut found = false;
+        for c in known
+            .iter()
+            .filter(|c| c.tier == Tier::Routine && c.folder.as_deref() == Some(group.as_str()))
+        {
+            found = true;
+            if let Some(choice) = previous.choices.get(&c.id).copied().or(c.recommend) {
+                kept.entry(c.id.clone()).or_insert(choice);
+            }
+        }
+        if found {
+            accepted_groups.insert(group);
+        }
+    }
+    accepted_groups
+}
+
 /// What the person chose to leave (so it stays only in the rollback folder),
 /// as "file: title", from the saved plan. For the warning before the old
 /// install is deleted. No plan saved: nothing was offered, so nothing left.
@@ -1824,6 +2033,10 @@ pub fn current_view(work_root: &Path) -> Result<PlanView> {
             carry_mailpit_messages: None,
             items: Vec::new(),
             unsettled: 0,
+            decide_open: 0,
+            routine_groups_open: 0,
+            info: 0,
+            folders: Vec::new(),
             needs_rebuild: stage_ok,
             needs_restart: !stage_ok,
         });
@@ -2061,6 +2274,7 @@ mod tests {
                 .filter(|c| c.carryable)
                 .map(|c| (c.id.clone(), Choice::Carry))
                 .collect(),
+            accepted_groups: Default::default(),
             saved_at: None,
         }
     }
@@ -2422,7 +2636,7 @@ mod tests {
                     .contains("php_mysterious.dll")
         );
 
-        // Asking for them anyway is skipped with the reason, never applied.
+        // Old choices for informational items are ignored, never applied.
         let planned = plan_internal(&prod, &preview).unwrap();
         let mut decisions = Decisions::default();
         for c in [dll, load_file, mystery] {
@@ -2430,7 +2644,7 @@ mod tests {
         }
         let report = apply_planned(&planned, &decisions, &prod, &preview);
         assert!(
-            report.carried.is_empty() && report.skipped.len() == 3,
+            report.carried.is_empty() && report.skipped.is_empty(),
             "{report:?}"
         );
         assert!(!preview.join("php/ext/php_old.dll").exists());
@@ -2475,12 +2689,184 @@ mod tests {
     }
 
     #[test]
+    fn group_acceptance_is_explicit_and_keeps_overrides() {
+        let base = temp("groups");
+        let old = base.join("old");
+        let work = base.join("work");
+        write(&old, "php/pear/legacy/one.php", "x", false);
+        write(&old, "php/pear/legacy/two.php", "x", false);
+        let mut known: Vec<_> = ["one.php", "two.php"]
+            .iter()
+            .map(|name| {
+                let mut c = content_candidate(&format!("php/pear/legacy/{name}"), false).candidate;
+                c.tier = Tier::Routine;
+                c.recommend = Some(Choice::Leave);
+                c.folder = Some("php/pear/".into());
+                c
+            })
+            .collect();
+        let mut previous = Decisions::default();
+        previous.choices.insert(known[0].id.clone(), Choice::Carry);
+        let mut kept = BTreeMap::new();
+        let accepted =
+            accept_recommendations(&known, &previous, &mut kept, vec!["php/pear/".into()]);
+        assert_eq!(kept[&known[0].id], Choice::Carry);
+        assert_eq!(kept[&known[1].id], Choice::Leave);
+        let decisions = Decisions {
+            choices: kept,
+            accepted_groups: accepted,
+            ..Default::default()
+        };
+        save_decisions(&work, &decisions).unwrap();
+        let loaded = load_decisions(&work).unwrap();
+        assert!(loaded.accepted_groups.contains("php/pear/"));
+        known.push(content_candidate("php/pear/legacy/new.php", false).candidate);
+        assert!(!loaded.choices.contains_key(&known[2].id));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires CARRY_S0_ROOT with old/xampp, old74/xampp and new/xampp vendor trees"]
+    fn cross_version_vendor_tiers() {
+        let root = PathBuf::from(std::env::var_os("CARRY_S0_ROOT").expect("set CARRY_S0_ROOT"));
+        for (old, expected) in [("old", [9, 9, 194]), ("old74", [13, 9, 258])] {
+            let production = root.join(old).join("xampp");
+            let preview = root.join("new").join("xampp");
+            let candidates = plan(&production, &preview).unwrap();
+            let counts = [Tier::Decide, Tier::Routine, Tier::Info]
+                .map(|tier| candidates.iter().filter(|c| c.tier == tier).count());
+            println!("{old}: {counts:?}");
+            assert_eq!(counts, expected);
+            let work = temp("cross-version");
+            assemble(&work, &production, &preview).unwrap();
+            let shown = view(&work, &production, &preview).unwrap();
+            assert_eq!(shown.info, expected[2]);
+            assert_eq!(shown.decide_open, expected[0]);
+            assert_eq!(
+                shown.unsettled,
+                shown.decide_open + shown.routine_groups_open
+            );
+            std::fs::remove_dir_all(work).unwrap();
+        }
+    }
+
+    #[test]
+    fn folder_summary_and_new_items_stay_open() {
+        let base = temp("folder-view");
+        let old = base.join("old");
+        let new = base.join("new");
+        let work = base.join("work");
+        write(&old, "php/shared.txt", "same", false);
+        write(&new, "php/shared.txt", "same", false);
+        write(&old, "php/pear/legacy/one.php", "x", false);
+        write(&old, "php/ext/old.dll", "x", false);
+        assemble(&work, &old, &new).unwrap();
+        let before = view(&work, &old, &new).unwrap();
+        let folder = before
+            .folders
+            .iter()
+            .find(|f| f.folder == "php/pear/")
+            .unwrap();
+        assert_eq!(folder.count, 1);
+        assert!(!folder.settled);
+        assert!(before.info > 0);
+        let mut decisions = Decisions::default();
+        decisions.accepted_groups.insert(folder.folder.clone());
+        for item in &before.items {
+            if item.candidate.folder.as_deref() == Some("php/pear/") {
+                decisions
+                    .choices
+                    .insert(item.candidate.id.clone(), Choice::Leave);
+            }
+        }
+        save_decisions(&work, &decisions).unwrap();
+        let after = view(&work, &old, &new).unwrap();
+        assert!(
+            after
+                .folders
+                .iter()
+                .find(|f| f.folder == "php/pear/")
+                .unwrap()
+                .settled
+        );
+        write(&old, "php/pear/legacy/new.php", "new", false);
+        let after_new = view(&work, &old, &new).unwrap();
+        assert!(after_new.needs_rebuild);
+        assert!(after_new.unsettled > after.unsettled);
+        assert!(unsettled(&work, &old, &new)
+            .unwrap()
+            .iter()
+            .any(|c| c.file.ends_with("new.php")));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn old_saved_candidates_without_new_fields_load() {
+        let work = temp("legacy-plan");
+        std::fs::create_dir_all(cutover_dir(&work)).unwrap();
+        std::fs::write(cutover_dir(&work).join(PLAN_FILE), r#"[{"id":"x","kind":"content","file":"x","title":"x","detail":"x","carryable":true,"why_not":null}]"#).unwrap();
+        let candidates = saved_plan(&work).unwrap();
+        assert_eq!(candidates[0].tier, Tier::Decide);
+        assert!(candidates[0].requires.is_empty());
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn classification_protects_custom_files_and_settles_binaries() {
+        let base = temp("tiers");
+        let old = base.join("old");
+        let new = base.join("new");
+        write(&old, "php/pear/legacy/vendor.php", "x", false);
+        let mut vendor = content_candidate("php/pear/legacy/vendor.php", false).candidate;
+        classify(&mut vendor, &old, &new, &mut FolderTimes::new());
+        assert_eq!(vendor.tier, Tier::Routine);
+        assert_eq!(vendor.recommend, Some(Choice::Leave));
+        assert_eq!(vendor.folder.as_deref(), Some("php/pear/"));
+        std::fs::create_dir_all(new.join("php/pear/legacy")).unwrap();
+        classify(&mut vendor, &old, &new, &mut FolderTimes::new());
+        assert_eq!(vendor.tier, Tier::Decide);
+        assert_eq!(vendor.recommend, None);
+        let mut setting = content_candidate("php/pear/old/custom.ini", false).candidate;
+        classify(&mut setting, &old, &new, &mut FolderTimes::new());
+        assert_eq!(setting.tier, Tier::Decide);
+        assert_eq!(setting.recommend, None);
+        for path in ["perl/lib/old/module.pm", "contrib/old/script.pl"] {
+            let mut candidate = content_candidate(path, false).candidate;
+            classify(&mut candidate, &old, &new, &mut FolderTimes::new());
+            assert_eq!(candidate.tier, Tier::Routine, "{path}");
+        }
+        let mut app = content_candidate("tomcat/webapps/myapp/index.jsp", false).candidate;
+        classify(&mut app, &old, &new, &mut FolderTimes::new());
+        assert_eq!(app.tier, Tier::Decide);
+        write(&old, "perl/lib/custom/old.pm", "old", false);
+        write(&old, "perl/lib/custom/new.pm", "new", false);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(old.join("perl/lib/custom/old.pm"))
+            .unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+            .unwrap();
+        let mut custom = content_candidate("perl/lib/custom/new.pm", false).candidate;
+        classify(&mut custom, &old, &new, &mut FolderTimes::new());
+        assert_eq!(custom.tier, Tier::Decide);
+        assert_eq!(custom.recommend, None);
+        let mut binary = content_candidate("php/ext/old.dll", false).candidate;
+        classify(&mut binary, &old, &new, &mut FolderTimes::new());
+        assert_eq!(binary.tier, Tier::Info);
+        assert_eq!(binary.recommend, None);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn leaving_an_item_settles_it_and_undecided_ones_stay_unsettled() {
         let (base, prod, preview) = fixture(false);
         let work = base.join("work");
         std::fs::create_dir_all(&work).unwrap();
         let all = plan(&prod, &preview).unwrap();
-        assert_eq!(unsettled(&work, &prod, &preview).unwrap().len(), all.len());
+        assert_eq!(
+            unsettled(&work, &prod, &preview).unwrap().len(),
+            all.iter().filter(|c| c.tier != Tier::Info).count()
+        );
         let mut decisions = Decisions::default();
         for c in &all {
             decisions.choices.insert(c.id.clone(), Choice::Leave);
@@ -2678,7 +3064,13 @@ mod tests {
         let first = assemble(&work, &prod, &preview).unwrap();
         assert!(first.carried.is_empty());
         let before = view(&work, &prod, &preview).unwrap();
-        assert!(before.unsettled > 10 && before.items.iter().all(|i| i.state == State::Undecided));
+        assert!(
+            before.unsettled > 10
+                && before
+                    .items
+                    .iter()
+                    .all(|i| i.state == State::Undecided || i.candidate.tier == Tier::Info)
+        );
 
         // Carry what can be carried, leave the rest, then rebuild the preview
         // from scratch (as Assembly preview does) with those choices.

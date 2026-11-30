@@ -273,7 +273,20 @@ With Apache and MariaDB stopped, the promote copies production `htdocs` into the
 
 ## Certificates and other files under `apache\conf`
 
-The `.conf` files under `apache\conf` are compared setting by setting. Other settings and key files there that both installs have (`.crt`, `.key`, `.pem`, `.cer`, `.der`, `.crl`, `.csr`, `.cnf`, `.types`, `.p12`, `.pfx`, `magic`, `mime.types`) are compared by content: if yours differs, it's listed with the differences and the carry review offers **Use your copy** (under "Files where you'd keep your copy"). That catches a hand-installed trusted certificate in `ssl.crt\server.crt` and `ssl.key\server.key`, which the new XAMPP's stock pair would otherwise replace silently. Identical files aren't listed.
+The `.conf` files under `apache\conf` are compared setting by setting. Other settings and key files there that both installs have (`.crt`, `.key`, `.pem`, `.cer`, `.der`, `.crl`, `.csr`, `.cnf`, `.types`, `.p12`, `.pfx`, `magic`, `mime.types`) are compared by content: if yours differs, **Choose what to bring over** offers **Bring over** in **Needs your decision**. That catches a hand-installed trusted certificate in `ssl.crt\server.crt` and `ssl.key\server.key`, which the new XAMPP's stock pair would otherwise replace silently. Identical files aren't listed.
+
+The review is a separate step after Test results in Automatic mode and is also
+available in the Advanced wizard. It groups missing vendor files by folder,
+with a recommendation to leave old vendor code behind. Accept recommendations
+explicitly; nothing is accepted just by opening the page. A folder choice can
+be overridden for an individual file. Settings, files in shared folders and
+files that appear newer than their neighbours stay in the personal-decision
+group. That modification-time check is a heuristic, so inspect custom code
+with preserved timestamps yourself. Search includes closed folders and lists
+show 100 entries at a time. Old program files that cannot work with the new
+version are information only. Everything left stays in the rollback folder
+until you delete it. Apply rebuilds the preview; unresolved decisions and
+failed carry operations still prevent the upgrade.
 
 ## XAMPP dashboard
 

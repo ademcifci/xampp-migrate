@@ -1,6 +1,8 @@
 # Plan: redesign "Settings that won't carry over"
 
-**Status:** planned, not started. Decisions R1–R5 taken by the owner on
+**Status:** implemented for 3.2.6; final release gate pending. S0 measured on
+2026-11-30 (below). Change review: [audit](CARRY_REVIEW_REDESIGN_AUDIT.md).
+Decisions R1–R5 taken by the owner on
 2026-11-29, as recommended (§4). Written 2026-11-29 against 3.2.5 (branch
 `ui/desktop-shell`). Line numbers are from
 3.2.5, so check them again before starting.
@@ -69,7 +71,45 @@ From `config_diff.rs` and `carry_forward.rs` (`plan_internal` ~1090,
 
 The two VM runs on record (`vm-logs/`, 13 Nov) were small: 18 items, and 5
 folder entries. The run behind the screenshot wasn't found on disk.
-**Step S0 measures a real cross-version list before anything is built** (§8).
+
+### S0 measurement (2026-11-30)
+
+Measured the unchanged 3.2.5 planner against stock Windows ZIPs extracted to
+`.local-work/carry-s0/`. Excluded `htdocs`, `mysql/data`, `apache/logs` and `tmp`;
+kept program files, settings and ZIP modification times. No services ran and
+the real XAMPP install was not used as a test target. The 8.2.12 archive's SHA-256
+matched the built-in pin in `src/release.rs`.
+
+| Upgrade | Candidates | Carryable | Cannot carry |
+| --- | ---: | ---: | ---: |
+| 8.2.0 → 8.2.12 | 212 | 18 | 194 |
+| 7.4.33 → 8.2.12 | 280 | 22 | 258 |
+
+Both lists contain 12 missing phpMyAdmin files (one at its root, two under
+`js/`, nine under `templates/`) and two Apache root documentation files.
+For 8.2.0, the other four carryable entries are one PHP setting and three
+replaced Apache files. For 7.4.33, the other eight are three Apache blocks,
+two PHP settings and three replaced Apache files. All 194 uncarryable 8.2.0
+entries are under `apache/bin`; 7.4.33 adds old PHP binaries and three
+uncarryable settings/directives.
+
+These runs confirm the per-file behavior, but **do not reproduce the 2,261-item
+screen or establish PEAR/Perl files as its cause**. Both stock ZIPs retain those
+libraries. The screenshot's exact source tree and saved preview are still
+needed to attribute that count. The redesign remains useful: uncarryable
+entries no longer need choices and larger missing vendor folders can be
+accepted together. Full candidate dumps and baseline counts remain in
+`.local-work/carry-s0/baseline*.tsv`.
+
+The new classifier produces 9 personal decisions, 9 routine files in one
+folder and 194 information-only entries for 8.2.0; for 7.4.33 it produces
+13 personal decisions, the same 9 routine files in one folder and 258
+information-only entries. That means **10** and **14** decisions respectively,
+including the routine folder's acceptance. The opt-in
+`carry_forward::tests::cross_version_vendor_tiers` regression checks both
+trees (`CARRY_S0_ROOT=.local-work/carry-s0`). Synthetic tests cover missing
+PHP, Perl and other program folders; these stock runs do not establish which
+folders contributed to the owner's larger list.
 
 ## 3. Goals
 

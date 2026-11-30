@@ -1047,6 +1047,7 @@ $cfg['Servers'][2] = $cfg['Servers'][1];
                 .filter(|c| c.carryable && is_setting(c.kind))
                 .map(|c| (c.id.clone(), Choice::Carry))
                 .collect(),
+            accepted_groups: Default::default(),
             saved_at: None,
         };
         let chosen = decisions.choices.len();

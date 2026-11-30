@@ -1,217 +1,256 @@
-// "Settings and files that won't carry over": one decision per item, shared by
-// the automatic upgrade and (later) the cutover wizard. For each thing the new
-// install would drop (an enabled PHP extension, a site's Alias, a charset in
-// my.ini, a certificate folder, php7/) the person chooses to carry it into the
-// new install or to handle it themselves. The library does the carrying; this
-// only shows what there is and what was chosen.
+// Shared grouped review for automatic and Advanced upgrades.
+// The backend applies and rebuilds the selected choices.
 import { plural } from "./component-pages";
-
-
 export type CarryState = "undecided" | "carried" | "left" | "not_applied";
-
 export type CarryItem = {
-  id: string;
-  kind: "php_setting" | "database_setting" | "apache_directive" | "apache_block" | "content" | "replaced_file";
-  file: string;
-  title: string;
-  detail: string;
-  carryable: boolean;
-  why_not: string | null;
-  requires: string[];
-  state: CarryState;
-  problem: string | null;
+    id: string;
+    kind: "php_setting" | "database_setting" | "apache_directive" | "apache_block" | "content" | "replaced_file";
+    file: string;
+    title: string;
+    detail: string;
+    carryable: boolean;
+    why_not: string | null;
+    requires: string[];
+    state: CarryState;
+    problem: string | null;
+    tier?: "decide" | "routine" | "info";
+    recommend?: CarryChoice | null;
+    reason?: string;
+    folder?: string | null;
 };
-
-export type CarryView = { items: CarryItem[]; unsettled: number; needs_rebuild?: boolean; needs_restart?: boolean; carry_mailpit_messages?: boolean | null };
-
+export type CarryView = {
+    items: CarryItem[];
+    unsettled: number;
+    needs_rebuild?: boolean;
+    needs_restart?: boolean;
+    carry_mailpit_messages?: boolean | null;
+    decide_open?: number;
+    routine_groups_open?: number;
+    info?: number;
+    folders?: {
+        folder: string;
+        count: number;
+        settled: boolean;
+    }[];
+};
 export type CarryChoice = "carry" | "leave";
-
-type Group = { title: string; note: string; kinds: CarryItem["kind"][] };
-
-const GROUPS: Group[] = [
-  {
-    title: "Sites and Apache settings",
-    note: "Aliases, virtual hosts, modules and includes from your Apache files. Carrying one adds it to the new file.",
-    kinds: ["apache_directive", "apache_block"],
-  },
-  {
-    title: "PHP settings and extensions",
-    note: "Extensions you enabled and settings you changed in php.ini.",
-    kinds: ["php_setting"],
-  },
-  {
-    title: "Database settings",
-    note: "Options from your my.ini, such as the character set. Only well-known options can be carried safely.",
-    kinds: ["database_setting"],
-  },
-  {
-    title: "Your own files and folders",
-    note: "Copied from your current install as they are now. Anything you leave stays in the rollback folder.",
-    kinds: ["content"],
-  },
-  {
-    title: "Files where you'd keep your copy",
-    note: "Both installs have these and yours differs. The new version's copy is usually the better choice.",
-    kinds: ["replaced_file"],
-  },
-];
-
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
+    const node = document.createElement(tag);
+    if (className)
+        node.className = className;
+    if (text !== undefined)
+        node.textContent = text;
+    return node;
 }
-
-/**
- * Draws the decisions into `host`. `onApply` receives a choice for every
- * item and is expected to save it, rebuild and redraw; it isn't called until
- * every item has one.
- */
-export function renderCarryPanel(
-  host: HTMLElement,
-  view: CarryView,
-  options: { idPrefix: string; onApply: (choices: Record<string, CarryChoice>, carryMailpitMessages?: boolean) => Promise<void>; onDirty?: (dirty: boolean) => void },
-) {
-  host.replaceChildren();
-  const prefix = options.idPrefix;
-  let messages: HTMLInputElement | undefined;
-  if (view.carry_mailpit_messages != null) {
-    const row = el("div", "checkbox-row");
-    messages = el("input");
-    messages.type = "checkbox";
-    messages.id = `${prefix}-carry-mailpit-messages`;
-    messages.checked = view.carry_mailpit_messages;
-    const label = el("label", undefined, "Carry Mailpit's messages");
-    label.htmlFor = messages.id;
-    row.append(messages, label);
-    host.append(row, el("p", "field-hint", "Stop Mailpit before applying this choice. Otherwise its messages stay in the rollback folder."));
-  }
-  if (!view.items.length && !messages) {
-    host.appendChild(el("p", undefined, "Nothing from your current install is dropped by the upgrade."));
-    options.onDirty?.(false);
-    return;
-  }
-
-  const lead = el(
-    "p",
-    undefined,
-    `${plural(view.items.length, "thing")} in your current install would not be in the new one. ` +
-      "For each, choose to carry it into the new install, or to leave it and handle it yourself afterwards.",
-  );
-  if (view.items.length) host.appendChild(lead);
-
-  const status = el("p", "result-line");
-  status.id = `${prefix}-carry-status`;
-  status.setAttribute("role", "status");
-
-  const radios: { item: CarryItem; carry: HTMLInputElement; leave: HTMLInputElement }[] = [];
-
-  const quick = el("div", "action-row");
-  const carryAll = el("button", "secondary", "Carry everything that can be carried");
-  carryAll.type = "button";
-  const leaveRest = el("button", "secondary", "Leave everything that can't");
-  leaveRest.type = "button";
-  quick.append(carryAll, leaveRest);
-  if (view.items.length) host.appendChild(quick);
-
-  let index = 0;
-  for (const group of GROUPS) {
-    const items = view.items.filter((i) => group.kinds.includes(i.kind));
-    if (!items.length) continue;
-    const details = el("details", "difference-group");
-    details.open = true;
-    details.appendChild(el("summary", undefined, `${group.title} (${items.length})`));
-    details.appendChild(el("p", undefined, group.note));
-    const list = el("ul", "difference-list carry-list");
-    for (const item of items) {
-      const li = el("li", "carry-item");
-      const name = `${prefix}-carry-${index++}`;
-      const fieldset = el("fieldset", "carry-choice");
-      fieldset.appendChild(el("legend", undefined, item.title));
-      if (item.detail) {
-        const more = el("details", "carry-detail");
-        more.appendChild(el("summary", undefined, "What exactly"));
-        more.appendChild(el("pre", undefined, item.detail));
-        fieldset.appendChild(more);
-      }
-      if (item.requires.length) {
-        fieldset.appendChild(el("p", "field-hint", `Also carries: ${item.requires.map((r) => r.split("|").slice(1).join(" ")).join(", ")}`));
-      }
-      if (!item.carryable && item.why_not) {
-        fieldset.appendChild(el("p", "field-hint", `Can't be carried: ${item.why_not}`));
-      }
-      if (item.problem) {
-        fieldset.appendChild(el("p", "field-hint carry-problem", `Not carried last time: ${item.problem}`));
-      }
-      const option = (value: CarryChoice, label: string, disabled: boolean) => {
-        const row = el("div", "radio-row");
-        const input = el("input");
-        input.type = "radio";
-        input.name = name;
-        input.value = value;
-        input.id = `${name}-${value}`;
-        input.disabled = disabled;
-        const lab = el("label", undefined, label);
-        lab.htmlFor = input.id;
-        row.append(input, lab);
-        fieldset.appendChild(row);
-        return input;
-      };
-      const carry = option("carry", "Carry into the new install", !item.carryable);
-      const leave = option("leave", "Leave it, I'll handle it myself", false);
-      if (item.state === "carried" || item.state === "not_applied") carry.checked = item.carryable;
-      if (item.state === "left") leave.checked = true;
-      radios.push({ item, carry, leave });
-      li.appendChild(fieldset);
-      list.appendChild(li);
-    }
-    details.appendChild(list);
-    host.appendChild(details);
-  }
-
-  const apply = el("button", "primary-action", "Apply my choices");
-  apply.type = "button";
-  const actions = el("div", "action-row");
-  actions.appendChild(apply);
-  host.append(actions, status);
-
-  const undecided = () => radios.filter((r) => !r.carry.checked && !r.leave.checked).length;
-  const changed = () =>
-    messages?.checked !== (view.carry_mailpit_messages ?? undefined) || radios.some(
-      (r) =>
-        (r.carry.checked && r.item.state !== "carried") ||
-        (r.leave.checked && r.item.state !== "left") ||
-        r.item.state === "not_applied",
-    );
-  const refresh = () => {
-    const left = undecided();
-    apply.disabled = left > 0 || !changed();
-    options.onDirty?.(changed());
-    status.textContent =
-      left > 0
-        ? `${plural(left, "item")} still ${left === 1 ? "needs" : "need"} a choice.`
-        : changed()
-          ? "Every item has a choice. Apply them to rebuild the new install with your choices."
-          : "Your choices are applied.";
-  };
-  messages?.addEventListener("change", refresh);
-  for (const r of radios) {
-    r.carry.addEventListener("change", refresh);
-    r.leave.addEventListener("change", refresh);
-  }
-  carryAll.addEventListener("click", () => {
-    for (const r of radios) if (r.item.carryable) r.carry.checked = true;
-    refresh();
-  });
-  leaveRest.addEventListener("click", () => {
-    for (const r of radios) if (!r.item.carryable) r.leave.checked = true;
-    refresh();
-  });
-  apply.addEventListener("click", () => {
+export function renderCarryPanel(host: HTMLElement, view: CarryView, options: {
+    idPrefix: string;
+    onApply: (choices: Record<string, CarryChoice>, carryMailpitMessages?: boolean, acceptedGroups?: string[]) => Promise<void>;
+    onDirty?: (dirty: boolean) => void;
+}) {
+    host.replaceChildren();
     const choices: Record<string, CarryChoice> = {};
-    for (const r of radios) choices[r.item.id] = r.carry.checked ? "carry" : "leave";
-    void options.onApply(choices, messages?.checked);
-  });
-  refresh();
+    const initial: Record<string, CarryChoice> = {};
+    const accepted = new Set<string>();
+    const tier = (item: CarryItem) => item.tier ?? (item.carryable ? "decide" : "info");
+    for (const item of view.items) {
+        const choice = item.state === "left" ? "leave" : (item.state === "carried" || item.state === "not_applied") && item.carryable ? "carry" : undefined;
+        if (choice)
+            initial[item.id] = choices[item.id] = choice;
+    }
+    const folders = new Map<string, CarryItem[]>();
+    for (const item of view.items.filter(i => tier(i) === "routine")) {
+        const folder = item.folder ?? "Other routine files";
+        if (!folders.has(folder))
+            folders.set(folder, []);
+        folders.get(folder)!.push(item);
+    }
+    let messages = view.carry_mailpit_messages ?? undefined;
+    let query = "";
+    let filter = "all";
+    const limits = new Map<string, number>();
+    const open = new Set<string>(["decide"]);
+    const lead = el("p", undefined, "Your new install is ready. Some files and settings in your current install aren't in it. Most are routine and have a recommended choice. Anything you leave stays in the rollback folder, so you can copy it over later.");
+    const summary = el("p", "result-line");
+    summary.setAttribute("aria-live", "polite");
+    const search = el("input");
+    search.type = "search";
+    search.placeholder = "Search files and settings";
+    search.setAttribute("aria-label", "Search files and settings");
+    const select = el("select");
+    select.setAttribute("aria-label", "Show");
+    for (const [value, label] of [["all", "All"], ["open", "Needs decision"], ["carry", "Will carry"], ["leave", "Will leave"]]) {
+        const o = el("option", undefined, label);
+        o.value = value;
+        select.append(o);
+    }
+    const groups = el("div");
+    const apply = el("button", "primary-action", "Apply my choices");
+    apply.type = "button";
+    const actions = el("div", "action-row");
+    actions.append(apply);
+    const status = el("p", "result-line");
+    status.id = `${options.idPrefix}-carry-status`;
+    status.setAttribute("role", "status");
+    host.append(lead, summary, search, select, groups, actions, status);
+    const folderSettled = (name: string, items: CarryItem[]) => accepted.has(name) || items.every(i => !!choices[i.id]);
+    const dirty = () => messages !== (view.carry_mailpit_messages ?? undefined) || accepted.size > 0 || view.items.some(i => choices[i.id] !== initial[i.id] || (i.state === "not_applied" && !!choices[i.id]));
+    function refresh() {
+        const decideOpen = view.items.filter(i => tier(i) === "decide" && !choices[i.id]).length;
+        const folderOpen = [...folders].filter(([name, items]) => !folderSettled(name, items)).length;
+        const changed = dirty();
+        summary.textContent = `${plural(decideOpen, "item")} ${decideOpen === 1 ? "needs" : "need"} your decision and ${plural(folderOpen, "routine group")} ${folderOpen === 1 ? "needs" : "need"} your OK - ${plural(view.items.filter(i => tier(i) === "routine").length, "routine file")} - ${plural(view.items.filter(i => tier(i) === "info").length, "item")} ${view.items.filter(i => tier(i) === "info").length === 1 ? "stays" : "stay"} in the rollback folder${messages === undefined ? "" : ` - Mailpit messages: ${messages ? "bring over" : "leave"}`}`;
+        apply.disabled = decideOpen + folderOpen > 0 || !changed;
+        options.onDirty?.(changed);
+        status.textContent = decideOpen + folderOpen ? `${plural(decideOpen, "item")} and ${plural(folderOpen, "group")} still need your choice.` : changed ? "Every item has a choice. Apply to rebuild the new install with them." : "Your choices are applied.";
+    }
+    function redrawFocused(button: HTMLButtonElement) {
+        const name = button.textContent;
+        draw();
+        const replacement = [...groups.querySelectorAll("button")].find(b => b.textContent === name);
+        replacement?.focus();
+    }
+    function draw() {
+        groups.replaceChildren();
+        const matches = (i: CarryItem) => (!query || `${i.title} ${i.file} ${i.detail} ${i.folder ?? ""}`.toLowerCase().includes(query)) && (filter === "all" || (filter === "open" ? !choices[i.id] && tier(i) !== "info" : (choices[i.id] === filter || (filter === "leave" && tier(i) === "info"))));
+        const row = (item: CarryItem) => {
+            const li = el("li", "carry-item");
+            if (tier(item) === "info") {
+                li.append(el("strong", undefined, item.title), el("p", "field-hint", item.reason || item.why_not || "Stays in the rollback folder."));
+                return li;
+            }
+            const field = el("fieldset", "carry-choice");
+            field.append(el("legend", undefined, item.title));
+            const category = ({ apache_directive: "Sites and Apache", apache_block: "Sites and Apache", php_setting: "PHP", database_setting: "Database", content: "Files", replaced_file: "Replaced files" })[item.kind];
+            field.append(el("p", "field-hint", `${category} - ${item.folder ? item.folder + " - " : ""}${item.file}${item.recommend ? ` - Recommended: ${item.recommend === "carry" ? "bring over" : "leave"}` : ""}${item.reason ? ` - ${item.reason}` : ""}`));
+            if (item.detail) {
+                const more = el("details", "carry-detail");
+                more.append(el("summary", undefined, "What exactly"), el("pre", undefined, item.detail));
+                field.append(more);
+            }
+            if (item.requires.length)
+                field.append(el("p", "field-hint", `Also carries: ${item.requires.map(r => r.split("|").slice(1).join(" ")).join(", ")}`));
+            if (item.problem)
+                field.append(el("p", "field-hint carry-problem", `Not carried last time: ${item.problem}`));
+            for (const value of ["carry", "leave"] as CarryChoice[]) {
+                const wrapper = el("div", "radio-row"), input = el("input"), label = el("label", undefined, value === "carry" ? "Bring over" : "Leave");
+                input.type = "radio";
+                input.name = `${options.idPrefix}-${item.id}`;
+                input.value = value;
+                input.checked = choices[item.id] === value;
+                input.disabled = value === "carry" && !item.carryable;
+                input.id = `${options.idPrefix}-${encodeURIComponent(item.id)}-${value}`;
+                label.htmlFor = input.id;
+                wrapper.append(input, label);
+                field.append(wrapper);
+                input.addEventListener("change", () => { choices[item.id] = value; refresh(); });
+            }
+            li.append(field);
+            return li;
+        };
+        const list = (container: HTMLElement, key: string, items: CarryItem[]) => {
+            const shown = items.filter(matches);
+            let limit = limits.get(key) ?? 100;
+            const ul = el("ul", "difference-list carry-list");
+            shown.slice(0, limit).forEach(i => ul.append(row(i)));
+            container.append(ul);
+            if (shown.length > limit) {
+                const more = el("button", "secondary", "Show 100 more");
+                more.type = "button";
+                container.append(more);
+                more.addEventListener("click", () => { limit += 100; limits.set(key, limit); const start = ul.children.length; shown.slice(start, start + 100).forEach(i => ul.append(row(i))); if (shown.length <= limit)
+                    more.textContent = "All items shown"; });
+            }
+        };
+        const section = (key: string, title: string, items: CarryItem[]) => {
+            if (!items.length && !(key === "decide" && messages !== undefined))
+                return;
+            const d = el("details", "difference-group");
+            d.open = open.has(key) || !!query || filter !== "all";
+            const heading = el("summary");
+            heading.append(el("h3", undefined, `${title} (${items.length + (key === "decide" && messages !== undefined ? 1 : 0)})`));
+            d.append(heading);
+            const body = el("div");
+            d.append(body);
+            groups.append(d);
+            const populate = () => {
+                if (body.childNodes.length || !d.open)
+                    return;
+                if (key === "decide" && items.some(i => i.recommend)) {
+                    const accept = el("button", "secondary", "Accept recommendations for items needing a decision");
+                    accept.type = "button";
+                    accept.addEventListener("click", () => { for (const i of items)
+                        if (!choices[i.id] && i.recommend)
+                            choices[i.id] = i.recommend; refresh(); redrawFocused(accept); });
+                    body.append(accept);
+                }
+                if (key === "decide" && messages !== undefined) {
+                    const field = el("fieldset", "carry-choice");
+                    field.append(el("legend", undefined, "Mailpit messages"));
+                    const label = el("label", undefined, "Carry Mailpit's messages");
+                    const input = el("input");
+                    input.type = "checkbox";
+                    input.id = `${options.idPrefix}-carry-mailpit-messages`;
+                    input.checked = messages;
+                    label.htmlFor = input.id;
+                    const checkbox = el("div", "checkbox-row");
+                    checkbox.append(input, label);
+                    field.append(checkbox, el("p", "field-hint", "Stop Mailpit before applying this choice. Otherwise its messages stay in the rollback folder."));
+                    input.addEventListener("change", () => { messages = input.checked; refresh(); });
+                    body.append(field);
+                }
+                if (key === "routine") {
+                    for (const [name, members] of folders) {
+                        if ((query || filter !== "all") && !members.some(matches))
+                            continue;
+                        const folder = el("details", "difference-group");
+                        const fk = `folder:${name}`;
+                        folder.open = open.has(fk) || !!query || filter !== "all";
+                        folder.append(el("summary", undefined, `${name} (${members.length})`));
+                        const content = el("div");
+                        folder.append(content);
+                        body.append(folder);
+                        const populateFolder = () => { if (!folder.open || content.childNodes.length)
+                            return; const accept = el("button", "secondary", `Accept recommendations for ${name}`); accept.type = "button"; accept.addEventListener("click", () => { accepted.add(name); for (const i of members)
+                            if (!choices[i.id] && i.recommend)
+                                choices[i.id] = i.recommend; refresh(); redrawFocused(accept); }); content.append(accept); for (const value of ["carry", "leave"] as CarryChoice[]) {
+                            const b = el("button", "secondary", `${value === "carry" ? "Bring over" : "Leave"} ${name}`);
+                            b.type = "button";
+                            b.addEventListener("click", () => { for (const i of members)
+                                if (value === "leave" || i.carryable)
+                                    choices[i.id] = value; refresh(); redrawFocused(b); });
+                            content.append(b);
+                        } list(content, fk, members); };
+                        folder.addEventListener("toggle", () => { if (folder.open)
+                            open.add(fk);
+                        else { open.delete(fk); content.replaceChildren(); }
+                        populateFolder(); });
+                        populateFolder();
+                    }
+                }
+                else
+                    list(body, key, items);
+            };
+            d.addEventListener("toggle", () => { if (d.open)
+                open.add(key);
+            else { open.delete(key); body.replaceChildren(); }
+            populate(); });
+            populate();
+        };
+        if (query || filter !== "all") {
+            const results = el("section");
+            results.append(el("h3", undefined, `Search and filter results (${view.items.filter(matches).length})`));
+            list(results, "results", view.items);
+            groups.append(results);
+            return;
+        }
+        if (!view.items.length && messages === undefined) groups.append(el("p", undefined, "Nothing from your current install is dropped by the upgrade."));
+        section("decide", "Needs your decision", view.items.filter(i => tier(i) === "decide"));
+        section("routine", "Routine: old vendor files", view.items.filter(i => tier(i) === "routine"));
+        section("info", "Stays in the rollback folder", view.items.filter(i => tier(i) === "info"));
+    }
+    search.addEventListener("input", () => { query = search.value.trim().toLowerCase(); limits.clear(); draw(); });
+    select.addEventListener("change", () => { filter = select.value; limits.clear(); draw(); });
+    apply.addEventListener("click", () => { void options.onApply({ ...choices }, messages, [...accepted]); });
+    draw();
+    refresh();
 }

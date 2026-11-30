@@ -2,15 +2,27 @@
 
 ## Start here
 
-Two planned pieces of work are ready to build, and all their decisions are
-taken. Neither touches the other's code. The suggested order is the carry review
-redesign first, because every real cross-version upgrade hits that page. Confirm
-the order with the owner at the start of the session.
+The owner confirmed carry review first on 2026-11-30. Its 3.2.6 source is
+implemented on `ui/desktop-shell`; final canonical release validation is in
+progress. See [the change audit](docs/CARRY_REVIEW_REDESIGN_AUDIT.md).
+Ponytail is active for the main agent and implementation subagents.
 
-1. **Carry review redesign** (3.2.6): see the section below.
-2. **3.3, PHP settings and Xdebug:** see the section after that.
+The review now separates personal decisions, routine vendor folders and
+information-only items; accepts recommendations explicitly; preserves manual
+overrides; searches closed folders; and renders 100 rows at a time. Automatic
+mode has its own **Choose what to bring over** step, shared with Advanced.
+Old saved choices remain compatible. No real XAMPP files or services changed.
 
-## Next: redesign "Settings that won't carry over" (3.2.6)
+S0 used lean stock 8.2.0 and 7.4.33 ZIPs against 8.2.12, under
+`.local-work/carry-s0`. The old lists had 212 and 280 entries; the new review
+requires 10 and 14 decisions, including one routine folder in each. These
+stock trees do not reproduce the owner's 2,261-item screen. PHP, Perl and
+other program folders could all contribute; its exact source is unconfirmed.
+
+Next development work after the 3.2.6 release is **3.3, PHP settings and
+Xdebug** (below). VM qualification remains the owner's outstanding task.
+
+## Carry review redesign (3.2.6): implementation context
 
 The plan is [docs/CARRY_REVIEW_REDESIGN_PLAN.md](docs/CARRY_REVIEW_REDESIGN_PLAN.md).
 On a real cross-version upgrade (owner's screenshot, 2026-11-29) the review asked
@@ -30,16 +42,17 @@ files that newer XAMPP versions dropped.
 - **R4:** the review becomes its own step, "Choose what to bring over".
 - **R5:** old vendor files default to Leave.
 
-**First step: S0 (measure).**
+**S0 (measure), completed 2026-11-30.** Results are in plan §2.
 - Build a cross-version preview on a lean copy under `.local-work`: an older XAMPP
   zip against the current release, never `D:\xampp`.
 - Dump the candidates by kind, folder and whether they can be carried.
 - Confirm the cause and write the real numbers into plan §2.
 
-Then S2 (backend tiers, recommendations and folder summaries), S3 (new
-`ui/src/carry.ts` and its page), S4 (smoke tests and accessibility) and S5 (docs,
-audit, release build). The total is about 6 hours. Both the automatic flow and the
-Advanced wizard use the panel, so test both.
+S2 (backend tiers, recommendations and folder summaries), S3 (shared panel and
+automatic page), and local S4 checks are implemented. S5 docs and change audit
+are written; the canonical release build is the final development check.
+Both automatic and Advanced flows use the panel. Native NVDA and VM testing
+remain outstanding.
 
 ## Then: build 3.3 (PHP settings and Xdebug)
 

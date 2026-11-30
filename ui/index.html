@@ -1600,8 +1600,8 @@
               <p class="lead">Preparation is finished and your current XAMPP hasn't been changed.</p>
               <h3 class="block-title">What was tested</h3>
               <dl id="ap-summary" class="summary-list"></dl>
-              <h3 class="block-title">Settings that won't carry over</h3>
-              <div id="ap-carry"></div>
+              <p id="ap-carry-summary" role="status"></p>
+              <button type="button" id="ap-review-carry" class="secondary">Review what to bring over</button>
               <div id="ap-differences"></div>
               <h3 class="block-title">Next: the upgrade</h3>
               <p>
@@ -1609,14 +1609,18 @@
                 in, and it's started again. If you'd rather do that one step at a time, the cutover
                 wizard in Advanced mode carries on from here instead.
               </p>
-              <p id="ap-carry-hint" class="field-hint" role="status"></p>
+
               <div class="wizard-footer">
                 <button type="button" id="ap-open-wizard" class="secondary wizard-back">Use the cutover wizard instead</button>
-                <button type="button" id="ap-to-confirm" class="primary-action">Next</button>
+                <button type="button" id="ap-to-carry" class="primary-action">Next</button>
               </div>
             </div>
           </div>
 
+          <div class="auto-page" data-auto-page="carry" hidden>
+            <div id="ap-carry"></div><p id="ap-carry-hint" class="field-hint" role="status"></p>
+            <div class="wizard-footer"><button type="button" id="ap-carry-back" class="secondary wizard-back">Back to test results</button><button type="button" id="ap-to-confirm" class="primary-action">Next</button></div>
+          </div>
           <!-- Page 9 -->
           <div class="auto-page" data-auto-page="confirm" hidden>
             <p class="lead">This is the only step that changes your current XAMPP.</p>
@@ -1677,7 +1681,7 @@
             <h4>Confirm</h4>
             <div class="checkbox-row">
               <input id="ap-reviewed" type="checkbox" aria-describedby="ap-reviewed-error" />
-              <label for="ap-reviewed">I've reviewed the settings that won't carry over</label>
+              <label for="ap-reviewed">I've reviewed what to bring over</label>
             </div>
             <p id="ap-reviewed-error" class="field-error" hidden></p>
 
@@ -1714,7 +1718,7 @@
             </div>
 
             <div class="wizard-footer">
-              <button type="button" id="ap-confirm-back" class="secondary wizard-back">Back to test results</button>
+              <button type="button" id="ap-confirm-back" class="secondary wizard-back">Back to review</button>
               <button type="button" id="ap-rehearse" class="secondary">Rehearse first (changes nothing)</button>
               <button type="button" id="ap-upgrade" class="danger">Upgrade now</button>
             </div>
@@ -2701,7 +2705,7 @@
             </details>
 
             <div id="wizard-carry" class="callout" hidden>
-              <h3 class="block-title">Settings and files that won't carry over</h3>
+              <h3 class="block-title">Choose what to bring over</h3>
               <p class="hint">
                 Choose, for each, to carry it into the new install or to handle it yourself. The same choices
                 appear in the automatic upgrade's review page. After changing any, the preview is rebuilt.

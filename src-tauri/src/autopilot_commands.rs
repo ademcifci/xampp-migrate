@@ -435,6 +435,8 @@ pub async fn autopilot_carry_apply(
     state: State<'_, AppState>,
     choices: std::collections::BTreeMap<String, xampp_toolbox::carry_forward::Choice>,
     carry_mailpit_messages: Option<bool>,
+    accept_groups: Option<Vec<String>>,
+    accept_group: Option<String>,
     run_id: Option<String>,
 ) -> Result<xampp_toolbox::carry_forward::PlanView, String> {
     let work_root = state.work_root();
@@ -448,10 +450,15 @@ pub async fn autopilot_carry_apply(
         }
     }
     run_job(app, &state, move || {
-        xampp_toolbox::carry_forward::apply_choices_with_mailpit(
+        xampp_toolbox::carry_forward::apply_choices_with_groups(
             &work_root,
             choices,
             carry_mailpit_messages,
+            accept_groups
+                .unwrap_or_default()
+                .into_iter()
+                .chain(accept_group)
+                .collect(),
         )
         .map_err(map_err)
     })
@@ -552,13 +559,20 @@ pub async fn cutover_wizard_carry_apply(
     state: State<'_, AppState>,
     choices: std::collections::BTreeMap<String, xampp_toolbox::carry_forward::Choice>,
     carry_mailpit_messages: Option<bool>,
+    accept_groups: Option<Vec<String>>,
+    accept_group: Option<String>,
 ) -> Result<xampp_toolbox::carry_forward::PlanView, String> {
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        xampp_toolbox::carry_forward::apply_choices_with_mailpit(
+        xampp_toolbox::carry_forward::apply_choices_with_groups(
             &work_root,
             choices,
             carry_mailpit_messages,
+            accept_groups
+                .unwrap_or_default()
+                .into_iter()
+                .chain(accept_group)
+                .collect(),
         )
         .map_err(map_err)
     })

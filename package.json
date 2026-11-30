@@ -1,7 +1,7 @@
 {
   "name": "xampp-toolbox-gui",
   "private": true,
-  "version": "3.2.5",
+  "version": "3.2.6",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,7 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "test:ui": "node ui-tests/smoke.mjs"
+    "test:ui": "node ui-tests/smoke.mjs && node ui-tests/carry-review.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
