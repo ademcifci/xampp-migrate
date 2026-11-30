@@ -2,6 +2,30 @@
 
 ## Start here
 
+### 2026-12-01: hashing/estimate fix is WIP commit `9d262fb` (stopped at time limit)
+
+All four plan items (phase banner, countdown removal, pass-labelled hash
+progress with lock-retry counts, 32 KiB hash buffer) are implemented by a
+Sonnet subagent but **not reviewed by the main session yet**. Passed: fmt,
+Clippy, `cargo test --workspace --offline` (main crate 1,693 passed, 21
+ignored; ran just before the last fmt), `npm run build`. **Not passed:** the
+UI smoke was stopped mid-run.
+
+Next, in order:
+1. Review the `9d262fb` diff (ponytail; Opus reviews, Sonnet fixes).
+2. `npm.cmd run test:ui` from `D:\dev\...` (uppercase drive); fix failures,
+   likely tests still expecting "About N minutes". Add a rehearsal-never-shows-
+   banner check.
+3. **Buffer decision:** a warm 512 MiB file hashed ~10–25% slower with 32 KiB
+   (about 2.3 vs 2.7 GB/s). Try 128–256 KiB and re-measure both small and large
+   files before keeping the change.
+4. Update stale estimate wording in comments/messages: `src/file_inventory.rs`
+   ~733, `src/cutover.rs` ~807.
+5. Subagent says Cancel before the swap is safe (read the code: `check_cancelled`
+   per entry, `drive()` → `fail()` → `restart_production`) but no live cancel was
+   run. Verify it before release.
+Then the remaining items below (VM calibration) and 3.4.
+
 ### Priority before 3.4: cutover hashing time and misleading estimate
 
 Owner's VM evidence, 2026-11-30: the app estimated **20 minutes**, but it was
