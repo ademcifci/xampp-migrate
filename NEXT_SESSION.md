@@ -15,28 +15,30 @@ can't be cancelled from here."** The run was ongoing; its final duration is
 unknown. The owner is testing 3.2.6, but the screenshot alone does not establish
 the binary version. No VM logs were supplied with this report.
 
-Next session must investigate this before starting kept PHP versions:
+**Investigated now; implement this before kept PHP versions.** See the
+[findings, measurements and implementation plan](docs/CUTOVER_HASHING_AND_ESTIMATE_PLAN.md).
 
-- Identify the exact task/call stack doing the htdocs inventory after the old
-  install has been moved aside. Establish whether the displayed elapsed time
-  covers the whole job or this phase, and whether the 20-minute estimate was
-  downtime or total runtime; do not compare different clocks silently.
-- Measure file count, bytes, hashing throughput and repeated walks/hashes on a
-  disposable large tree. Check whether expensive work can happen before
-  downtime or a verified inventory can be reused safely. Do not remove backup,
-  drift or integrity checks, or silently exclude site files, to make it faster.
-- If the time cannot be reduced enough, change the estimate/progress messages:
-  show which phase is running, distinguish elapsed time from time remaining,
-  explain when remaining time is unknown, and use a realistic range/confidence
-  instead of an apparently reliable 20-minute figure. A generic "taking longer
-  than estimated" after nearly an hour is insufficient.
-- Verify both performance and communications on the VM case. This evidence
-  does not yet identify a bottleneck or prove a particular optimization safe.
-
-Starting points: `src/file_inventory.rs` ("Still hashing files"),
-`src/autopilot/executor.rs` (estimate from preview-copy throughput), and
-`ui/src/autopilot.ts` (`remainingLabel`, downtime summaries and elapsed/progress
-rendering). Keep ponytail active. Record findings and the chosen fix here.
+- Confirmed: this is PromoteTree's **pre-rename** production htdocs hash pass;
+  the UI claims the old install moved when the task starts, before it actually
+  moves. Another full hash pass over the preview follows. Correct the banner
+  and cancellation state using backend phase signals.
+- Confirmed: the estimate derives a byte rate from assembly preview and uses
+  it for serial hashing too. It lacks file-count cost and explicit database
+  verification/resync time. The UI subtracts whole-job elapsed time from a
+  downtime estimate. Stop presenting that as a reliable countdown.
+- Local disposable diagnostic: same 20 MiB takes about 5 seconds over 20,480
+  tiny files versus 0.013 seconds over 20 large files. A fresh 32 KiB buffer
+  roughly halves the small-file time; reuse adds little. Start with the
+  smaller-buffer candidate, validate all hash callers and large-file speed,
+  and preserve full content checks. This is not a VM speed guarantee.
+- Next: honest phase/elapsed/downtime progress, bounded timing and retry
+  evidence, then the small shared-helper optimization and VM calibration.
+  Do not drop integrity checks, silently enable Quick check, or reuse live
+  content hashes based only on matching size/date.
+- No product code was changed or installer rebuilt for this investigation.
+  The VM's final duration, phase timings, total bytes/files and resource
+  bottleneck remain unknown. Current run JSON/logs and VM measurements are
+  needed to attribute the hour. Keep ponytail active.
 
 ### Current built release
 
