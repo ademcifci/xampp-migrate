@@ -1,5 +1,33 @@
 # XAMPP Toolbox — Tauri desktop app
 
+## PHP settings and Xdebug (3.3)
+
+Open **Components → PHP → PHP settings**, or **PHP settings** on the Servers
+screen. Settings, Extensions, Xdebug and Review and apply share one batch.
+The settings page shows the last active INI value, with PHP's built-in defaults
+as a reference. Error reporting has four presets; an existing custom expression
+is identified as custom. Time zones come from the installed PHP itself.
+
+Extensions can be enabled or disabled. An unavailable DLL shows its reason
+and cannot be enabled. Xdebug offers Leave unchanged, Install or enable, and
+Remove. Installation checks the exact PHP build and the published SHA-256;
+removal keeps the DLL in the work folder rather than deleting it. A PHP update
+can explicitly **Download matching Xdebug when needed**; this option starts off.
+
+Review lists changed values and warnings. Apply requires administrator rights
+and the XAMPP folder typed again, saves the previous files, checks PHP and
+Apache, and restarts Apache. If a previously working site regresses, the old
+settings are restored and Apache is restarted again. An interrupted operation
+opens **Recover PHP settings** at launch. A changed `php.ini` hash requires
+reloading the page before applying. Marked test instances are refused by this
+live-settings entry point.
+
+Xdebug is for local development: it slows requests and can connect to a
+debugger on port 9003. Health checks only cover the configured URLs; inspect
+the changed-values report when assessing application behavior.
+
+## Upgrade workflow notes
+
 From 2.0.13, Automatic mode reloads the saved run whenever you return to it. A run still held by a live job is shown as running, with actions disabled until polling confirms it finished; it is not offered for recovery. F5, Ctrl+R and the WebView context menu are disabled to keep progress attached. Upgrade, Recover, Keep and Finalize ignore duplicate clicks while their confirmation or job is pending.
 
 On the test pause, **Skip testing** explicitly records that testing was skipped. If a reboot stopped the test database, **Rebuild the test copy and try again** rebuilds the missing results before pausing again. **Finished** offers **Put my old XAMPP back** with the same typed-folder confirmation until Finalize ends the rollback window. A rollback completed in Advanced mode is reflected when returning to Automatic mode.

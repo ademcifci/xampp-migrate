@@ -281,7 +281,7 @@ fn require_repairable_php_state(step: Option<SwitchStep>) -> Result<()> {
 /// else owns the install or the work folder, no other update is open, the
 /// PHP update is in a state that allows it, and the folder is the install's
 /// own `php`.
-fn guard_live_php(
+pub(crate) fn guard_live_php(
     xampp_root: &Path,
     work_root: &Path,
     php_root: &Path,

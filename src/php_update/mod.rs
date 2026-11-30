@@ -13,9 +13,12 @@ mod phpmyadmin_compat;
 pub(crate) mod preload;
 pub mod prepare;
 pub mod release;
+pub mod settings;
+pub mod settings_apply;
 pub mod support;
 pub mod switch;
 pub mod test_instance;
+pub mod xdebug;
 
 /// Preserve the PHP API while sharing version ordering with other components.
 pub use crate::component_version::ComponentVersion as PhpVersion;

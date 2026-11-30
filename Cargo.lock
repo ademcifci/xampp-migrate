@@ -5414,7 +5414,7 @@ dependencies = [
 
 [[package]]
 name = "xampp-toolbox"
-version = "3.2.6"
+version = "3.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5438,7 +5438,7 @@ dependencies = [
 
 [[package]]
 name = "xampp-toolbox-gui"
-version = "3.2.6"
+version = "3.3.0"
 dependencies = [
  "chrono",
  "serde",

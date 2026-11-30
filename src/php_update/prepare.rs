@@ -146,6 +146,14 @@ pub struct PrepareOptions<'a> {
 }
 
 pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
+    run_php_prepare_with_xdebug(opts, false)
+}
+
+/// The optional download must be explicitly requested by the operator.
+pub fn run_php_prepare_with_xdebug(
+    opts: PrepareOptions,
+    download_matching_xdebug: bool,
+) -> Result<PhpPrepareReport> {
     let root = inventory::resolve_xampp_root(opts.xampp_root)?;
     let work_root = opts.work_root;
     crate::safety_io::separate(&root, work_root)?;
@@ -229,6 +237,24 @@ pub fn run_php_prepare(opts: PrepareOptions) -> Result<PhpPrepareReport> {
     } else {
         Vec::new()
     };
+    if download_matching_xdebug && !same_line {
+        let names: BTreeSet<String> = enabled
+            .iter()
+            .map(|e| extension_file_name(e))
+            .filter(|name| {
+                let n = name.to_ascii_lowercase();
+                n.starts_with("php_xdebug") && n.ends_with(".dll") && !ext_dir.join(name).is_file()
+            })
+            .collect();
+        if !names.is_empty() {
+            crate::jobs::report_progress("Downloading matching Xdebug for the new PHP");
+            let dll = super::xdebug::prepare_matching(work_root, &prepared)?;
+            std::fs::create_dir_all(&ext_dir)?;
+            for name in names {
+                std::fs::copy(&dll, ext_dir.join(name))?;
+            }
+        }
+    }
     let missing_extension_files: Vec<String> = enabled
         .iter()
         .map(|e| extension_file_name(e))
@@ -1818,6 +1844,15 @@ fn findings(
                 release.version,
                 r.missing_extension_files.join(", ")
             )
+        };
+        let message = if r.line_change
+            && r.missing_extension_files
+                .iter()
+                .any(|f| f.to_ascii_lowercase().starts_with("php_xdebug"))
+        {
+            format!("{message} Or choose Download matching Xdebug and prepare again.")
+        } else {
+            message
         };
         add(FindingLevel::Blocker, message);
     }

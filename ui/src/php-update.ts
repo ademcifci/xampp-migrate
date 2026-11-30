@@ -747,7 +747,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     button("php-prepare-again").hidden = true;
     let outcome: string;
     try {
-      prepared = await invoke<PrepareReport>("php_prepare", { version });
+      prepared = await invoke<PrepareReport>("php_prepare", { version, downloadMatchingXdebug: ($("php-download-xdebug") as HTMLInputElement).checked });
       renderPrepare(prepared);
       outcome = prepared.ready
         ? `PHP ${version} is ready to switch to.`

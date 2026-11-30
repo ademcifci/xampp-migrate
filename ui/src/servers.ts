@@ -10,7 +10,7 @@ type Outcome = { id: string; action: string; success: boolean; message: string }
 const $ = (id: string) => document.getElementById(id)!;
 const btn = (id: string) => $(id) as HTMLButtonElement;
 
-export function initServers(host: { openUpdate(id: string): void; openLogs(id?: string): void }) {
+export function initServers(host: { openUpdate(id: string): void; openLogs(id?: string): void; openPhpSettings(): void }) {
   let active = false, busy = false, pending = false, valid = false, generation = 0;
   let snapshot: Snapshot | null = null;
   let resultMessage = "";
@@ -36,6 +36,10 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
       const text = row.id === "filezilla" ? "FileZilla guide" : row.id === "mercury" ? "Other components" : row.id === "apache" ? "Update PHP" : "Update";
       const update = name(text, el("button", "secondary servers-update", text)); update.type = "button";
       update.addEventListener("click", () => host.openUpdate(row.id)); actions.append(update);
+    }
+    if (row.id === "apache") {
+      const settings = name("PHP settings", el("button", "secondary servers-update", "PHP settings"));
+      settings.type = "button"; settings.addEventListener("click", () => host.openPhpSettings()); actions.append(settings);
     }
     const act = el("td"); act.append(actions); main.append(act);
     const detail = el("tr", "servers-detail"), cell = el("td"), reason = el("p", "muted"), error = el("pre", "servers-error");

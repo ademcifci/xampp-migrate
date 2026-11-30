@@ -8,7 +8,7 @@ use xampp_toolbox::php_update::extension_repair::{self, ExtensionRepairReport};
 use xampp_toolbox::php_update::extensions::{self, ExtensionApplyReport, ExtensionReconcileReport};
 use xampp_toolbox::php_update::inventory::{run_php_check, write_php_check_report, PhpCheckReport};
 use xampp_toolbox::php_update::prepare::{
-    run_php_prepare, write_php_prepare_report, PhpPrepareReport, PrepareOptions,
+    run_php_prepare_with_xdebug, write_php_prepare_report, PhpPrepareReport, PrepareOptions,
 };
 use xampp_toolbox::php_update::release::{self, PhpPinReport};
 use xampp_toolbox::php_update::switch::{
@@ -174,16 +174,20 @@ pub async fn php_prepare(
     app: AppHandle,
     state: State<'_, AppState>,
     version: String,
+    download_matching_xdebug: Option<bool>,
 ) -> Result<PhpPrepareReport, String> {
     let root = explicit_xampp_root_setting(&state)?;
     let work_root = state.work_root();
     run_job(app, &state, move || {
-        let report = run_php_prepare(PrepareOptions {
-            xampp_root: Some(&root),
-            work_root: &work_root,
-            version: &version,
-            run_test_server: true,
-        })
+        let report = run_php_prepare_with_xdebug(
+            PrepareOptions {
+                xampp_root: Some(&root),
+                work_root: &work_root,
+                version: &version,
+                run_test_server: true,
+            },
+            download_matching_xdebug.unwrap_or(false),
+        )
         .map_err(map_err)?;
         let _ = write_php_prepare_report(&report, &work_root);
         Ok(report)

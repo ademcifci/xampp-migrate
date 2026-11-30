@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::component_version::ComponentVersion as PhpVersion;
 use crate::error::{MigrateError, Result};
+use crate::ini_edit::{append_extension, uncomment_extension};
 use crate::php_update::prepare::{enabled_extensions, extension_file_name};
 use crate::php_update::release::{extracted_dir, find_pinned};
 
@@ -261,44 +262,6 @@ pub fn php_startup_problems(php_root: &Path) -> Result<Vec<String>> {
     Ok(problems)
 }
 
-/// Uncomments the matching `;extension=` lines. Every other line, and each
-/// line's own ending (CRLF or LF), stays byte for byte as it was.
-fn uncomment_extension(content: &mut String, ini_value: &str) -> bool {
-    let needle = ini_value.trim();
-    let mut out = String::with_capacity(content.len());
-    let mut changed = false;
-    for raw in content.split_inclusive('\n') {
-        let (line, eol) = match raw.strip_suffix("\r\n") {
-            Some(line) => (line, "\r\n"),
-            None => match raw.strip_suffix('\n') {
-                Some(line) => (line, "\n"),
-                None => (raw, ""),
-            },
-        };
-        let trimmed = line.trim_start();
-        let matched = trimmed.starts_with(';') && {
-            let rest = trimmed.trim_start_matches(';').trim_start();
-            rest.split_once('=').is_some_and(|(key, value)| {
-                let key = key.trim().to_ascii_lowercase();
-                let value = value.trim().trim_matches('"').trim();
-                (key == "extension" || key == "zend_extension")
-                    && (value == needle || extension_key(value) == extension_key(needle))
-            })
-        };
-        if matched {
-            out.push_str(trimmed.trim_start_matches(';').trim_start());
-            out.push_str(eol);
-            changed = true;
-        } else {
-            out.push_str(raw);
-        }
-    }
-    if changed {
-        *content = out;
-    }
-    changed
-}
-
 pub fn php_root_version(php_root: &Path) -> Option<PhpVersion> {
     let exe = php_root.join("php.exe");
     if !exe.is_file() {
@@ -379,35 +342,6 @@ pub fn plan_repair_source(
         ExtensionRepairSource::Unavailable,
         Some("couldn't read php.exe version in the new PHP folder".into()),
     )
-}
-
-fn append_extension(content: &mut String, ini_value: &str) -> bool {
-    let key = if ini_value.contains('\\') || ini_value.contains('/') {
-        "zend_extension"
-    } else {
-        "extension"
-    };
-    let line = if key == "zend_extension" && (ini_value.contains('\\') || ini_value.contains('/')) {
-        format!("{key}=\"{ini_value}\"")
-    } else {
-        format!("{key}={ini_value}")
-    };
-    let eol = if content.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    if !content.ends_with('\n') && !content.is_empty() {
-        content.push_str(eol);
-    }
-    if !content.is_empty() && !content.ends_with("\n\n") && !content.ends_with("\r\n\r\n") {
-        content.push_str(eol);
-    }
-    content.push_str("; enabled by XAMPP Toolbox extension review");
-    content.push_str(eol);
-    content.push_str(&line);
-    content.push_str(eol);
-    true
 }
 
 #[cfg(test)]

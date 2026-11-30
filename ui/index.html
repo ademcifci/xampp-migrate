@@ -1092,6 +1092,20 @@
     </div>
     </template>
 
+    <div class="app narrow-app" id="php-settings-app" hidden>
+      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ps-back-to-php" class="ghost">PHP</button></nav><h1 class="brand-title">PHP settings</h1></div></header>
+      <main id="php-settings-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="ps-title">
+          <h2 id="ps-title" class="page-title" tabindex="-1">Settings</h2>
+          <p id="ps-step" class="field-hint"></p>
+          <div id="ps-error" class="error-summary" role="alert" tabindex="-1" hidden></div>
+          <p id="ps-status" class="result-line" role="status"></p>
+          <div id="ps-content"></div>
+          <div class="wizard-footer"><button type="button" id="ps-back" class="secondary wizard-back">Back</button><button type="button" id="ps-next" class="primary-action">Next</button></div>
+        </section>
+      </main>
+    </div>
+
     <!-- Update PHP only: docs/PHP_ONLY_MODE_PLAN.md §4.1 -->
     <div class="app narrow-app" id="php-app" hidden>
       <header class="app-header">
@@ -1132,6 +1146,7 @@
             </div>
 
             <div class="action-row">
+              <button type="button" id="php-open-settings" class="secondary">PHP settings</button>
               <button type="button" id="php-recheck" class="secondary">Check again</button>
             </div>
 
@@ -1161,6 +1176,8 @@
                 to confirm.
               </p>
             </div>
+            <div class="checkbox-row"><input type="checkbox" id="php-download-xdebug" /><label for="php-download-xdebug">Download the matching Xdebug when the PHP line changes</label></div>
+            <p class="field-hint">Xdebug slows requests and can connect to a debugger. This downloads a verified matching DLL only when needed.</p>
             <div class="action-row">
               <button type="button" id="php-versions-online" class="secondary">Check online again</button>
             </div>

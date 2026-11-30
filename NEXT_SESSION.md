@@ -2,6 +2,30 @@
 
 ## Start here
 
+**3.3 implementation is complete; canonical release gate/build is next.**
+The owner authorized continuing PHP settings/Xdebug while testing 3.2.6.
+Ponytail remained active in the main agent and all implementation agents.
+See [the 3.3 change audit](docs/PHP_SETTINGS_3_3_AUDIT.md).
+
+Implemented Settings/Extensions/Xdebug/Review and apply, both PHP and Servers
+entry points, CLI commands, a byte-preserving shared INI editor and a durable
+Apply/recovery journal. Exact-build Xdebug downloads use AR-7, are pinned and
+rehashed, and PHP updates download a matching DLL only after explicit opt-in.
+Settings changes restart Apache after typed confirmation; failed health rolls
+back. Other modes and other registered work folders cannot bypass recovery.
+
+The real isolated Apache/PHP test passed settings changes and Xdebug install,
+reinstall and removal. It caught and fixed Windows locking loaded DLLs: validate
+against the verified cached DLL, stop Apache, replace/remove the live DLL,
+recheck and start. No real XAMPP service, database or port was used. Runtime
+log: `.local-work/php-settings-real-test-fixed.log`.
+
+After the 3.3 release, next planned development is 3.4 kept PHP versions
+(plan S7 onwards). VM qualification remains separate. The 3.2.6 build below
+is the owner's current test build; do not confuse it with the new 3.3 source.
+
+## Previous build: 3.2.6
+
 The owner confirmed carry review first on 2026-11-30. **3.2.6 is built and
 verified** on `ui/desktop-shell` from clean source `20fd9a9`. See
 [the change audit and artifact hashes](docs/CARRY_REVIEW_REDESIGN_AUDIT.md).

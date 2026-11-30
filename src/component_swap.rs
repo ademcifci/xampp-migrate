@@ -96,6 +96,22 @@ pub enum Component {
 }
 
 impl Component {
+    pub fn journal_files(self) -> Vec<&'static str> {
+        let mut files = vec![self.journal_file()];
+        if self == Self::Php {
+            files.push(crate::php_update::settings_apply::JOURNAL_FILE);
+        }
+        files
+    }
+
+    pub fn is_closed_journal(self, file: &str, step: &str) -> bool {
+        if file == crate::php_update::settings_apply::JOURNAL_FILE {
+            matches!(step, "verified" | "rolled_back")
+        } else {
+            self.is_closed(step)
+        }
+    }
+
     pub fn journal_file(self) -> &'static str {
         match self {
             Self::Php => "php-update-journal.json",
@@ -156,25 +172,30 @@ pub fn open_records(work: &Path) -> Vec<OpenRecord> {
             Component::StorageRepair => "phpMyAdmin storage repair",
             Component::TablespaceRepair => "MariaDB tablespace repair",
         };
-        let file = component.journal_file();
-        let detail = match std::fs::read(work.join(file)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => Some(format!("can't be read: {e}")),
-            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes)
-                .ok()
-                .and_then(|v| v.get("step").and_then(|s| s.as_str()).map(str::to_owned))
-            {
-                None => Some("damaged".into()),
-                Some(step) if component.is_closed(&step) => None,
-                Some(step) => Some(step),
-            },
-        };
-        if let Some(detail) = detail {
-            out.push(OpenRecord {
-                what: what.into(),
-                file: file.into(),
-                detail,
-            });
+        for file in component.journal_files() {
+            let detail = match std::fs::read(work.join(file)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => Some(format!("can't be read: {e}")),
+                Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes)
+                    .ok()
+                    .and_then(|v| v.get("step").and_then(|s| s.as_str()).map(str::to_owned))
+                {
+                    None => Some("damaged".into()),
+                    Some(step) if component.is_closed_journal(file, &step) => None,
+                    Some(step) => Some(step),
+                },
+            };
+            if let Some(detail) = detail {
+                out.push(OpenRecord {
+                    what: if file == crate::php_update::settings_apply::JOURNAL_FILE {
+                        "PHP settings change".into()
+                    } else {
+                        what.into()
+                    },
+                    file: file.into(),
+                    detail,
+                });
+            }
         }
     }
     out.extend(crate::component_power::open_records(work));
@@ -209,7 +230,7 @@ pub fn open_records(work: &Path) -> Vec<OpenRecord> {
 /// than disappear; another mode must not overwrite recovery evidence.
 pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
     crate::local_config::ensure_no_pending(work)?;
-    ensure_no_open_journal(work, Some(component))
+    ensure_no_open_journal(work, Some(component), false)
 }
 
 /// The full upgrade's check: any open component journal blocks it. Its
@@ -217,31 +238,47 @@ pub fn ensure_no_other_update(work: &Path, component: Component) -> Result<()> {
 /// journal's rollback would put its backups over the new tree.
 pub fn ensure_no_component_update_open(work: &Path) -> Result<()> {
     crate::local_config::ensure_no_pending(work)?;
-    ensure_no_open_journal(work, None)
+    ensure_no_open_journal(work, None, false)
 }
 
-fn ensure_no_open_journal(work: &Path, component: Option<Component>) -> Result<()> {
+pub(crate) fn ensure_php_settings_recovery_may_start(work: &Path) -> Result<()> {
+    crate::local_config::ensure_no_pending(work)?;
+    ensure_no_open_journal(work, None, true)
+}
+
+fn ensure_no_open_journal(
+    work: &Path,
+    component: Option<Component>,
+    recovering_settings: bool,
+) -> Result<()> {
     for other in Component::all() {
-        let path = work.join(other.journal_file());
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.into()),
-        };
-        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
-            MigrateError::GateBlocked(format!(
-                "{} is unreadable; recover that update first",
-                other.journal_file()
-            ))
-        })?;
-        let step = value.get("step").and_then(|v| v.as_str()).ok_or_else(|| {
-            MigrateError::GateBlocked(format!("{} has no recovery step", other.journal_file()))
-        })?;
-        if Some(other) != component && !other.is_closed(step) {
-            return Err(MigrateError::GateBlocked(format!(
-                "{} is still open; finalize or recover that component first",
-                other.journal_file()
-            )));
+        for file in other.journal_files() {
+            if recovering_settings && file == crate::php_update::settings_apply::JOURNAL_FILE {
+                continue;
+            }
+            let path = work.join(file);
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+                MigrateError::GateBlocked(format!(
+                    "{} is unreadable; recover that update first",
+                    file
+                ))
+            })?;
+            let step = value.get("step").and_then(|v| v.as_str()).ok_or_else(|| {
+                MigrateError::GateBlocked(format!("{} has no recovery step", file))
+            })?;
+            if (Some(other) != component || file == crate::php_update::settings_apply::JOURNAL_FILE)
+                && !other.is_closed_journal(file, step)
+            {
+                return Err(MigrateError::GateBlocked(format!(
+                    "{} is still open; finalize or recover that component first",
+                    file
+                )));
+            }
         }
     }
     Ok(())

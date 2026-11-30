@@ -29,6 +29,7 @@ function allowsEditMenu(target: EventTarget | null): boolean {
   }
   return !(field instanceof HTMLElement && field.getAttribute("contenteditable") === "false");
 }
+import { initPhpSettings } from "./php-settings";
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
 import { initPhpMyAdminUpdate } from "./phpmyadmin-update";
 import { initMariaDbUpdate } from "./mariadb-update";
@@ -1624,9 +1625,10 @@ function initGuideNav() {
   });
 }
 
-type Mode = "logs" | "servers" | "choose" | "parts" | ExtraComponentId | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
+type Mode = "php-settings" | "logs" | "servers" | "choose" | "parts" | ExtraComponentId | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
+  "php-settings": { app: "php-settings-app", main: "php-settings-main" },
   logs: { app: "logs-app", main: "logs-main" },
   servers: { app: "servers-app", main: "servers-main" },
   choose: { app: "mode-app", main: "mode-main" },
@@ -1698,6 +1700,7 @@ function showMode(mode: Mode, moveFocus = true) {
 }
 
 const servers = initServers({
+  openPhpSettings,
   openLogs(id) { showMode("logs"); logs.enter(id); },
   openUpdate(id) {
     if (id === "mariadb") { showMode("mariadb"); void mariaDbUpdate.enter(); }
@@ -1725,6 +1728,14 @@ const autopilot = initAutopilot({
   openRecovery,
   openParts,
 });
+
+const phpSettings = initPhpSettings({ back: openPhpUpdate });
+function openPhpSettings() {
+  if (operationInProgress()) { reportAppError("Wait for the current operation to finish before changing tasks."); return; }
+  showMode("php-settings", false);
+  void phpSettings.enter();
+}
+$("php-open-settings").addEventListener("click", openPhpSettings);
 
 const phpUpdate = initPhpUpdate({
   changeMode() {
@@ -2709,6 +2720,9 @@ async function offerResumeOnLaunch() {
   // silenced, and the records are listed at the end).
   const records = await invoke<{ what: string; file: string; detail: string }[]>("recovery_records").then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
   const canCheck = hasXamppRoot || records.length > 0;
+  if (records.some(r => r.file.replace(/\\/g, "/").endsWith("php-settings-journal.json"))) {
+    if (await confirmResume("Recover PHP settings?", "A PHP settings change was interrupted. Open its recovery page?")) { openPhpSettings(); return; }
+  }
   const showRecordsIfUnopened = () => {
     if (!records.length || !$("auto-app").hidden || !$("php-app").hidden || !$("mariadb-app").hidden || !$("phpmyadmin-app").hidden || Object.keys(extraComponents).some(id => !$(`${id}-app`).hidden)) return;
     reportAppError(

@@ -2,14 +2,10 @@
 
 ## Current capabilities
 
-The rebuilt 3.2.1 gives Tomcat, Mailpit, FileZilla and Mercury individual screens,
-with task labels consistent with PHP/MariaDB/phpMyAdmin. Component tabs have been
-removed. The owner requested retaining version 3.2.1. The current build record
-identifies clean source `e71f9b1`; the previous tabbed build is archived.
-
-The 3.2.1 UI has shared Home/Servers/Logs/Components navigation, a component
-hub and separate Tomcat, Mailpit, FTP and Mercury screens. The canonical 3.2.1
-gate/build passed; Windows VM qualification remains pending.
+The gated 3.2.6 build includes the shared desktop shell and grouped carry
+review. The 3.3 source adds PHP settings, extension on/off controls and verified
+Xdebug installation with journalled Apply/recovery. Canonical 3.3 release
+validation is pending; Windows VM qualification remains separate.
 
 | Capability | Status |
 |---|---|
@@ -17,7 +13,8 @@ gate/build passed; Windows VM qualification remains pending.
 | Tomcat update, FileZilla migration guide, Mercury power controls and Mailpit test mail | Implemented; service, task and migration paths still need Windows VM qualification |
 | Servers inventory and supported Start, Stop and Restart; ordered Start all / Stop all | Implemented in GUI and CLI; isolated detached Tomcat lifecycle passed locally, full Windows VM qualification pending |
 | Unified log viewer | Included in the locally gated 3.2.1 build: CLI queries and desktop filters/counts/timeline/paging/copy/follow, bounded automatic discovery and exact-file session approval implemented. Full filtered clipboard copy and UTF-8 text/JSON export include filters and coverage; export uses a native Save dialog and protects source logs. Supported registered MariaDB/Apache/Tomcat configuration selection is implemented; pre-build runtime/trust qualification is complete ([evidence](LOG_VIEWER_3_2_QUALIFICATION.md)); the canonical 3.2.1 gate/build passed; Windows VM qualification remains pending. Not included in the 3.1 installers. See [progress and limits](LOG_VIEWER_3_2_PLAN.md). |
-| PHP settings/Xdebug and side-by-side PHP versions | Proposed for later versions; not included in 3.2 |
+| PHP settings, extension on/off controls and Xdebug | Implemented for 3.3 in GUI and CLI; final release gate and Windows VM qualification pending |
+| Side-by-side PHP versions | Planned for 3.4; not part of 3.3 |
 | Windows CI | Runs on pushes to main/master, pull requests and manual dispatch ([workflow](../.github/workflows/ci.yml)) |
 
 The 3.2.1 canonical release build passed its local gate; see [the current handoff](../NEXT_SESSION.md). The tables below preserve earlier feature and qualification history.

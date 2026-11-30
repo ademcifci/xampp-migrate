@@ -1,6 +1,7 @@
 # Plan: PHP settings and Xdebug (3.3), several PHP versions (3.4)
 
-**Status:** planned, not started. Decisions D1–D8 taken by the owner on
+**Status:** 3.3 implemented and locally qualified; canonical release gate pending.
+3.4 is not started. Decisions D1–D8 taken by the owner on
 2026-11-29 (§1). Written 2026-11-29 against 3.2.5 (branch
 `ui/desktop-shell`). It replaces the C2 and C3 sketches in
 [SERVERS_AND_MAILPIT_PLAN.md §4](SERVERS_AND_MAILPIT_PLAN.md#4-part-c-features-that-live-on-the-servers-screen-32-and-later).
@@ -310,7 +311,9 @@ The earlier sketch estimated 90 minutes for 3.3 and 120 for 3.4. That was before
 
 **3.3**
 - Change each setting, apply it, and confirm the sites load and `phpinfo()` shows the new value.
-- Force a regression (`memory_limit=8M` on a WordPress site): Apply rolls back and the site loads again.
+- Force a regression using a valid limit (at least `32M`) below a test site's
+  requirements: Apply rolls back and the site loads again. `8M` is refused
+  by validation, before any change.
 - Kill the app during the Apache restart, relaunch, and run Recover.
 - Install Xdebug, then confirm with a debugger on port 9003 that a trigger request connects. Remove it again.
 - Run a same-line PHP update with Xdebug on: the DLL is carried. Run a line change with Xdebug on: the matching download is offered and works.

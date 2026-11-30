@@ -207,6 +207,28 @@ impl ProductionBackup {
         })
     }
 
+    /// Restore byte changes only, leaving unchanged files that a process may lock alone.
+    pub(crate) fn restore_changed_files(&self) -> Result<()> {
+        let entries = self
+            .entries
+            .iter()
+            .filter(|entry| match std::fs::read(&entry.path) {
+                Ok(current) => entry.bytes.as_deref() != Some(current.as_slice()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => entry.bytes.is_some(),
+                Err(_) => true,
+            })
+            .map(|entry| Entry {
+                path: entry.path.clone(),
+                bytes: entry.bytes.clone(),
+            })
+            .collect();
+        Self {
+            entries,
+            _snapshot_dir: self._snapshot_dir.clone(),
+        }
+        .restore()
+    }
+
     /// Puts every captured path back; removes files that were absent at take time.
     pub fn restore(&self) -> Result<()> {
         let mut errors = Vec::new();

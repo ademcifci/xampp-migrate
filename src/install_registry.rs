@@ -231,34 +231,33 @@ fn open_state(work: &Path, install: &Path, scope: Scope) -> Vec<String> {
         reasons.push("an interrupted local configuration change".into());
     }
     for component in Component::all() {
-        let path = work.join(component.journal_file());
-        let raw = match std::fs::read(&path) {
-            Ok(raw) => raw,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                reasons.push(format!(
-                    "unreadable recovery state ({}: {e})",
-                    path.display()
-                ));
-                continue;
+        for file in component.journal_files() {
+            let path = work.join(file);
+            let raw = match std::fs::read(&path) {
+                Ok(raw) => raw,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    reasons.push(format!(
+                        "unreadable recovery state ({}: {e})",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
+            let value: Option<serde_json::Value> = serde_json::from_slice(&raw).ok();
+            let step = value
+                .as_ref()
+                .and_then(|v| v.get("step"))
+                .and_then(|s| s.as_str());
+            let root = value
+                .as_ref()
+                .and_then(|v| v.get("xampp_root"))
+                .and_then(|r| r.as_str())
+                .map(PathBuf::from);
+            let open = step.is_none_or(|s| !component.is_closed_journal(file, s));
+            if open && root.as_deref().is_none_or(|r| same(r, install)) {
+                reasons.push(format!("an unfinished update ({})", file));
             }
-        };
-        let value: Option<serde_json::Value> = serde_json::from_slice(&raw).ok();
-        let step = value
-            .as_ref()
-            .and_then(|v| v.get("step"))
-            .and_then(|s| s.as_str());
-        let root = value
-            .as_ref()
-            .and_then(|v| v.get("xampp_root"))
-            .and_then(|r| r.as_str())
-            .map(PathBuf::from);
-        let open = step.is_none_or(|s| !component.is_closed(s));
-        if open && root.as_deref().is_none_or(|r| same(r, install)) {
-            reasons.push(format!(
-                "an unfinished update ({})",
-                component.journal_file()
-            ));
         }
     }
     match crate::component_swap::open_full_upgrade(work) {
@@ -344,6 +343,37 @@ mod tests {
             serde_json::to_vec(&body).unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn php_settings_in_another_work_folder_block_until_verified() {
+        let f = Fixture::new();
+        f.claim("work-a", Scope::Upgrade).unwrap();
+        let file = f
+            .path("work-a")
+            .join(crate::php_update::settings_apply::JOURNAL_FILE);
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&serde_json::json!({
+                "step": "written", "xampp_root": f.path("xampp")
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(f
+            .claim("work-b", Scope::Upgrade)
+            .unwrap_err()
+            .to_string()
+            .contains("php-settings-journal.json"));
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&serde_json::json!({
+                "step": "verified", "xampp_root": f.path("xampp")
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        f.claim("work-b", Scope::Upgrade).unwrap();
     }
 
     #[test]

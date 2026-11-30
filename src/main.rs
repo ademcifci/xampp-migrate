@@ -957,6 +957,21 @@ enum MailpitReleaseCommands {
 
 #[derive(Subcommand)]
 enum PhpCommands {
+    /// Review or change PHP settings
+    Settings {
+        #[command(subcommand)]
+        command: PhpSettingsCommands,
+    },
+    /// List or change PHP extensions
+    Extensions {
+        #[command(subcommand)]
+        command: PhpExtensionsCommands,
+    },
+    /// Inspect, install or remove Xdebug
+    Xdebug {
+        #[command(subcommand)]
+        command: PhpXdebugCommands,
+    },
     /// Read-only: the PHP this install and its website run, how Apache loads
     /// it, and how far behind the security minimums it is
     Check,
@@ -980,6 +995,9 @@ enum PhpCommands {
         /// Skip the test web server on 8080
         #[arg(long)]
         no_test_server: bool,
+        /// Download a matching Xdebug build if the enabled one cannot be carried
+        #[arg(long)]
+        download_matching_xdebug: bool,
     },
     /// Install a prepared PHP build: stop Apache, swap the php folder, add
     /// any LoadFile lines prepare found necessary, start Apache, and check
@@ -1021,6 +1039,59 @@ enum PhpCommands {
     TestInstance {
         #[command(subcommand)]
         command: TestInstanceCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum PhpSettingsCommands {
+    Show,
+    Set {
+        #[arg(required = true)]
+        values: Vec<String>,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    Recover {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+}
+#[derive(Subcommand)]
+enum PhpExtensionsCommands {
+    List,
+    Enable {
+        name: String,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    Disable {
+        name: String,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+}
+#[derive(Subcommand)]
+enum PhpXdebugCommands {
+    Status,
+    Install {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    Remove {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
     },
 }
 
@@ -3241,6 +3312,153 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             }
         },
         Commands::Php { command } => match command {
+            PhpCommands::Settings { command } => {
+                use xampp_toolbox::php_update::{settings, settings_apply};
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                match command {
+                    PhpSettingsCommands::Show => {
+                        println!("{}", serde_json::to_string_pretty(&settings::read(&root)?)?)
+                    }
+                    PhpSettingsCommands::Set {
+                        values,
+                        approve,
+                        confirm_root,
+                    } => {
+                        if !approve {
+                            anyhow::bail!("changing PHP settings requires --approve");
+                        }
+                        let view = settings::read(&root)?;
+                        let mut changes = settings::SettingsChanges::default();
+                        for value in values {
+                            let (key, value) = value
+                                .split_once('=')
+                                .ok_or_else(|| anyhow::anyhow!("expected key=value"))?;
+                            if changes
+                                .settings
+                                .insert(key.to_string(), value.to_string())
+                                .is_some()
+                            {
+                                anyhow::bail!("duplicate setting {key}");
+                            }
+                        }
+                        let report = settings_apply::apply(
+                            &root,
+                            &work_root,
+                            &confirm_root,
+                            &view.ini_hash,
+                            &changes,
+                            production_writes_allowed(approve),
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                        if report.outcome != "verified" {
+                            diagnostic_exit(2, "PHP settings were not applied; inspect the report");
+                        }
+                    }
+                    PhpSettingsCommands::Recover {
+                        approve,
+                        confirm_root,
+                    } => {
+                        if !approve {
+                            anyhow::bail!("recovery requires --approve");
+                        }
+                        let journal = settings_apply::load_journal(&work_root)?
+                            .ok_or_else(|| anyhow::anyhow!("no PHP settings recovery available"))?;
+                        let report = settings_apply::recover(
+                            &journal.xampp_root,
+                            &work_root,
+                            &confirm_root,
+                            production_writes_allowed(approve),
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    }
+                }
+            }
+            PhpCommands::Extensions { command } => {
+                use xampp_toolbox::php_update::{settings, settings_apply};
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                let view = settings::read(&root)?;
+                let enabled = matches!(&command, PhpExtensionsCommands::Enable { .. });
+                match command {
+                    PhpExtensionsCommands::List => {
+                        println!("{}", serde_json::to_string_pretty(&view.extensions)?)
+                    }
+                    PhpExtensionsCommands::Enable {
+                        name,
+                        approve,
+                        confirm_root,
+                    }
+                    | PhpExtensionsCommands::Disable {
+                        name,
+                        approve,
+                        confirm_root,
+                    } => {
+                        if !approve {
+                            anyhow::bail!("changing PHP extensions requires --approve");
+                        }
+                        let mut changes = settings::SettingsChanges::default();
+                        changes.extensions.insert(name, enabled);
+                        let report = settings_apply::apply(
+                            &root,
+                            &work_root,
+                            &confirm_root,
+                            &view.ini_hash,
+                            &changes,
+                            production_writes_allowed(approve),
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                        if report.outcome != "verified" {
+                            diagnostic_exit(
+                                2,
+                                "PHP extensions were not applied; inspect the report",
+                            );
+                        }
+                    }
+                }
+            }
+            PhpCommands::Xdebug { command } => {
+                use xampp_toolbox::php_update::{settings, settings_apply, xdebug};
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                let install = matches!(&command, PhpXdebugCommands::Install { .. });
+                match command {
+                    PhpXdebugCommands::Status => println!(
+                        "{}",
+                        serde_json::to_string_pretty(&xdebug::status(&root, &work_root)?)?
+                    ),
+                    PhpXdebugCommands::Install {
+                        approve,
+                        confirm_root,
+                    }
+                    | PhpXdebugCommands::Remove {
+                        approve,
+                        confirm_root,
+                    } => {
+                        if !approve {
+                            anyhow::bail!("changing Xdebug requires --approve");
+                        }
+                        let action = if install { "install" } else { "remove" };
+                        if install {
+                            eprintln!("Xdebug slows requests and can connect to a debugger on port 9003; use it only on a trusted local server.");
+                        }
+                        let view = settings::read(&root)?;
+                        let changes = settings::SettingsChanges {
+                            xdebug: Some(action.to_string()),
+                            ..Default::default()
+                        };
+                        let report = settings_apply::apply(
+                            &root,
+                            &work_root,
+                            &confirm_root,
+                            &view.ini_hash,
+                            &changes,
+                            production_writes_allowed(approve),
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                        if report.outcome != "verified" {
+                            diagnostic_exit(2, "Xdebug change was not applied; inspect the report");
+                        }
+                    }
+                }
+            }
             PhpCommands::Check => {
                 let report = xampp_toolbox::php_update::inventory::run_php_check(
                     cli.xampp_root.as_deref(),
@@ -3317,15 +3535,19 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             PhpCommands::Prepare {
                 version,
                 no_test_server,
+                download_matching_xdebug,
             } => {
                 use xampp_toolbox::php_update::inventory::FindingLevel;
                 use xampp_toolbox::php_update::prepare;
-                let report = prepare::run_php_prepare(prepare::PrepareOptions {
-                    xampp_root: cli.xampp_root.as_deref(),
-                    work_root: &work_root,
-                    version: &version,
-                    run_test_server: !no_test_server,
-                })?;
+                let report = prepare::run_php_prepare_with_xdebug(
+                    prepare::PrepareOptions {
+                        xampp_root: cli.xampp_root.as_deref(),
+                        work_root: &work_root,
+                        version: &version,
+                        run_test_server: !no_test_server,
+                    },
+                    download_matching_xdebug,
+                )?;
                 let path = prepare::write_php_prepare_report(&report, &work_root)?;
                 println!(
                     "PHP {} -> {} prepared in {}",
@@ -5011,5 +5233,58 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(other.contains("this wizard session is for"), "{other}");
+    }
+}
+
+#[cfg(test)]
+mod php_settings_cli_tests {
+    use super::*;
+
+    #[test]
+    fn routes_settings_extensions_xdebug_and_requires_typed_root() {
+        for args in [
+            vec!["tool", "php", "settings", "show"],
+            vec![
+                "tool",
+                "php",
+                "settings",
+                "set",
+                "memory_limit=1G",
+                "--approve",
+                "--confirm-root",
+                "D:\\fixture",
+            ],
+            vec![
+                "tool",
+                "php",
+                "extensions",
+                "enable",
+                "gd",
+                "--approve",
+                "--confirm-root",
+                "D:\\fixture",
+            ],
+            vec![
+                "tool",
+                "php",
+                "xdebug",
+                "install",
+                "--approve",
+                "--confirm-root",
+                "D:\\fixture",
+            ],
+            vec![
+                "tool",
+                "php",
+                "settings",
+                "recover",
+                "--approve",
+                "--confirm-root",
+                "D:\\fixture",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok());
+        }
+        assert!(Cli::try_parse_from(["tool", "php", "xdebug", "remove", "--approve"]).is_err());
     }
 }

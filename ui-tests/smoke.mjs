@@ -3376,6 +3376,86 @@ async function mailpitMock(cmd, args, state) {
   }
 }
 
+async function testPhpSettings(browser) {
+  console.log("PHP settings: shared review, guarded apply and recovery");
+  const page = await browser.newPage();
+  await withMockedTauri(page, (cmd, args, state) => {
+    if (cmd === "servers_snapshot") return { root: "D:\\fixture", elevated: true, rows: [{ id: "apache", name: "Apache", version: "8.2", status: "Running", how: "service", pids: [], ports: [], can_start: false, can_stop: true, can_restart: true, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null }] };
+    if (cmd === "get_elevation_status") return !state.notElevated;
+    if (cmd === "cutover_wizard_list_steps" || cmd === "list_known_releases") return [];
+    if (cmd === "php_settings_status") return { root: "D:\\fixture", journal: state.journal, error: null };
+    if (cmd === "php_settings_read") return { ini_hash: "hash", values: { memory_limit: "512M", upload_max_filesize: "2M", post_max_size: "8M", max_execution_time: "30", max_input_time: "60", max_input_vars: "1000", display_errors: "Off", error_reporting: "E_ALL", "date.timezone": "UTC", "opcache.enable": "On", "opcache.validate_timestamps": "On" }, defaults: {}, timezones: ["UTC"], extensions: [{ name: "gd", enabled: false, available: true, reason: null }], warnings: [] };
+    if (cmd === "php_xdebug_status") return { present: false, enabled: false, version: null, compatible: true, reason: null };
+    if (cmd === "php_settings_review") { if (args.changes.settings.memory_limit === "bad") throw "invalid value for memory_limit"; state.review = args; return { changes: [{ key: "memory_limit", old: "512M", new: args.changes.settings.memory_limit ?? "512M" }], warnings: ["Example warning"], expected_modules: [] }; }
+    if (cmd === "php_settings_apply") { state.apply = args; return { outcome: state.outcome, changes: [{ key: "memory_limit", old: "512M", new: "1G" }], warnings: [], backup_dir: "D:\\work\\backup", health: "checked" }; }
+    if (cmd === "php_settings_recover") { state.recovered = args; state.journal = null; return { outcome: "rolled_back", changes: [], warnings: [], backup_dir: "D:\\work\\backup", health: "restored" }; }
+    if (cmd === "get_settings") return { xampp_root: "D:\\fixture", work_root: "D:\\work" };
+    return null;
+  }, { journal: null, outcome: "verified" });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.click("#mode-servers"); await page.waitForSelector(".servers-row");
+  await page.getByRole("button", { name: "PHP settings (Apache)" }).click();
+  await page.waitForSelector("#ps-memory_limit");
+  check("Servers opens PHP settings", await page.isVisible("#php-settings-app"));
+  check("settings controls have labels", await page.locator('label[for="ps-memory_limit"]').count() === 1 && await page.locator('label[for="ps-date.timezone"]').count() === 1);
+  await page.focus("#ps-memory_limit"); await page.keyboard.press("Tab");
+  check("keyboard moves between settings", await page.evaluate(() => document.activeElement?.id) === "ps-upload_max_filesize");
+  const screenshots = path.join(repoRoot, ".local-work", "php-settings-screenshots");
+  await import("node:fs/promises").then(fs => fs.mkdir(screenshots, { recursive: true }));
+  for (const [name, theme, forcedColors] of [["light", "light", "none"], ["dark", "dark", "none"], ["forced-colors", "light", "active"]]) {
+    await page.emulateMedia({ colorScheme: theme, forcedColors });
+    await page.evaluate(value => document.documentElement.setAttribute("data-theme", value), theme);
+    await page.screenshot({ path: path.join(screenshots, `${name}.png`), fullPage: true });
+  }
+  await page.emulateMedia({ colorScheme: "light", forcedColors: "none" });
+
+  await page.fill("#ps-memory_limit", "bad"); await page.click("#ps-next");
+  check("invalid setting is explained before continuing", (await page.textContent("#ps-error")).includes("memory_limit"));
+  await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-next");
+  await page.check("#ps-ext-gd"); await page.click("#ps-next");
+  await page.selectOption("#ps-xdebug", "install"); await page.click("#ps-next");
+  check("review includes changes and warnings", (await page.textContent("#ps-content")).includes("512M") && (await page.textContent("#ps-content")).includes("Example warning"));
+  await page.fill("#ps-typed-root", "wrong"); await page.click("#ps-next");
+  check("wrong folder blocks apply", !(await mockState(page)).apply);
+  await page.fill("#ps-typed-root", "D:\\fixture"); await page.click("#ps-next");
+  await page.getByText("Changes applied").waitFor();
+  const applied = (await mockState(page)).apply;
+  check("one apply sends settings, extensions, Xdebug and original hash", applied?.expectedHash === "hash" && applied?.changes.settings.memory_limit === "1G" && applied?.changes.extensions.gd === true && applied?.changes.xdebug === "install");
+  await page.evaluate(() => { window.__mockState.journal = { xampp_root: "D:\\fixture", step: "written" }; });
+  await page.click("#ps-back-to-php");
+  check("PHP component offers the same settings entry", await page.isVisible("#php-open-settings"));
+  await page.click("#php-open-settings"); await page.waitForSelector("#ps-typed-root");
+  check("an interrupted change opens recovery", (await page.textContent("#ps-title")) === "Recover PHP settings");
+  await page.fill("#ps-typed-root", "D:\\fixture"); await page.getByRole("button", { name: "Recover PHP settings" }).click();
+  await page.getByText("Changes rolled back").waitFor();
+  check("recovery calls the backend and reports rollback", !!(await mockState(page)).recovered);
+  await page.click("#ps-back-to-php");
+  await page.evaluate(() => { window.__mockState.outcome = "rolled_back"; });
+  await page.click("#php-open-settings"); await page.waitForSelector("#ps-memory_limit");
+  await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-next"); await page.click("#ps-next"); await page.click("#ps-next");
+  await page.fill("#ps-typed-root", "D:\\fixture"); await page.click("#ps-next");
+  await page.getByText("Changes rolled back").waitFor();
+  check("a failed health check reports the rollback", (await page.textContent("#ps-status")).includes("rolled back"));
+  await page.click("#ps-back-to-php");
+  await page.evaluate(() => { window.__mockState.notElevated = true; });
+  await page.click("#php-open-settings"); await page.waitForSelector("#ps-memory_limit");
+  await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-next"); await page.click("#ps-next"); await page.click("#ps-next");
+  check("non-administrators are offered elevation and cannot apply", await page.isDisabled("#ps-next") && await page.getByRole("button", { name: "Restart as administrator" }).isVisible());
+  await page.close();
+  const launch = await browser.newPage();
+  await withMockedTauri(launch, (cmd) => {
+    if (cmd === "get_settings") return { xampp_root: "D:\\fixture", work_root: "D:\\work" };
+    if (cmd === "recovery_records") return [{ what: "PHP settings", file: "php-settings-journal.json", detail: "written" }];
+    if (cmd === "get_elevation_status") return true;
+    if (cmd === "php_settings_status") return { root: "D:\\fixture", journal: { xampp_root: "D:\\fixture", step: "written" }, error: null };
+    return null;
+  });
+  await launch.goto(BASE_URL, { waitUntil: "networkidle" });
+  await launch.getByRole("button", { name: "Recover PHP settings" }).waitFor();
+  check("launch offers recovery for a PHP settings journal", await launch.isVisible("#php-settings-app"));
+  await launch.close();
+}
+
 async function testServers(browser) {
   console.log("Servers: status, actions and refresh");
   const page = await browser.newPage();
@@ -4791,11 +4871,14 @@ async function testPhpUpdateFlow(browser) {
   await openComponentTask(page, "#php-version-list input[value='8.2.35-1']"); await page.check("#php-version-list input[value='8.2.35-1']");
   check("line warning gone again", await page.isHidden("#php-line-warning"));
 
+  check("matching Xdebug download is off by default", !(await page.isChecked("#php-download-xdebug")));
+  await page.check("#php-download-xdebug");
   await openComponentTask(page, "#php-to-prepare"); await page.click("#php-to-prepare");
   await page.waitForTimeout(400);
   const dialogs = await page.evaluate(() => window.__mockState.dialogs ?? []);
   check("download asked first (not pinned)", dialogs.length === 1 && dialogs[0].includes("Download PHP 8.2.35-1"));
   check("pinned before preparing", (await lastCall(page, "php_pin_release"))?.args.version === "8.2.35-1");
+  check("matching Xdebug download is explicitly requested", (await lastCall(page, "php_prepare"))?.args.downloadMatchingXdebug === true);
   check("prepare page shown", (await phpTitle(page)) === "Prepare the new PHP");
   check("prepare results shown", await page.isVisible("#php-prepare-results"));
   check("prepare outcome says ready", (await page.textContent("#php-prepare-outcome")) === "PHP 8.2.35-1 is ready to switch to.");
@@ -5983,12 +6066,14 @@ async function main() {
     try {
       if (process.env.XM_TEST_SCENARIO === "servers") {
         await testServers(browser);
+      await testPhpSettings(browser);
       } else if (process.env.XM_TEST_SCENARIO === "v3") {
         await testOtherComponents(browser);
         await testFileZillaGuide(browser);
         await testTomcatSwitch(browser);
         await testMailpit(browser);
         await testServers(browser);
+      await testPhpSettings(browser);
         await testLogViewer(browser, BASE_URL, withMockedTauri, check);
       } else if (process.env.XM_TEST_SCENARIO === "logs") {
         await testLogViewer(browser, BASE_URL, withMockedTauri, check);
@@ -6022,6 +6107,8 @@ async function main() {
         await testLocalConfigurationRecovery(browser);
       } else if (process.env.XM_TEST_SCENARIO === "local-recovery") {
         await testLocalConfigurationRecovery(browser);
+      } else if (process.env.XM_TEST_SCENARIO === "php-settings") {
+        await testPhpSettings(browser);
       } else if (process.env.XM_TEST_SCENARIO === "carry-review") {
         await testCarryDecisions(browser);
         await testCarryMailpitOnly(browser);
@@ -6084,6 +6171,7 @@ async function main() {
       await testTomcatSwitch(browser);
       await testMailpit(browser);
       await testServers(browser);
+      await testPhpSettings(browser);
       await testLogViewer(browser, BASE_URL, withMockedTauri, check);
       await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);

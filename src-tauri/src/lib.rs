@@ -9,6 +9,7 @@ mod log_viewer_commands;
 mod log_viewer_state;
 mod mailpit_commands;
 mod mariadb_update_commands;
+mod php_settings_commands;
 mod php_update_commands;
 mod phpmyadmin_update_commands;
 mod power;
@@ -231,6 +232,12 @@ pub fn run() {
             tomcat_update_commands::tomcat_rollback,
             tomcat_update_commands::tomcat_recover,
             tomcat_update_commands::tomcat_finalize,
+            php_settings_commands::php_settings_read,
+            php_settings_commands::php_settings_review,
+            php_settings_commands::php_settings_apply,
+            php_settings_commands::php_settings_status,
+            php_settings_commands::php_settings_recover,
+            php_settings_commands::php_xdebug_status,
             php_update_commands::php_check,
             php_update_commands::php_security_note,
             php_update_commands::php_update_status,

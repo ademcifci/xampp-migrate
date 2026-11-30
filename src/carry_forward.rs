@@ -361,7 +361,7 @@ fn locate<'a>(nodes: &'a [Node], path: &[String]) -> Option<&'a Node> {
     }
 }
 
-fn eol_of(text: &str) -> &'static str {
+pub(crate) fn eol_of(text: &str) -> &'static str {
     if text.contains("\r\n") {
         "\r\n"
     } else {
@@ -369,7 +369,7 @@ fn eol_of(text: &str) -> &'static str {
     }
 }
 
-fn join_lines(lines: &[String], eol: &str, ends_with_newline: bool) -> String {
+pub(crate) fn join_lines(lines: &[String], eol: &str, ends_with_newline: bool) -> String {
     let mut out = lines.join(eol);
     if ends_with_newline {
         out.push_str(eol);
@@ -510,7 +510,7 @@ struct IniEntry {
     raw: String,
 }
 
-fn ini_key(key: &str) -> String {
+pub(crate) fn ini_key(key: &str) -> String {
     key.trim().to_ascii_lowercase().replace('-', "_")
 }
 
@@ -545,7 +545,7 @@ fn is_extension_key(key: &str) -> bool {
 }
 
 /// Same extension spelled `gd`, `php_gd` or `php_gd.dll`.
-fn same_value(key: &str, a: &str, b: &str) -> bool {
+pub(crate) fn same_value(key: &str, a: &str, b: &str) -> bool {
     if is_extension_key(key) {
         crate::php_update::extensions::extension_key(a)
             == crate::php_update::extensions::extension_key(b)
@@ -705,116 +705,8 @@ fn ini_candidates(
     out
 }
 
-/// `key = value` merged into `text`'s `[section]`.
-fn set_ini_value(
-    text: &str,
-    section: &str,
-    key: &str,
-    raw: &str,
-    multi: bool,
-    value: &str,
-) -> String {
-    let eol = eol_of(text);
-    let ends = text.ends_with('\n');
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    // Section ranges: [start of body, end exclusive).
-    let mut body: Option<(usize, usize)> = None;
-    let mut current: Option<usize> = None;
-    let mut cur_section = String::new();
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if t.starts_with('[') && t.ends_with(']') {
-            if let Some(start) = current.take() {
-                if cur_section == section {
-                    body = Some((start, i));
-                }
-            }
-            cur_section = t[1..t.len() - 1].trim().to_ascii_lowercase();
-            current = Some(i + 1);
-        }
-    }
-    if let Some(start) = current {
-        if cur_section == section && body.is_none() {
-            body = Some((start, lines.len()));
-        }
-    }
-    let Some((start, end)) = body else {
-        if !lines.is_empty() && !lines.last().is_some_and(|l| l.trim().is_empty()) {
-            lines.push(String::new());
-        }
-        lines.push(format!("[{section}]"));
-        lines.push(raw.to_string());
-        return join_lines(&lines, eol, true);
-    };
-    let key_of = |line: &str| -> Option<(bool, String, String)> {
-        let t = line.trim();
-        let (commented, t) = match t.strip_prefix([';', '#']) {
-            Some(rest) => (true, rest.trim_start_matches([';', '#']).trim()),
-            None => (false, t),
-        };
-        let (k, v) = t.split_once('=')?;
-        Some((
-            commented,
-            ini_key(k),
-            v.trim().trim_matches('"').to_string(),
-        ))
-    };
-    let mut last_active_same_key: Option<usize> = None;
-    let mut commented_same: Option<usize> = None;
-    let mut active_same: Option<usize> = None;
-    for (i, line) in lines.iter().enumerate().take(end).skip(start) {
-        let Some((commented, k, v)) = key_of(line) else {
-            continue;
-        };
-        if k != key {
-            continue;
-        }
-        if commented {
-            if multi && same_value(key, &v, value) || !multi {
-                commented_same.get_or_insert(i);
-            }
-        } else {
-            last_active_same_key = Some(i);
-            if !multi || same_value(key, &v, value) {
-                active_same.get_or_insert(i);
-            }
-        }
-    }
-    if multi {
-        if active_same.is_some() {
-            return text.to_string();
-        }
-        if let Some(i) = commented_same {
-            lines[i] = raw.to_string();
-        } else {
-            let at = last_active_same_key.map(|i| i + 1).unwrap_or_else(|| {
-                // End of the section's body, before its trailing blank lines.
-                let mut at = end;
-                while at > start && lines[at - 1].trim().is_empty() {
-                    at -= 1;
-                }
-                at
-            });
-            lines.insert(at, raw.to_string());
-        }
-    } else if let Some(i) = active_same {
-        lines[i] = raw.to_string();
-    } else if let Some(i) = commented_same {
-        lines.insert(i + 1, raw.to_string());
-    } else {
-        let mut at = end;
-        while at > start && lines[at - 1].trim().is_empty() {
-            at -= 1;
-        }
-        lines.insert(at, raw.to_string());
-    }
-    join_lines(&lines, eol, ends || text.is_empty())
-}
+use crate::ini_edit::set_ini_value;
 
-// ----------------------------------------------------------------- Content
-
-/// A path as a config names it, inside the install: `{XAMPP}/x`, a path under
-/// the install root, or (for relative values) under Apache's folder.
 fn resolve_in_install(value: &str, root: &Path) -> Option<PathBuf> {
     let value = value.trim().trim_matches('"').replace('\\', "/");
     if let Some(rest) = value.strip_prefix("{XAMPP}/") {

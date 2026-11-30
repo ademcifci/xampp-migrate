@@ -2,6 +2,50 @@
 
 Short reference for running upgrades safely. For the full automatic flow see [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md) and [GUI.md](GUI.md).
 
+## PHP settings, extensions and Xdebug (3.3)
+
+The PHP settings page batches common limits, error reporting, timezone,
+OPcache, extension toggles and Xdebug into one Apply. It preserves unrelated
+INI bytes, encoding and line endings, and uses the last active setting even
+across duplicate sections. Unsupported syntax and changes made by an external
+editor are refused. Settings apply only to the active `php` folder; kept PHP
+versions are separate 3.4 work.
+
+Apply needs administrator rights, a running Apache Windows service and the
+typed install folder. It saves a verified snapshot under
+`<work>/production-snapshots/`, writes `php-settings-journal.json`, checks the
+changed INI with `php -c` and `httpd -t`, then restarts Apache and compares site
+health. Xdebug is checked using its verified cached DLL before Apache stops;
+the final DLL is replaced only after stopping Apache, because Windows locks
+loaded DLLs. Removal saves it under `<work>/xdebug/removed/`.
+
+A failure before restart restores the old bytes without restarting Apache.
+A later failure restores them, restarts Apache and checks health again. If
+restoration or restart fails, the journal stays open and blocks other updates,
+including updates started from another registered work folder. Recover uses
+the journal's install and work folders; keep both it and its snapshot.
+
+CLI commands (use the usual `--xampp-root` and `--work-root` global options):
+
+```text
+php settings show
+php settings set memory_limit=512M display_errors=Off --approve --confirm-root <xampp>
+php extensions list
+php extensions enable gd --approve --confirm-root <xampp>
+php extensions disable gd --approve --confirm-root <xampp>
+php xdebug status
+php xdebug install --approve --confirm-root <xampp>
+php xdebug remove --approve --confirm-root <xampp>
+php settings recover --approve --confirm-root <xampp>
+php prepare <version> --download-matching-xdebug
+```
+
+Live CLI changes also require `XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1`.
+Xdebug matches PHP line, TS/NTS, compiler and x64 exactly. Downloads are capped
+at 8 MiB, pinned after SHA-256 verification and rehashed when used (accepted
+trust model: AR-7). Never use it on a shared server without assessing debugger
+access. The HTTP baseline only detects regressions on URLs it exercises.
+
 Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [PRODUCTION-LAUNCH-GATE.md](PRODUCTION-LAUNCH-GATE.md).
 
 ## Servers
