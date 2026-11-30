@@ -2,6 +2,44 @@
 
 ## Start here
 
+### Priority before 3.4: cutover hashing time and misleading estimate
+
+Owner's VM evidence, 2026-11-30: the app estimated **20 minutes**, but it was
+still running almost an hour later. Reported status:
+
+> Still hashing files in C:\xampp\htdocs (222414 so far) · 58m 55s · taking longer than estimated, still running
+
+The attached screenshot then showed **226,973 files at 59m 57s**, **5 of 10
+tasks finished**, and **"Your old XAMPP has been moved aside, so the upgrade
+can't be cancelled from here."** The run was ongoing; its final duration is
+unknown. The owner is testing 3.2.6, but the screenshot alone does not establish
+the binary version. No VM logs were supplied with this report.
+
+Next session must investigate this before starting kept PHP versions:
+
+- Identify the exact task/call stack doing the htdocs inventory after the old
+  install has been moved aside. Establish whether the displayed elapsed time
+  covers the whole job or this phase, and whether the 20-minute estimate was
+  downtime or total runtime; do not compare different clocks silently.
+- Measure file count, bytes, hashing throughput and repeated walks/hashes on a
+  disposable large tree. Check whether expensive work can happen before
+  downtime or a verified inventory can be reused safely. Do not remove backup,
+  drift or integrity checks, or silently exclude site files, to make it faster.
+- If the time cannot be reduced enough, change the estimate/progress messages:
+  show which phase is running, distinguish elapsed time from time remaining,
+  explain when remaining time is unknown, and use a realistic range/confidence
+  instead of an apparently reliable 20-minute figure. A generic "taking longer
+  than estimated" after nearly an hour is insufficient.
+- Verify both performance and communications on the VM case. This evidence
+  does not yet identify a bottleneck or prove a particular optimization safe.
+
+Starting points: `src/file_inventory.rs` ("Still hashing files"),
+`src/autopilot/executor.rs` (estimate from preview-copy throughput), and
+`ui/src/autopilot.ts` (`remainingLabel`, downtime summaries and elapsed/progress
+rendering). Keep ponytail active. Record findings and the chosen fix here.
+
+### Current built release
+
 **3.3.0 is built and verified on `ui/desktop-shell` from clean source `6fd0272`.**
 The owner authorized continuing PHP settings/Xdebug while testing 3.2.6.
 Ponytail remained active in the main agent and all implementation agents.
@@ -37,7 +75,7 @@ against the verified cached DLL, stop Apache, replace/remove the live DLL,
 recheck and start. No real XAMPP service, database or port was used. Runtime
 log: `.local-work/php-settings-real-test-fixed.log`.
 
-Next planned development is 3.4 kept PHP versions
+After the hashing/estimate investigation above, planned development is 3.4 kept PHP versions
 (plan S7 onwards). VM qualification remains separate. The 3.2.6 build below
 is the owner's current test build; do not confuse it with the new 3.3 source.
 
