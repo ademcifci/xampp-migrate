@@ -2,25 +2,41 @@
 
 ## Start here
 
-### 2026-12-02: kept PHP versions implemented; 3.4.0 local build being completed
+### 2026-12-02: 3.4.0 built and verified; VM acceptance remains pending
 
 Owner confirmed the Windows11 full upgrade with 3.3.1 had **not started**, then
 asked to build the next feature while waiting. Implemented 3.4 kept PHP
 versions in GUI/CLI, Keep installed, guarded removal, backup/carry settings
-and explicit end-of-life installs. Version sources are 3.4.0; canonical build
-and artifact verification are next. See
+and explicit end-of-life installs. **3.4.0 is built from clean source
+`aae386b`**, with its complete gate enabled. See
 [the implementation review and local evidence](docs/PHP_VERSIONS_3_4_AUDIT.md).
 
-Workspace tests passed (1,840 passed, 32 ignored), Clippy and complete browser
-tests passed. A real isolated Apache switched PHP 8.2.12 to 8.2.0 and back,
+The canonical retry passed 1,840 Rust tests (32 ignored), Clippy, frontend
+build, dependency audits, packaging regressions, 1,385 browser checks and carry
+review. All five hashes/sizes were independently verified; GUI/CLI match
+`target/release`, MSI payload matches the GUI, and Inno embeds that MSI.
+`release-hashes.json` was regenerated (`dirty: false`,
+`msi_payload_matches_exe: true`); release status is CURRENT.
+The first attempt stopped on the existing carry-review startup test's fixed
+delay. Chromium was refreshed, the test now awaits actual readiness, and the
+complete script reran without skips. Build log:
+`.local-work/release-3.4.0-candidate-retry.log`; independent receipt:
+`.local-work/release-3.4.0-independent-verification.json`.
+
+A real isolated Apache switched PHP 8.2.12 to 8.2.0 and back,
 rolled back an injected HTTP 500 and removed the kept version; its runtime was
-103.36 s. Cross-line and full-upgrade/restore combinations remain VM work.
+103.36 s. Independent process/TCP inspection confirmed it stopped and released
+port 63734. Cross-line installation, actual end-of-life download, installer/GUI
+acceptance and full-upgrade/restore combinations remain VM work.
 
 The staged 3.3.1 MSI/collector/checkpoint below remain the existing VM test.
 All five verified 3.3.1 release files and their hash record were separately
 preserved in `release archive/candidate-3.3.1-before-3.4.0`. Do not overwrite
 the VM kit or mark either version VM-qualified without its results. Nothing
 was installed on the host, pushed or published; `D:\xampp` was untouched.
+Continue the staged 3.3.1 full-upgrade run when its owner is ready, then qualify
+3.4.0's kept-version scenarios from the plan. Do not mark either candidate
+VM-qualified from the local checks above.
 
 ### Stop/resume point: 3.3.1 built and staged for VM qualification, 2026-12-01
 

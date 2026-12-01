@@ -2,8 +2,8 @@
 
 **Status:** 3.3.0 built and verified; Windows VM qualification pending.
 See [the change audit and hashes](PHP_SETTINGS_3_3_AUDIT.md).
-3.4 source is implemented; local qualification and its canonical release build
-are in progress. The 3.3.1 candidate remains staged for its separate full-upgrade
+3.4.0 is built and verified locally; see [its audit and artifact hashes](PHP_VERSIONS_3_4_AUDIT.md).
+Windows VM acceptance remains pending. The 3.3.1 candidate remains staged for its separate full-upgrade
 VM test. Decisions D1–D8 taken by the owner on
 2026-11-29 (§1). Written 2026-11-29 against 3.2.5 (branch
 `ui/desktop-shell`). It replaces the C2 and C3 sketches in
@@ -285,11 +285,11 @@ Sizes are agent time plus review, the same measure as the earlier plan, and they
 | S4 | Xdebug: page parser, pinning, install and remove, PHP update integration, CLI `php xdebug` | 3.3 | ~60 min |
 | S5 | Settings page, Servers entry point, smoke tests; docs (`GUI.md`, `OPERATOR.md`, `FEATURE_MATRIX.md`) | 3.3 | ~60 min |
 | S6 | Audit pass, fixes, version 3.3.0, canonical release build | 3.3 | ~60 min plus fixes |
-| S7 | Kept-version model and switch variant, journal `kept`, finalize Keep, remove; CLI `php versions` | 3.4 | ~75 min |
-| S8 | Install to `php-versions\`; full-upgrade, backup and restore-notes handling, both ways for D5 and D6 | 3.4 | ~90 min |
-| S8b | The three settings (D5, D6, D7): `AppSettings`, environment variables, status, the Settings page group, recording D5/D6 in the preview and backup; the end-of-life install path | 3.4 | ~45 min |
-| S9 | Versions page, Servers PHP row, smoke tests, docs | 3.4 | ~60 min |
-| S10 | Audit pass, fixes, version 3.4.0, canonical release build | 3.4 | ~60 min plus fixes |
+| S7 | Kept-version model and switch variant, journal `kept`, finalize Keep, remove; CLI `php versions` | 3.4 | Done locally |
+| S8 | Install to `php-versions\`; full-upgrade, backup and restore-notes handling, both ways for D5 and D6 | 3.4 | Implemented; full VM combinations pending |
+| S8b | The three settings (D5, D6, D7): `AppSettings`, environment variables, status, the Settings page group, recording D5/D6 in the preview and backup; the end-of-life install path | 3.4 | Implemented; actual end-of-life download pending VM qualification |
+| S9 | Versions page, Servers PHP row, smoke tests, docs | 3.4 | Done locally |
+| S10 | Audit pass, fixes, version 3.4.0, canonical release build | 3.4 | Built and verified; VM acceptance pending |
 
 The earlier sketch estimated 90 minutes for 3.3 and 120 for 3.4. That was before the journal and recovery, the shared ini editor, the PHP update integration and the full-upgrade handling, which this plan includes.
 
