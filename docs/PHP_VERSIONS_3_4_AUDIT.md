@@ -62,6 +62,11 @@ added. Canonical release build is the remaining local gate at this point.
   The test stopped its Apache afterward. Earlier attempts using archived
   fixtures were refused by the existing isolation guard because their configs
   contained stale paths; no isolation check was bypassed.
+- The first canonical gate stopped at the existing carry-review startup
+  test's fixed delay. The focused carry suite passed. Chromium was refreshed
+  as required, and that test now waits for the expected results title and
+  review summary instead of assuming startup finishes in 400 ms. Its
+  assertions and the complete release gate remain enabled.
 - Formatting, whitespace and third-party notices checks passed. No dependency
   changed; the two lock files carry the application version bump only.
 

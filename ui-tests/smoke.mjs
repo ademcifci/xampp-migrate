@@ -1791,7 +1791,7 @@ const carryItems = [
 async function testCarryDecisions(browser) {
   console.log("Automatic upgrade: choose what to bring over");
   const page = await openAutopilotPage(browser, { ...readyRun, elevated: true, carry: { items: carryItems, unsettled: 3, decide_open: 3, routine_groups_open: 0, carry_mailpit_messages: false } });
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => document.querySelector("#ap-title")?.textContent === "Test results" && document.querySelector("#ap-carry-summary")?.textContent.includes("3 items"));
   check("reopening a pending review shows test results", (await apTitle(page)) === "Test results");
   check("no upgrade was attempted before deciding", !(await mockState(page)).upgradeArgs);
   check("test results summarize the review", (await page.textContent("#ap-carry-summary")).includes("3 items"));
