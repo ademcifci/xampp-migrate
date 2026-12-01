@@ -957,6 +957,11 @@ enum MailpitReleaseCommands {
 
 #[derive(Subcommand)]
 enum PhpCommands {
+    /// List, install, switch or remove PHP versions kept inside this install
+    Versions {
+        #[command(subcommand)]
+        command: PhpVersionsCommands,
+    },
     /// Review or change PHP settings
     Settings {
         #[command(subcommand)]
@@ -1026,6 +1031,9 @@ enum PhpCommands {
     /// previous PHP (or a rolled-back new one). On a real install that also
     /// needs --approve and XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1.
     Finalize {
+        /// Move the previous PHP into php-versions instead of deleting it
+        #[arg(long, conflicts_with = "delete_old")]
+        keep_installed: bool,
         #[arg(long)]
         delete_old: bool,
         #[arg(long)]
@@ -1039,6 +1047,40 @@ enum PhpCommands {
     TestInstance {
         #[command(subcommand)]
         command: TestInstanceCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum PhpVersionsCommands {
+    List,
+    /// Install a pinned, prepared version without changing the active PHP
+    Install {
+        version: String,
+        /// Extra confirmation for a line that no longer gets security fixes
+        #[arg(long)]
+        confirm_end_of_life: bool,
+        #[arg(long)]
+        download_matching_xdebug: bool,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+    },
+    Switch {
+        version: String,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
+        #[arg(long)]
+        no_auto_rollback: bool,
+    },
+    Remove {
+        version: String,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: String,
     },
 }
 
@@ -3312,6 +3354,103 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             }
         },
         Commands::Php { command } => match command {
+            PhpCommands::Versions { command } => {
+                use xampp_toolbox::php_update::{kept, switch};
+                let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+                match command {
+                    PhpVersionsCommands::List => println!(
+                        "{}",
+                        serde_json::to_string_pretty(&kept::list(&root, &work_root)?)?
+                    ),
+                    PhpVersionsCommands::Install {
+                        version,
+                        approve,
+                        confirm_root,
+                        confirm_end_of_life,
+                        download_matching_xdebug,
+                    } => {
+                        anyhow::ensure!(approve, "installing kept PHP requires --approve");
+                        xampp_toolbox::php_update::release::pin_kept_php_release(
+                            &work_root,
+                            &version,
+                            confirm_end_of_life,
+                        )?;
+                        let prepared =
+                            xampp_toolbox::php_update::prepare::run_php_prepare_with_xdebug(
+                                xampp_toolbox::php_update::prepare::PrepareOptions {
+                                    xampp_root: Some(&root),
+                                    work_root: &work_root,
+                                    version: &version,
+                                    run_test_server: true,
+                                },
+                                download_matching_xdebug,
+                            )?;
+                        xampp_toolbox::php_update::prepare::write_php_prepare_report(
+                            &prepared, &work_root,
+                        )?;
+                        anyhow::ensure!(
+                            prepared.ready,
+                            "PHP preparation failed; see reports/php-prepare.json"
+                        );
+                        println!(
+                            "Installed {}",
+                            kept::install(
+                                &root,
+                                &work_root,
+                                &version,
+                                &confirm_root,
+                                production_writes_allowed(approve),
+                                confirm_end_of_life
+                            )?
+                            .display()
+                        );
+                    }
+                    PhpVersionsCommands::Switch {
+                        version,
+                        approve,
+                        confirm_root,
+                        no_auto_rollback,
+                    } => {
+                        anyhow::ensure!(approve, "switching kept PHP requires --approve");
+                        if let Some(ended) =
+                            xampp_toolbox::php_update::release::version_end_of_life_label(
+                                &version,
+                                &work_root,
+                                chrono::Local::now().date_naive(),
+                            )
+                        {
+                            eprintln!("Warning: PHP {version} gets no security fixes ({ended}).");
+                        }
+                        let report = switch::run_kept_php_switch(switch::SwitchOptions {
+                            xampp_root: Some(&root),
+                            work_root: &work_root,
+                            version: &version,
+                            auto_rollback: !no_auto_rollback,
+                            typed_root: &confirm_root,
+                            allow_production_writes: production_writes_allowed(approve),
+                        })?;
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                        if !matches!(report.outcome, switch::SwitchOutcome::Switched) {
+                            diagnostic_exit(2, "PHP switch did not complete; see php status");
+                        }
+                    }
+                    PhpVersionsCommands::Remove {
+                        version,
+                        approve,
+                        confirm_root,
+                    } => {
+                        anyhow::ensure!(approve, "removing kept PHP requires --approve");
+                        kept::remove(
+                            &root,
+                            &work_root,
+                            &version,
+                            &confirm_root,
+                            production_writes_allowed(approve),
+                        )?;
+                        println!("Removed kept PHP {version}");
+                    }
+                }
+            }
             PhpCommands::Settings { command } => {
                 use xampp_toolbox::php_update::{settings, settings_apply};
                 match command {
@@ -3674,21 +3813,23 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
             }
             PhpCommands::Finalize {
                 delete_old,
+                keep_installed,
                 confirm_root,
                 approve,
             } => {
                 let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
-                if delete_old {
+                if delete_old || keep_installed {
                     let typed = confirm_root.as_deref().ok_or_else(|| anyhow::anyhow!(
                         "deleting the previous PHP ends the rollback window; pass --confirm-root <folder>"
                     ))?;
                     xampp_toolbox::component_swap::confirm_typed_root(typed, &root)?;
                 }
-                let report = xampp_toolbox::php_update::switch::finalize(
+                let report = xampp_toolbox::php_update::switch::finalize_with_keep(
                     cli.xampp_root.as_deref(),
                     &work_root,
                     confirm_root.as_deref(),
                     delete_old,
+                    keep_installed,
                     production_writes_allowed(approve),
                 )?;
                 for d in &report.deleted {

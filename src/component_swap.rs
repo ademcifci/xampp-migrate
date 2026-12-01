@@ -67,9 +67,15 @@ pub fn recovery_root(root: Option<&Path>, work: &Path, component: Component) -> 
             "recovery journal belongs to a different XAMPP folder".into(),
         ));
     }
+    // Kept PHP switches retain both sides inside php-versions. load_journal
+    // validates those paths against the exact recorded version names.
+    let kept_php_copy = component == Component::Php
+        && crate::php_update::switch::load_journal(work)?
+            .is_some_and(|j| j.kept && (j.previous_dir.is_dir() || j.incoming_dir.is_dir()));
     if !root.join("apache").is_dir()
         || !root.join("htdocs").is_dir()
         || !(root.join(live).is_dir()
+            || kept_php_copy
             || copies.iter().any(|p| {
                 p.is_dir()
                     && p.parent().is_some_and(|parent| {

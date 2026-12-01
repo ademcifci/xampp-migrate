@@ -5,12 +5,12 @@ import { tryBeginOperation, endOperation, reportAppError } from "./operation-loc
 
 type Action = "start" | "stop" | "restart";
 type Row = { id: string; name: string; version: string | null; status: string; how: string; pids: number[]; ports: { port: number; holder: string | null }[]; can_start: boolean; can_stop: boolean; can_restart: boolean; needs_admin_start: boolean; needs_admin_stop: boolean; needs_admin_restart: boolean; stop_needs_password: boolean; reason: string | null };
-type Snapshot = { root: string; elevated: boolean; rows: Row[] };
+type Snapshot = { root: string; elevated: boolean; rows: Row[]; kept_php_versions?: number | null };
 type Outcome = { id: string; action: string; success: boolean; message: string };
 const $ = (id: string) => document.getElementById(id)!;
 const btn = (id: string) => $(id) as HTMLButtonElement;
 
-export function initServers(host: { openUpdate(id: string): void; openLogs(id?: string): void; openPhpSettings(): void }) {
+export function initServers(host: { openUpdate(id: string): void; openLogs(id?: string): void; openPhpSettings(): void; openPhpVersions(): void }) {
   let active = false, busy = false, pending = false, valid = false, generation = 0;
   let snapshot: Snapshot | null = null;
   let resultMessage = "";
@@ -40,6 +40,9 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
     if (row.id === "apache") {
       const settings = name("PHP settings", el("button", "secondary servers-update", "PHP settings"));
       settings.type = "button"; settings.addEventListener("click", () => host.openPhpSettings()); actions.append(settings);
+      const versions = name("PHP versions", el("button", "secondary servers-update", "PHP versions"));
+      versions.dataset.phpVersions = "true";
+      versions.type = "button"; versions.addEventListener("click", () => host.openPhpVersions()); actions.append(versions);
     }
     const act = el("td"); act.append(actions); main.append(act);
     const detail = el("tr", "servers-detail"), cell = el("td"), reason = el("p", "muted"), error = el("pre", "servers-error");
@@ -65,6 +68,8 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
     for (const [id, node] of nodes) if (!ids.has(id)) { node.section.remove(); nodes.delete(id); }
     for (const row of data.rows) {
       const node = nodes.get(row.id) ?? rowNode(row);
+      const phpVersions = node.section.querySelector<HTMLButtonElement>("[data-php-versions]");
+      if (phpVersions) phpVersions.textContent = data.kept_php_versions == null ? "PHP versions" : `PHP versions (${data.kept_php_versions} kept)`;
       const ports = row.ports.map(p => `${p.port}${p.holder ? ` (${p.holder})` : ""}`).join(", ") || "—";
       const status = node.cells.status.firstElementChild as HTMLElement;
       // Running is good, Stopped is neutral, anything else needs a look; the text stays the real cue.

@@ -19,6 +19,7 @@ export type CarryItem = {
     folder?: string | null;
 };
 export type CarryView = {
+    kept_php_note?: string | null;
     items: CarryItem[];
     unsettled: number;
     needs_rebuild?: boolean;
@@ -48,6 +49,7 @@ export function renderCarryPanel(host: HTMLElement, view: CarryView, options: {
     onDirty?: (dirty: boolean) => void;
 }) {
     host.replaceChildren();
+    if (view.kept_php_note) host.append(el("p", "result-line", view.kept_php_note));
     const choices: Record<string, CarryChoice> = {};
     const initial: Record<string, CarryChoice> = {};
     const accepted = new Set<string>();

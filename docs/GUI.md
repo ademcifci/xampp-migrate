@@ -1,5 +1,31 @@
 # XAMPP Toolbox — Tauri desktop app
 
+## Kept PHP versions (3.4)
+
+Open **Components → PHP → PHP versions**, or **PHP versions** on Servers.
+The page shows the active PHP, kept versions, their sizes, end-of-life status
+and Xdebug compatibility. Each kept version has its own settings.
+
+**Install another version** downloads and verifies an official PHP 8 x64
+thread-safe build, carries settings and extensions through normal preparation,
+and tests it under an isolated Apache. Installation leaves the active PHP in
+place. Use **Switch** when ready: type the XAMPP folder, confirm the restart,
+then review the result in PHP. A failed site check restores the original PHP
+and returns the target to its kept folder. Finalize a successful switch before
+switching again; both versions remain installed.
+
+After a normal PHP update, cleanup offers **Keep the old PHP installed for
+switching later**. This moves it into `php-versions` and closes the update.
+**Remove** on the Versions page deletes only the selected kept folder, after
+confirmation. Open changes block version management.
+
+Settings has three PHP versions switches, all initially off: carry kept
+versions through a full upgrade, include them in backups, and allow installing
+PHP 8 lines that no longer get security fixes. An end-of-life installation
+needs an additional warning confirmation. Switching to an already kept
+end-of-life version also warns. Changing the carry setting requires rebuilding
+and reviewing the full-upgrade preview.
+
 ## PHP settings and Xdebug (3.3)
 
 Open **Components → PHP → PHP settings**, or **PHP settings** on the Servers

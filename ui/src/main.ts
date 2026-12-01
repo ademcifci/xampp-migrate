@@ -30,6 +30,7 @@ function allowsEditMenu(target: EventTarget | null): boolean {
   return !(field instanceof HTMLElement && field.getAttribute("contenteditable") === "false");
 }
 import { initPhpSettings } from "./php-settings";
+import { initPhpVersions } from "./php-versions";
 import { initPhpUpdate, type PhpUpdateStatus } from "./php-update";
 import { initPhpMyAdminUpdate } from "./phpmyadmin-update";
 import { initMariaDbUpdate } from "./mariadb-update";
@@ -63,6 +64,9 @@ type AppSettings = {
   full_snapshot_inventory: boolean;
   quick_htdocs_promote_check: boolean;
   keep_old_dashboard: boolean;
+  carry_kept_php_versions: boolean;
+  backup_kept_php_versions: boolean;
+  allow_end_of_life_php_installs: boolean;
   allow_remote_health_urls: boolean;
   allow_production_cutover: boolean;
   allow_production_readonly_access: boolean;
@@ -83,6 +87,9 @@ type OperatorSettingsStatus = {
   full_snapshot_inventory: OperatorBoolSettingStatus;
   quick_htdocs_promote_check: OperatorBoolSettingStatus;
   keep_old_dashboard: OperatorBoolSettingStatus;
+  carry_kept_php_versions: OperatorBoolSettingStatus;
+  backup_kept_php_versions: OperatorBoolSettingStatus;
+  allow_end_of_life_php_installs: OperatorBoolSettingStatus;
   allow_remote_health_urls: OperatorBoolSettingStatus;
 };
 
@@ -684,6 +691,9 @@ function readForm(): AppSettings {
     quick_htdocs_promote_check: (document.getElementById("quick-htdocs-promote-check") as HTMLInputElement)
       .checked,
     keep_old_dashboard: (document.getElementById("keep-old-dashboard") as HTMLInputElement).checked,
+    carry_kept_php_versions: (document.getElementById("carry-kept-php-versions") as HTMLInputElement).checked,
+    backup_kept_php_versions: (document.getElementById("backup-kept-php-versions") as HTMLInputElement).checked,
+    allow_end_of_life_php_installs: (document.getElementById("allow-end-of-life-php-installs") as HTMLInputElement).checked,
     allow_remote_health_urls: (document.getElementById("allow-remote-health-urls") as HTMLInputElement)
       .checked,
     allow_production_cutover: (document.getElementById("allow-production-cutover") as HTMLInputElement)
@@ -801,6 +811,9 @@ function writeForm(s: AppSettings) {
     s.quick_htdocs_promote_check ?? false;
   (document.getElementById("keep-old-dashboard") as HTMLInputElement).checked =
     s.keep_old_dashboard ?? false;
+  (document.getElementById("carry-kept-php-versions") as HTMLInputElement).checked = s.carry_kept_php_versions ?? false;
+  (document.getElementById("backup-kept-php-versions") as HTMLInputElement).checked = s.backup_kept_php_versions ?? false;
+  (document.getElementById("allow-end-of-life-php-installs") as HTMLInputElement).checked = s.allow_end_of_life_php_installs ?? false;
   (document.getElementById("allow-remote-health-urls") as HTMLInputElement).checked =
     s.allow_remote_health_urls ?? false;
   (document.getElementById("allow-production-cutover") as HTMLInputElement).checked =
@@ -856,6 +869,10 @@ function setHintText(ids: string[], text: string) {
 async function updateOperatorSettingsEffectiveHints() {
   try {
     const status = await invoke<OperatorSettingsStatus>("get_operator_settings_status");
+    for (const [field, id] of [["carry_kept_php_versions", "carry-kept-php-versions"], ["backup_kept_php_versions", "backup-kept-php-versions"], ["allow_end_of_life_php_installs", "allow-end-of-life-php-installs"]] as const) {
+      const value = status[field];
+      setHintText([`settings-${id}-effective-hint`], value ? `Effective for this session: ${value.enabled ? "on" : "off"}.${envOverrideNote(value.from_env, "PHP versions")}` : "");
+    }
     const envParts: string[] = [];
     if (status.htdocs.depth_from_env) envParts.push("depth");
     if (status.htdocs.max_files_from_env) envParts.push("max files");
@@ -1248,7 +1265,7 @@ async function renderWizardCarry(session: WizardSession | null) {
   } catch {
     view = null;
   }
-  if (!view || !Array.isArray(view.items) || (!view.items.length && view.carry_mailpit_messages == null && !view.needs_rebuild && !view.needs_restart)) {
+  if (!view || !Array.isArray(view.items) || (!view.items.length && !view.kept_php_note && view.carry_mailpit_messages == null && !view.needs_rebuild && !view.needs_restart)) {
     box.hidden = true;
     return;
   }
@@ -1625,9 +1642,10 @@ function initGuideNav() {
   });
 }
 
-type Mode = "php-settings" | "logs" | "servers" | "choose" | "parts" | ExtraComponentId | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
+type Mode = "php-versions" | "php-settings" | "logs" | "servers" | "choose" | "parts" | ExtraComponentId | "mariadb" | "phpmyadmin" | "auto" | "advanced" | "php" | "https" | "sites" | "recovery" | "settings" | "wizardSteps";
 
 const MODE_ROOTS: Record<Mode, { app: string; main: string }> = {
+  "php-versions": { app: "php-versions-app", main: "php-versions-main" },
   "php-settings": { app: "php-settings-app", main: "php-settings-main" },
   logs: { app: "logs-app", main: "logs-main" },
   servers: { app: "servers-app", main: "servers-main" },
@@ -1700,6 +1718,7 @@ function showMode(mode: Mode, moveFocus = true) {
 }
 
 const servers = initServers({
+  openPhpVersions,
   openPhpSettings,
   openLogs(id) { showMode("logs"); logs.enter(id); },
   openUpdate(id) {
@@ -1730,6 +1749,13 @@ const autopilot = initAutopilot({
 });
 
 const phpSettings = initPhpSettings({ back: openPhpUpdate });
+const phpVersions = initPhpVersions({ back: openPhpUpdate });
+function openPhpVersions() {
+  if (operationInProgress()) { reportAppError("Wait for the current operation to finish before changing tasks."); return; }
+  showMode("php-versions", false);
+  void phpVersions.enter();
+}
+$("php-open-versions").addEventListener("click", openPhpVersions);
 function openPhpSettings() {
   if (operationInProgress()) { reportAppError("Wait for the current operation to finish before changing tasks."); return; }
   showMode("php-settings", false);
@@ -2000,6 +2026,9 @@ const SETTINGS_SCREEN_FIELD_PAIRS: [string, string, "value" | "checked"][] = [
   ["full-snapshot-inventory", "settings-full-snapshot-inventory", "checked"],
   ["quick-htdocs-promote-check", "settings-quick-htdocs-promote-check", "checked"],
   ["keep-old-dashboard", "settings-keep-old-dashboard", "checked"],
+  ["carry-kept-php-versions", "settings-carry-kept-php-versions", "checked"],
+  ["backup-kept-php-versions", "settings-backup-kept-php-versions", "checked"],
+  ["allow-end-of-life-php-installs", "settings-allow-end-of-life-php-installs", "checked"],
   ["allow-remote-health-urls", "settings-allow-remote-health-urls", "checked"],
   ["allow-production-readonly", "settings-allow-production-readonly", "checked"],
   ["allow-production-cutover", "settings-allow-production-cutover", "checked"],
@@ -2687,6 +2716,7 @@ listen<string>("job-progress", (e) => {
   onJumpJobProgress(e.payload);
   autopilot.onProgress(e.payload);
   phpUpdate.onProgress(e.payload);
+  phpVersions.onProgress(e.payload);
   for (const page of Object.values(extraComponents)) page.onProgress(e.payload);
   servers.onProgress(e.payload);
   phpMyAdminUpdate.onProgress(e.payload);

@@ -313,13 +313,38 @@ pub fn fetch_verified_release(work_root: &Path, requested: &str) -> Result<PhpRe
 }
 
 pub fn pin_php_release(work_root: &Path, requested: &str, approve: bool) -> Result<PhpPinReport> {
+    pin_release(work_root, requested, approve, false)
+}
+
+pub fn pin_kept_php_release(
+    work_root: &Path,
+    requested: &str,
+    confirm_end_of_life: bool,
+) -> Result<PhpPinReport> {
+    pin_release(
+        work_root,
+        requested,
+        true,
+        super::kept::end_of_life_installs_requested() && confirm_end_of_life,
+    )
+}
+
+fn pin_release(
+    work_root: &Path,
+    requested: &str,
+    approve: bool,
+    allow_end_of_life: bool,
+) -> Result<PhpPinReport> {
     let _operation = crate::work_root_guard::assert_independent_work_root_access(
         work_root,
         "pin a PHP release",
     )?;
     let available = fetch_available_builds()?;
     let build = select_build(&available, requested)?.clone();
-    refuse_unsupported_line(&build, work_root, chrono::Local::now().date_naive())?;
+    super::kept::parse_version(&build.version)?;
+    if !allow_end_of_life {
+        refuse_unsupported_line(&build, work_root, chrono::Local::now().date_naive())?;
+    }
     let sums = parse_sha256sum(&http_get_text(SHA256SUM_URL)?);
     check_published_hashes_agree(&build, &sums)?;
 

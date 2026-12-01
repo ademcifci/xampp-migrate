@@ -405,6 +405,7 @@ pub fn run_php_prepare_with_xdebug(
         .iter()
         .any(|f| f.level == FindingLevel::Blocker);
     let marker = PreparedMarker {
+        test_server_passed: report.test_server.as_ref().is_some_and(|test| test.ok),
         version: release.version.clone(),
         xampp_root: root.clone(),
         from_version: report.current_version.clone().unwrap_or_default(),
@@ -431,6 +432,8 @@ pub fn run_php_prepare_with_xdebug(
 /// it (never inside it: the folder becomes the install's `php` folder).
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct PreparedMarker {
+    #[serde(default)]
+    pub test_server_passed: bool,
     pub version: String,
     /// The install it was prepared for.
     pub xampp_root: PathBuf,
@@ -1604,7 +1607,11 @@ pub(crate) fn test_httpd_conf(
     conf
 }
 
-fn apache_config_test(httpd: &Path, env: &inventory::ProbeEnv, conf: &Path) -> CommandOutcome {
+pub(crate) fn apache_config_test(
+    httpd: &Path,
+    env: &inventory::ProbeEnv,
+    conf: &Path,
+) -> CommandOutcome {
     let test_dir = env.cwd;
     apache_config_output(
         crate::platform::command(httpd)

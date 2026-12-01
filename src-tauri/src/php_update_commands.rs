@@ -92,6 +92,7 @@ pub struct PhpVersionChoice {
 
 #[derive(Serialize)]
 pub struct PhpVersionChoices {
+    pub allow_end_of_life_installs: bool,
     /// Newest first.
     pub choices: Vec<PhpVersionChoice>,
     /// Set when the online list couldn't be read; the pinned builds are
@@ -144,6 +145,8 @@ pub async fn php_list_versions(
         }
         choices.sort_by_key(|c| std::cmp::Reverse(PhpVersion::parse(&c.version)));
         PhpVersionChoices {
+            allow_end_of_life_installs:
+                xampp_toolbox::php_update::kept::end_of_life_installs_requested(),
             choices,
             online_error,
         }
@@ -261,13 +264,15 @@ pub async fn php_finalize(
     state: State<'_, AppState>,
     delete_old: bool,
     typed_path: Option<String>,
+    keep_installed: Option<bool>,
 ) -> Result<FinalizeReport, String> {
     let work_root = state.work_root();
     let root = match switch::load_journal(&work_root).map_err(map_err)? {
         Some(j) => j.xampp_root,
         None => return Err("there's no PHP update to finalize".into()),
     };
-    let allowed = delete_old
+    let keep_installed = keep_installed.unwrap_or(false);
+    let allowed = (delete_old || keep_installed)
         && component_allow_production_writes(
             &state,
             &work_root,
@@ -276,12 +281,114 @@ pub async fn php_finalize(
         )?;
     let typed = typed_path;
     run_job(app, &state, move || {
-        switch::finalize(
+        switch::finalize_with_keep(
             Some(&root),
             &work_root,
             typed.as_deref(),
             delete_old,
+            keep_installed,
             allowed,
+        )
+        .map_err(map_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn php_versions_list(
+    state: State<'_, AppState>,
+) -> Result<xampp_toolbox::php_update::kept::Versions, String> {
+    let root = explicit_xampp_root_setting(&state)?;
+    let work = state.work_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        xampp_toolbox::php_update::kept::list(&root, &work).map_err(map_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn php_kept_switch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    typed_path: String,
+) -> Result<SwitchReport, String> {
+    let work = state.work_root();
+    let root = explicit_xampp_root_setting(&state)?;
+    let allow = component_allow_production_writes(&state, &work, &typed_path, &root)?;
+    run_job(app, &state, move || {
+        switch::run_kept_php_switch(SwitchOptions {
+            xampp_root: Some(&root),
+            work_root: &work,
+            version: &version,
+            auto_rollback: true,
+            typed_root: &typed_path,
+            allow_production_writes: allow,
+        })
+        .map_err(map_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn php_kept_remove(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    typed_path: String,
+) -> Result<(), String> {
+    let work = state.work_root();
+    let root = explicit_xampp_root_setting(&state)?;
+    let allow = component_allow_production_writes(&state, &work, &typed_path, &root)?;
+    run_job(app, &state, move || {
+        xampp_toolbox::php_update::kept::remove(&root, &work, &version, &typed_path, allow)
+            .map_err(map_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn php_kept_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    typed_path: String,
+    download_matching_xdebug: bool,
+    confirm_end_of_life: bool,
+) -> Result<PathBuf, String> {
+    let work = state.work_root();
+    let root = explicit_xampp_root_setting(&state)?;
+    let allow = component_allow_production_writes(&state, &work, &typed_path, &root)?;
+    run_job(app, &state, move || {
+        release::pin_kept_php_release(&work, &version, confirm_end_of_life).map_err(map_err)?;
+        let report = run_php_prepare_with_xdebug(
+            PrepareOptions {
+                xampp_root: Some(&root),
+                work_root: &work,
+                version: &version,
+                run_test_server: true,
+            },
+            download_matching_xdebug,
+        )
+        .map_err(map_err)?;
+        let _ = write_php_prepare_report(&report, &work);
+        if !report.ready {
+            return Err(report
+                .findings
+                .iter()
+                .filter(|f| f.level == xampp_toolbox::php_update::inventory::FindingLevel::Blocker)
+                .map(|f| f.message.clone())
+                .collect::<Vec<_>>()
+                .join("\n"));
+        }
+        xampp_toolbox::php_update::kept::install(
+            &root,
+            &work,
+            &version,
+            &typed_path,
+            allow,
+            confirm_end_of_life,
         )
         .map_err(map_err)
     })

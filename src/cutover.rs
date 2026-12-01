@@ -159,6 +159,16 @@ pub fn run_gates(opts: &CutoverOptions) -> Result<CutoverGatesReport> {
 pub fn run_gates_scoped(opts: &CutoverOptions, scope: GateScope) -> Result<CutoverGatesReport> {
     let mut checks = Vec::new();
     let staged = staged_xampp_root(&opts.work_root, &opts.staged_version);
+    match crate::php_update::kept::preflight(&opts.production_root, &opts.work_root, &staged) {
+        Ok(Some(note)) => push(&mut checks, "Kept PHP versions", CheckStatus::Review, note),
+        Ok(None) => {}
+        Err(e) => push(
+            &mut checks,
+            "Kept PHP versions",
+            CheckStatus::Blocker,
+            e.to_string(),
+        ),
+    }
 
     if let Some(message) =
         crate::phpmyadmin_update::inventory::downgrade_warning(&opts.production_root, &staged)

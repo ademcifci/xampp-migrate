@@ -45,6 +45,7 @@ type SwitchStep =
   | "rolled_back";
 
 type SwitchJournal = {
+  kept?: boolean;
   xampp_root: string;
   test_instance: boolean;
   from_version: string;
@@ -1009,11 +1010,13 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     if (canFinalize) {
       const oldDir = j.step === "switched" ? j.previous_dir : j.failed_dir;
       $("php-finalize-text").textContent =
-        j.step === "switched"
+        j.kept ? "Finalize to close this switch. Both versions remain installed; you can switch again from PHP versions." : j.step === "switched"
           ? `Finalize once you're happy with PHP ${j.to_version}. After that, the app can't switch back.`
           : "Finalize to close this update. You can then prepare and switch again.";
       field("php-delete-old").checked = false;
-      field("php-delete-old").disabled = !oldDir;
+      field("php-delete-old").disabled = !oldDir || !!j.kept;
+      field("php-keep-installed").checked = false;
+      $("php-keep-installed-row").hidden = j.step !== "switched" || !!j.kept;
       $("php-delete-old-path").textContent = oldDir ?? "";
       $("php-finalize-path-expected").textContent = j.xampp_root;
       field("php-finalize-path").value = "";
@@ -1057,14 +1060,15 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   async function finalize() {
     clearErrors();
     const deleteOld = field("php-delete-old").checked;
+    const keepInstalled = field("php-keep-installed").checked;
     const j = status?.journal;
-    if (deleteOld) {
+    if (deleteOld || keepInstalled) {
       if (!j || !checkTypedPath("php-finalize-path", j.xampp_root)) {
         $("php-finalize-path-row").hidden = false;
         field("php-finalize-path").focus();
         return;
       }
-      const ok = await ask(
+      const ok = !deleteOld || await ask(
         `Delete ${$("php-delete-old-path").textContent}? This can't be undone.`,
         { title: "Delete the old PHP folder?", kind: "warning", okLabel: "Delete and finalize", cancelLabel: "Cancel" },
       );
@@ -1072,10 +1076,10 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     }
     if (!setBusy(true, "Finalizing…", false)) return;
     let result: FinalizeReport;
-    const typedPath = deleteOld ? field("php-finalize-path").value : undefined;
-    if (deleteOld) field("php-finalize-path").value = "";
+    const typedPath = deleteOld || keepInstalled ? field("php-finalize-path").value : undefined;
+    if (deleteOld || keepInstalled) field("php-finalize-path").value = "";
     try {
-      result = await invoke<FinalizeReport>("php_finalize", { deleteOld, typedPath });
+      result = await invoke<FinalizeReport>("php_finalize", { deleteOld, keepInstalled, typedPath });
     } catch (e) {
       setBusy(false);
       showError(`Couldn't finalize: ${String(e)}`);
@@ -1086,7 +1090,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     $("php-finalize-section").hidden = true;
     const parts = ["Finalized."];
     if (result.deleted.length) parts.push(`Deleted ${result.deleted.join(", ")}.`);
-    if (result.kept.length) parts.push(`Kept ${result.kept.join(", ")}; you can delete it yourself.`);
+    if (result.kept.length) parts.push(`Kept ${result.kept.join(", ")}.`);
     parts.push(`The record of this update is in ${result.journal_archived_to}.`);
     $("php-finalized").textContent = parts.join(" ");
     $("php-finalized").hidden = false;
@@ -1131,11 +1135,16 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   button("php-rollback-go").addEventListener("click", guard(rollBack));
   button("php-finalize").addEventListener("click", guard(finalize));
   field("php-delete-old").addEventListener("change", () => {
+    if (field("php-delete-old").checked) field("php-keep-installed").checked = false;
     const show = field("php-delete-old").checked && status?.journal;
     $("php-finalize-path-row").hidden = !show;
     if (show && status?.journal) {
       $("php-finalize-path-expected").textContent = status.journal.xampp_root;
     }
+  });
+  field("php-keep-installed").addEventListener("change", () => {
+    if (field("php-keep-installed").checked) field("php-delete-old").checked = false;
+    $("php-finalize-path-row").hidden = !field("php-keep-installed").checked && !field("php-delete-old").checked;
   });
   button("php-finish-check").addEventListener("click", () => {
     showPage("check");

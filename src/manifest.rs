@@ -269,6 +269,12 @@ impl BackupManifest {
                 .push("Not in this backup. Recreate any accounts your sites use by hand.".into()),
         }
         lines.extend([String::new(), "3. Files".into(), "--------".into()]);
+        lines.extend(
+            self.notes
+                .iter()
+                .filter(|note| note.starts_with("Kept PHP versions:"))
+                .cloned(),
+        );
         if let Some(copy) = &self.file_copy {
             lines.extend([
                 "The files folder is a copy of your XAMPP folder, without mysql\\data. Copy back"

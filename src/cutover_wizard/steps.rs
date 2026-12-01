@@ -625,6 +625,11 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
     carried_over.extend(carry.carried.iter().map(|id| format!("chosen: {id}")));
     let profile = load_profile(&session.work_root)?;
     let overlay = apply_htdocs_overlay(&session.work_root, &session.production_root, &preview)?;
+    let kept_php_note = crate::php_update::kept::carry_into_preview(
+        &session.production_root,
+        &session.work_root,
+        &preview,
+    )?;
     let overlay_log = overlay.log;
     let dashboard = overlay.dashboard;
     ensure_production_configs(&preview, &session.work_root)?;
@@ -711,12 +716,13 @@ fn run_assembly_preview(session: &CutoverWizardSession) -> Result<StepRunReport>
         step: WizardStepId::AssemblyPreview,
         skipped: false,
         summary: format!(
-            "Copied staged tree to preview at {} (not production). Config differences: {}. Review {} before continuing.{}{}",
+            "Copied staged tree to preview at {} (not production). Config differences: {}. Review {} before continuing.{}{} {}",
             preview.display(),
             differences.summary(),
             differences_path.display(),
             htdocs_note,
-            dashboard_note
+            dashboard_note,
+            kept_php_note
         ),
         dry_run: false,
         report_path: Some(manifest_path),
@@ -779,6 +785,11 @@ fn preview_fingerprint_path(session: &CutoverWizardSession) -> PathBuf {
 /// silently replaced by the promote. A preview without a record (older
 /// session) must be rebuilt.
 pub(crate) fn ensure_production_matches_preview(session: &CutoverWizardSession) -> Result<()> {
+    let preview = session
+        .work_root
+        .join("cutover-wizard/promotion-preview")
+        .join(&session.staged_version);
+    crate::php_update::kept::verify_carry(&session.production_root, &session.work_root, &preview)?;
     let path = preview_fingerprint_path(session);
     let raw = std::fs::read(&path).map_err(|_| {
         MigrateError::GateBlocked(

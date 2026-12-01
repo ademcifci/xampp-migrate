@@ -2,7 +2,9 @@
 
 **Status:** 3.3.0 built and verified; Windows VM qualification pending.
 See [the change audit and hashes](PHP_SETTINGS_3_3_AUDIT.md).
-3.4 is not started. Decisions D1–D8 taken by the owner on
+3.4 source is implemented; local qualification and its canonical release build
+are in progress. The 3.3.1 candidate remains staged for its separate full-upgrade
+VM test. Decisions D1–D8 taken by the owner on
 2026-11-29 (§1). Written 2026-11-29 against 3.2.5 (branch
 `ui/desktop-shell`). It replaces the C2 and C3 sketches in
 [SERVERS_AND_MAILPIT_PLAN.md §4](SERVERS_AND_MAILPIT_PLAN.md#4-part-c-features-that-live-on-the-servers-screen-32-and-later).

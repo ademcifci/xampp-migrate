@@ -33,6 +33,7 @@ pub struct BackupOptions {
 /// Discovery result plus the locks that keep production and the work folder
 /// to this backup until the session is dropped.
 struct BackupSession {
+    include_kept_php_versions: bool,
     install: crate::discover::XamppInstall,
     _production: crate::safety_io::OperationGuard,
     _work: crate::safety_io::OperationGuard,
@@ -70,6 +71,7 @@ fn begin_backup_session(opts: &BackupOptions) -> std::io::Result<BackupSession> 
         }
     }
     Ok(BackupSession {
+        include_kept_php_versions: crate::php_update::kept::backup_requested(),
         install,
         _production: production,
         _work: work,
@@ -140,14 +142,20 @@ fn backup_databases_in(
     let (records, server_datadir) = export_databases(backup_dir, &session.install, opts)?;
     // A manifest that exists but can't be read would drop the file-copy
     // record, and verify would then skip every file check.
-    let existing_file_copy = if BackupManifest::path_in(backup_dir).exists() {
-        BackupManifest::load(backup_dir)
-            .map_err(std::io::Error::other)?
-            .file_copy
+    let existing_manifest = if BackupManifest::path_in(backup_dir).exists() {
+        Some(BackupManifest::load(backup_dir).map_err(std::io::Error::other)?)
     } else {
         None
     };
+    let existing_file_copy = existing_manifest.as_ref().and_then(|m| m.file_copy.clone());
     let mut manifest = build_manifest(session.install.clone(), opts, records, existing_file_copy);
+    if let Some(old) = existing_manifest {
+        manifest.notes.extend(
+            old.notes
+                .into_iter()
+                .filter(|n| n.starts_with("Kept PHP versions:")),
+        );
+    }
     if let Some(dir) = server_datadir {
         manifest.notes.push(format!(
             "The SQL exports were taken from the database server that reported serving the data folder {dir} \
@@ -188,8 +196,16 @@ fn backup_files_in(
         &session.install.root,
         &opts.work_root,
         opts.include_mailpit_messages,
+        session.include_kept_php_versions,
     )?;
     manifest.file_copy = Some(file_copy);
+    manifest
+        .notes
+        .retain(|n| !n.starts_with("Kept PHP versions:"));
+    manifest.notes.push(crate::php_update::kept::backup_note(
+        &session.install.root,
+        session.include_kept_php_versions,
+    )?);
     crate::jobs::report_progress("Building backup file inventory (hashing copied files)…");
     crate::file_inventory::FileInventory::capture(&backup_dir.join("files"))?
         .save(&backup_dir.join("file-inventory.json"))?;
@@ -212,7 +228,15 @@ fn backup_bytes_needed(root: &Path, skip_file_copy: bool) -> std::io::Result<u64
     let files = if skip_file_copy {
         0
     } else {
-        crate::disk::checked_dir_size(root)?.saturating_sub(data_size)
+        let kept = root.join(crate::php_update::kept::DIRECTORY);
+        let excluded_kept = if !crate::php_update::kept::backup_requested() && kept.exists() {
+            crate::disk::checked_dir_size(&kept)?
+        } else {
+            0
+        };
+        crate::disk::checked_dir_size(root)?
+            .saturating_sub(data_size)
+            .saturating_sub(excluded_kept)
     };
     Ok(files + data_size + BACKUP_MARGIN)
 }
@@ -636,7 +660,14 @@ fn copy_xampp_files(
     xampp_root: &Path,
     work_root: &Path,
     include_mailpit_messages: bool,
+    include_kept_php_versions: bool,
 ) -> std::io::Result<FileCopySummary> {
+    let kept_source = xampp_root.join(crate::php_update::kept::DIRECTORY);
+    let kept_inventory = if include_kept_php_versions && kept_source.exists() {
+        Some(crate::file_inventory::FileInventory::capture(&kept_source)?)
+    } else {
+        None
+    };
     // robocopy /XJ skips junctions without counting them as failed, so a
     // junction deeper than its own short scan would leave its contents out
     // of a backup reported complete. Same check as the full upgrade's.
@@ -662,10 +693,14 @@ fn copy_xampp_files(
         &log_path,
         Some(work_root),
         include_mailpit_messages,
+        include_kept_php_versions,
     )
     .map_err(|e| std::io::Error::other(e.to_string()))?;
     crate::jobs::require_robocopy_integrity(&copy, "backup file copy")
         .map_err(|e| std::io::Error::other(e.to_string()))?;
+    if let Some(inventory) = kept_inventory {
+        inventory.verify(&files_dest.join(crate::php_update::kept::DIRECTORY))?;
+    }
     // robocopy /XJ left these out; their folders were copied at the real
     // path. Recorded so the restore guide can say how to make them again.
     let (htdocs_links, _) = crate::htdocs_links::scan(&xampp_root.join("htdocs"))

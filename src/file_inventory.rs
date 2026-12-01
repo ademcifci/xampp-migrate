@@ -766,6 +766,9 @@ pub struct HtdocsReconcileLimitsStatus {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct OperatorSettingsStatus {
+    pub carry_kept_php_versions: OperatorBoolSettingStatus,
+    pub backup_kept_php_versions: OperatorBoolSettingStatus,
+    pub allow_end_of_life_php_installs: OperatorBoolSettingStatus,
     pub htdocs: HtdocsReconcileLimitsStatus,
     pub full_snapshot_inventory: OperatorBoolSettingStatus,
     pub quick_htdocs_promote_check: OperatorBoolSettingStatus,
@@ -774,7 +777,11 @@ pub struct OperatorSettingsStatus {
 }
 
 pub fn operator_settings_status() -> OperatorSettingsStatus {
+    let [carry, backup, end_of_life] = crate::php_update::kept::settings_status();
     OperatorSettingsStatus {
+        carry_kept_php_versions: carry,
+        backup_kept_php_versions: backup,
+        allow_end_of_life_php_installs: end_of_life,
         htdocs: htdocs_reconcile_limits_status(),
         full_snapshot_inventory: full_snapshot_inventory_status(),
         quick_htdocs_promote_check: quick_htdocs_promote_check_status(),

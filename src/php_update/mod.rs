@@ -9,6 +9,7 @@
 pub mod extension_repair;
 pub mod extensions;
 pub mod inventory;
+pub mod kept;
 mod phpmyadmin_compat;
 pub(crate) mod preload;
 pub mod prepare;

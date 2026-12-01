@@ -19,6 +19,11 @@ fn default_htdocs_reconcile_max_files() -> usize {
 }
 
 pub fn sync_operator_settings_from_settings(settings: &AppSettings) {
+    xampp_toolbox::php_update::kept::set_settings_override(
+        settings.carry_kept_php_versions,
+        settings.backup_kept_php_versions,
+        settings.allow_end_of_life_php_installs,
+    );
     xampp_toolbox::file_inventory::set_htdocs_reconcile_settings_override(
         settings.htdocs_reconcile_depth,
         settings.htdocs_reconcile_max_files,
@@ -39,6 +44,12 @@ pub fn sync_operator_settings_from_settings(settings: &AppSettings) {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default)]
+    pub carry_kept_php_versions: bool,
+    #[serde(default)]
+    pub backup_kept_php_versions: bool,
+    #[serde(default)]
+    pub allow_end_of_life_php_installs: bool,
     pub work_root: String,
     pub xampp_root: Option<String>,
     pub staged_version: String,
@@ -123,6 +134,9 @@ impl Default for AppSettings {
             full_snapshot_inventory: false,
             quick_htdocs_promote_check: false,
             keep_old_dashboard: false,
+            carry_kept_php_versions: false,
+            backup_kept_php_versions: false,
+            allow_end_of_life_php_installs: false,
             allow_remote_health_urls: false,
             allow_production_cutover: false,
             allow_production_readonly_access: false,

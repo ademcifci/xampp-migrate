@@ -347,6 +347,10 @@ fn select_dll(php: &Path, dlls: &[PathBuf], active: &[String]) -> Option<PathBuf
 }
 pub fn status(root: &Path, _work: &Path) -> Result<XdebugStatus> {
     let php = root.join("php");
+    status_for_php(&php, None)
+}
+
+pub(crate) fn status_for_php(php: &Path, future_active: Option<&Path>) -> Result<XdebugStatus> {
     let ext = php.join("ext");
     let mut dlls = Vec::new();
     if ext.is_dir() {
@@ -360,6 +364,20 @@ pub fn status(root: &Path, _work: &Path) -> Result<XdebugStatus> {
     }
     dlls.sort();
     let ini = crate::error::read_text_file(&php.join("php.ini"))?.0;
+    let ini = if let Some(active) = future_active {
+        let forms = super::prepare::dir_reference_forms(active);
+        ini.split_inclusive('\n')
+            .map(|line| {
+                super::prepare::rewrite_dir_references(
+                    line,
+                    &forms,
+                    &php.to_string_lossy().replace('\\', "/"),
+                )
+            })
+            .collect::<String>()
+    } else {
+        ini
+    };
     let zend_lines = ini
         .lines()
         .filter(|line| {
@@ -377,15 +395,15 @@ pub fn status(root: &Path, _work: &Path) -> Result<XdebugStatus> {
         })
         .collect();
     let enabled = !active.is_empty();
-    let selected = select_dll(&php, &dlls, &active);
-    let build_result = build(&php);
+    let selected = select_dll(php, &dlls, &active);
+    let build_result = build(php);
     let build = build_result.as_ref().ok().cloned();
     let mut version = None;
     let mut reason = build_result.err().map(|e| e.to_string());
     if let Some(selected) = selected.filter(|_| reason.is_none()) {
         let dll = selected.to_string_lossy();
         match probe(
-            &php,
+            php,
             &[
                 "-n",
                 "-d",

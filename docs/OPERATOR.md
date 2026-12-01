@@ -2,6 +2,48 @@
 
 Short reference for running upgrades safely. For the full automatic flow see [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md) and [GUI.md](GUI.md).
 
+## Kept PHP versions (3.4)
+
+The active version remains `<xampp>/php`; kept PHP 8 x64 thread-safe builds
+live under `<xampp>/php-versions/<version>`. Switching exchanges these folders
+using the existing PHP recovery journal, Apache restart, site checks and
+automatic rollback. Each version retains its own `php.ini` and extensions.
+Kept switches need the same administrator and production-write authorization
+as normal PHP switches. Nothing downloads when switching a kept version.
+
+With the usual global `--xampp-root` and `--work-root` options:
+
+```text
+php versions list
+php versions install <version> --approve --confirm-root <xampp>
+php versions switch <version> --approve --confirm-root <xampp>
+php finalize
+php versions remove <version> --approve --confirm-root <xampp>
+php finalize --keep-installed --approve --confirm-root <xampp>
+```
+
+Install pins the official build, runs full preparation and the test web server,
+then verifies the copy before installing it. `--download-matching-xdebug`
+explicitly permits a matching Xdebug download. Remove refuses open component
+or full-upgrade journals and cannot select the active `php` directory.
+`--keep-installed` applies to the previous PHP after a normal successful
+update; it cannot be combined with `--delete-old`. Finalizing a kept switch
+preserves both versions. Use `php rollback` for an interrupted switch.
+
+Three Settings values have CLI environment equivalents, all off by default:
+
+| Environment variable | Effect when enabled |
+| --- | --- |
+| `XAMPP_TOOLBOX_CARRY_KEPT_PHP_VERSIONS` | Validate each kept build against the new Apache and carry its files through full-upgrade assembly. A changed value or changed carried files requires rebuilding the preview. |
+| `XAMPP_TOOLBOX_BACKUP_KEPT_PHP_VERSIONS` | Include kept versions in the file backup and its SHA-256 inventory. The restore guide records the choice, versions and size. |
+| `XAMPP_TOOLBOX_ALLOW_END_OF_LIFE_PHP_INSTALLS` | Permit installing the final PHP 8 builds still listed by the official release and checksum lists. CLI installation also requires `--confirm-end-of-life`; GUI installation asks separately. |
+
+Without carry, review says kept versions stay with the old install, and the
+new XAMPP's PHP becomes active. Without backup inclusion, the restore guide
+records their exclusion. Normal PHP updates continue to refuse end-of-life
+targets. A kept version that has since reached end of life remains switchable
+with a warning in the GUI.
+
 ## PHP settings, extensions and Xdebug (3.3)
 
 The PHP settings page batches common limits, error reporting, timezone,

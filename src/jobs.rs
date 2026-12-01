@@ -617,8 +617,12 @@ pub fn robocopy_backup_files(
     log_path: &Path,
     work_root: Option<&Path>,
     include_mailpit_messages: bool,
+    include_kept_php_versions: bool,
 ) -> Result<RobocopyResult> {
     let mut excluded = xampp_copy_exclusions(xampp_root)?;
+    if include_kept_php_versions {
+        excluded.retain(|p| p != &xampp_root.join(crate::php_update::kept::DIRECTORY));
+    }
     excluded.push(xampp_root.join("tmp"));
     run_robocopy(
         xampp_root,
@@ -715,7 +719,10 @@ pub fn production_links(root: &Path, limit: usize) -> Result<Vec<PathBuf>> {
 /// Concrete top-level paths keep /XD exclusions scoped to component
 /// remnants, rather than matching similarly named folders under sites.
 fn xampp_copy_exclusions(root: &Path) -> Result<Vec<PathBuf>> {
-    let mut excluded = vec![root.join("mysql").join("data")];
+    let mut excluded = vec![
+        root.join("mysql").join("data"),
+        root.join(crate::php_update::kept::DIRECTORY),
+    ];
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
@@ -1362,9 +1369,12 @@ mod tests {
         assert!(backup_excluded_files(&root, true).is_empty());
 
         let without = base.join("without");
+        std::fs::create_dir_all(root.join("php-versions/8.3.36")).unwrap();
+        std::fs::write(root.join("php-versions/8.3.36/php.ini"), b"kept settings").unwrap();
         let log = base.join("without.log");
-        let result = robocopy_backup_files(&root, &without, &log, None, false).unwrap();
+        let result = robocopy_backup_files(&root, &without, &log, None, false, false).unwrap();
         require_robocopy_integrity(&result, "test copy").unwrap();
+        assert!(!without.join("php-versions").exists());
         let copied = without.join("mailpit");
         assert!(copied.join("mailpit.exe").is_file());
         assert!(copied.join("mailpit.json").is_file());
@@ -1379,8 +1389,12 @@ mod tests {
 
         let with = base.join("with");
         let result =
-            robocopy_backup_files(&root, &with, &base.join("with.log"), None, true).unwrap();
+            robocopy_backup_files(&root, &with, &base.join("with.log"), None, true, true).unwrap();
         require_robocopy_integrity(&result, "test copy").unwrap();
+        assert_eq!(
+            std::fs::read(with.join("php-versions/8.3.36/php.ini")).unwrap(),
+            b"kept settings"
+        );
         for name in ["mailpit.db", "mailpit.db-wal", "mailpit.db-shm"] {
             assert!(
                 with.join("mailpit").join("data").join(name).is_file(),

@@ -2,6 +2,26 @@
 
 ## Start here
 
+### 2026-12-02: kept PHP versions implemented; 3.4.0 local build being completed
+
+Owner confirmed the Windows11 full upgrade with 3.3.1 had **not started**, then
+asked to build the next feature while waiting. Implemented 3.4 kept PHP
+versions in GUI/CLI, Keep installed, guarded removal, backup/carry settings
+and explicit end-of-life installs. Version sources are 3.4.0; canonical build
+and artifact verification are next. See
+[the implementation review and local evidence](docs/PHP_VERSIONS_3_4_AUDIT.md).
+
+Workspace tests passed (1,840 passed, 32 ignored), Clippy and complete browser
+tests passed. A real isolated Apache switched PHP 8.2.12 to 8.2.0 and back,
+rolled back an injected HTTP 500 and removed the kept version; its runtime was
+103.36 s. Cross-line and full-upgrade/restore combinations remain VM work.
+
+The staged 3.3.1 MSI/collector/checkpoint below remain the existing VM test.
+All five verified 3.3.1 release files and their hash record were separately
+preserved in `release archive/candidate-3.3.1-before-3.4.0`. Do not overwrite
+the VM kit or mark either version VM-qualified without its results. Nothing
+was installed on the host, pushed or published; `D:\xampp` was untouched.
+
 ### Stop/resume point: 3.3.1 built and staged for VM qualification, 2026-12-01
 
 The owner asked whether it is safe to stop and resume next session. Host work

@@ -75,6 +75,25 @@ pub fn run_preflight(inputs: &AutopilotInputs, secrets: &Secrets) -> Result<Pref
         return Ok(PreflightReport { checks });
     }
     checks.push(folders_check(inputs));
+    match crate::php_update::kept::preflight(
+        &inputs.production_root,
+        &inputs.work_root,
+        &crate::stage::staged_xampp_root(&inputs.work_root, &inputs.staged_version),
+    ) {
+        Ok(Some(note)) => checks.push(PreflightCheck::new(
+            "kept_php",
+            "Kept PHP versions",
+            CheckStatus::Warn,
+            note,
+        )),
+        Ok(None) => {}
+        Err(e) => checks.push(PreflightCheck::new(
+            "kept_php",
+            "Kept PHP versions",
+            CheckStatus::Fail,
+            e.to_string(),
+        )),
+    }
     if let Some(check) = leftover_old_install_check(&inputs.rollback_root) {
         checks.push(check);
     }

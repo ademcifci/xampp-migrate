@@ -15,6 +15,7 @@
 
 import { chromium } from "playwright";
 import { testLogViewer } from "./log-viewer.mjs";
+import { testPhpVersions } from "./php-versions.mjs";
 import { spawn, execSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
@@ -4847,7 +4848,7 @@ async function phpUpdateMock(cmd, args, state) {
       state.journal = journal("rolled_back", { failed_dir: "D:\\xampp\\php-failed-20261030" });
       return state.journal;
     case "php_finalize": {
-      const old = state.journal.step === "switched" ? state.journal.previous_dir : state.journal.failed_dir;
+      const old = args.keepInstalled ? `${state.journal.xampp_root}\\php-versions\\${state.journal.from_version}` : state.journal.step === "switched" ? state.journal.previous_dir : state.journal.failed_dir;
       state.journal = null;
       return { deleted: args.deleteOld ? [old] : [], kept: args.deleteOld ? [] : [old], journal_archived_to: "D:\\work\\reports\\j.json" };
     }
@@ -4859,6 +4860,36 @@ async function phpUpdateMock(cmd, args, state) {
 const phpTitle = (page) => page.textContent("#php-title");
 const lastCall = (page, cmd) =>
   page.evaluate((c) => [...window.__mockState.calls].reverse().find((x) => x.cmd === c) ?? null, cmd);
+
+async function testPhpKeepInstalled(browser) {
+  console.log("PHP finalize: Keep installed is explicit and preserves kept switches");
+  for (const kept of [false, true]) {
+    const page = await browser.newPage();
+    await withMockedTauri(page, phpUpdateMock, { pinned: [], journal: {
+      xampp_root: "D:\\xampp", test_instance: false, from_version: "8.2.12", to_version: "8.2.35-1",
+      previous_dir: kept ? "D:\\xampp\\php-versions\\8.2.12" : "D:\\xampp\\php-previous-8.2.12", failed_dir: null, step: "switched", kept, message: null,
+    } });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.waitForSelector("#php-app:not([hidden])");
+    await openComponentTask(page, "#php-finalize");
+    if (kept) {
+      check("finalizing a kept switch preserves both versions", await page.isHidden("#php-keep-installed-row") && await page.isDisabled("#php-delete-old") && (await page.textContent("#php-finalize-text")).includes("Both versions remain installed"));
+    } else {
+      await page.check("#php-keep-installed");
+      check("Keep installed requires the folder confirmation", await page.isVisible("#php-finalize-path-row"));
+      await page.check("#php-delete-old");
+      check("Keep and Delete cannot both be selected", !await page.isChecked("#php-keep-installed"));
+      await page.check("#php-keep-installed");
+      await page.fill("#php-finalize-path", "D:\\xampp");
+      await page.click("#php-finalize");
+      await page.waitForSelector("#php-finalized:not([hidden])");
+      const result = await lastCall(page, "php_finalize");
+      check("finalize submits Keep with the typed folder and no deletion", result.args.keepInstalled === true && result.args.deleteOld === false && result.args.typedPath === "D:\\xampp");
+      check("the result names the installed version folder", (await page.textContent("#php-finalized")).includes("php-versions\\8.2.12"));
+    }
+    await page.close();
+  }
+}
 
 async function testPhpUpdateFlow(browser) {
   console.log("Update PHP only: choose, pin, prepare, switch, roll back, finalize");
@@ -5001,6 +5032,7 @@ async function testPhpUpdateFlow(browser) {
 }
 
 async function testPhpUpdateStopsAndRecovery(browser) {
+  await testPhpKeepInstalled(browser);
   console.log("Update PHP only: cancel prepare, refused switch, line change, recover on launch");
   let page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
   page.on("pageerror", (err) => console.log("  [pageerror]", err.message));
@@ -6091,7 +6123,9 @@ async function main() {
       process.env.XM_TEST_CHROMIUM_PATH ? { executablePath: process.env.XM_TEST_CHROMIUM_PATH } : {},
     );
     try {
-      if (process.env.XM_TEST_SCENARIO === "servers") {
+      if (process.env.XM_TEST_SCENARIO === "php-versions") {
+        await testPhpVersions(browser, BASE_URL, withMockedTauri, check);
+      } else if (process.env.XM_TEST_SCENARIO === "servers") {
         await testServers(browser);
       await testPhpSettings(browser);
       } else if (process.env.XM_TEST_SCENARIO === "v3") {
@@ -6199,6 +6233,7 @@ async function main() {
       await testMailpit(browser);
       await testServers(browser);
       await testPhpSettings(browser);
+      await testPhpVersions(browser, BASE_URL, withMockedTauri, check);
       await testLogViewer(browser, BASE_URL, withMockedTauri, check);
       await testComponentPageLayout(browser);
       await testMariaDbCheck(browser);

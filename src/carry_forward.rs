@@ -1446,6 +1446,7 @@ pub struct FolderSummary {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PlanView {
+    pub kept_php_note: Option<String>,
     pub decide_open: usize,
     pub routine_groups_open: usize,
     pub info: usize,
@@ -1572,6 +1573,7 @@ pub fn view(work_root: &Path, production: &Path, preview: &Path) -> Result<PlanV
         .collect();
     let routine_groups_open = folders.iter().filter(|f| !f.settled).count();
     Ok(PlanView {
+        kept_php_note: crate::php_update::kept::preview_note(work_root)?,
         decide_open,
         routine_groups_open,
         info,
@@ -1922,6 +1924,7 @@ pub fn current_view(work_root: &Path) -> Result<PlanView> {
             .join("xampp");
         let stage_ok = crate::stage::stage_is_complete(&staged);
         return Ok(PlanView {
+            kept_php_note: None,
             carry_mailpit_messages: None,
             items: Vec::new(),
             unsettled: 0,

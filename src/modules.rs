@@ -425,6 +425,7 @@ fn capabilities(
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
+    pub kept_php_versions: Option<usize>,
     pub root: PathBuf,
     pub elevated: bool,
     pub rows: Vec<Row>,
@@ -1575,6 +1576,14 @@ pub fn snapshot(root: &Path, work: &Path) -> Result<Snapshot> {
         });
     }
     Ok(Snapshot {
+        kept_php_versions: if root.join(crate::php_update::kept::DIRECTORY).exists() {
+            std::fs::read_dir(root.join(crate::php_update::kept::DIRECTORY))
+                .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())
+                .ok()
+                .map(|entries| entries.len())
+        } else {
+            Some(0)
+        },
         root: root.to_path_buf(),
         elevated: crate::elevation::process_is_elevated(),
         rows,

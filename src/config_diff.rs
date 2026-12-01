@@ -395,6 +395,7 @@ const OWN_PREFIXES: &[&str] = &[
 /// compared setting by setting above (`apache\conf`), or checked by
 /// [`extensions_only_in`] (`php\ext`, `apache\modules`). `tmp` is scratch.
 const COVERED_FOLDERS: &[&str] = &[
+    "php-versions",
     "mailpit",
     "htdocs",
     "tmp",

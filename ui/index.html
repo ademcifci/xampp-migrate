@@ -1092,6 +1092,29 @@
     </div>
     </template>
 
+    <div class="app narrow-app" id="php-versions-app" hidden>
+      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="pv-back" class="ghost">PHP</button></nav><h1 class="brand-title">PHP versions</h1></div></header>
+      <main id="php-versions-main" class="auto-main">
+        <section class="card auto-card" aria-labelledby="pv-title">
+          <h2 id="pv-title" class="page-title" tabindex="-1">Installed PHP versions</h2>
+          <p>Each version keeps its own settings. Switching restarts Apache and checks your sites; a failed check restores the previous PHP.</p>
+          <div id="pv-error" class="error-summary" role="alert" hidden></div>
+          <p id="pv-status" role="status"></p>
+          <div id="pv-content"></div>
+          <div class="field"><label for="pv-path">Type the XAMPP folder to confirm an install, switch or removal</label><p id="pv-expected" class="field-hint"></p><input id="pv-path" type="text" autocomplete="off" spellcheck="false" /></div>
+          <button type="button" id="pv-refresh" class="secondary">Refresh</button>
+          <button type="button" id="pv-choose" class="secondary">Install another version…</button>
+          <button type="button" id="pv-manage" class="secondary" hidden>Review switch or recover</button>
+          <button type="button" id="pv-cancel" class="secondary" hidden>Cancel</button>
+          <div id="pv-install" hidden>
+            <div class="field"><label for="pv-version">PHP version to install</label><select id="pv-version"></select></div>
+            <div class="checkbox-row"><input type="checkbox" id="pv-xdebug" /><label for="pv-xdebug">Download matching Xdebug if the enabled DLL cannot be carried</label></div>
+            <button type="button" id="pv-install-go" class="primary-action">Download, test and install</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
     <div class="app narrow-app" id="php-settings-app" hidden>
       <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ps-back-to-php" class="ghost">PHP</button></nav><h1 class="brand-title">PHP settings</h1></div></header>
       <main id="php-settings-main" class="auto-main">
@@ -1147,6 +1170,7 @@
 
             <div class="action-row">
               <button type="button" id="php-open-settings" class="secondary">PHP settings</button>
+              <button type="button" id="php-open-versions" class="secondary">PHP versions</button>
               <button type="button" id="php-recheck" class="secondary">Check again</button>
             </div>
 
@@ -1325,6 +1349,7 @@
             </div>
 
             <div id="php-finalize-section" hidden>
+              <div id="php-keep-installed-row" class="checkbox-row"><input type="checkbox" id="php-keep-installed" /><label for="php-keep-installed">Keep the old PHP installed for switching later</label></div>
               <h3 class="block-title">Finalize</h3>
               <p id="php-finalize-text"></p>
               <div class="checkbox-row">
@@ -1337,7 +1362,7 @@
               <div id="php-finalize-path-row" class="field" hidden>
                 <label for="php-finalize-path">Type the XAMPP folder to confirm</label>
                 <p id="php-finalize-path-hint" class="field-hint">
-                  Type <code id="php-finalize-path-expected"></code> exactly to delete the old PHP folder.
+                  Type <code id="php-finalize-path-expected"></code> exactly to confirm what happens to the old PHP folder.
                 </p>
                 <input id="php-finalize-path" type="text" spellcheck="false" autocomplete="off"
                   aria-describedby="php-finalize-path-hint php-finalize-path-error" />
@@ -1995,6 +2020,18 @@
           </p>
           <p id="settings-keep-old-dashboard-effective-hint" class="field-hint" role="status"></p>
         </section>
+        <section class="card settings-section" aria-labelledby="settings-php-versions-title">
+          <h3 id="settings-php-versions-title">PHP versions</h3>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-carry-kept-php-versions" /><label for="settings-carry-kept-php-versions">Carry kept PHP versions into the new install</label></div>
+          <p class="field-hint">Off: kept versions stay with the old install. On: check and copy each version. Changing this requires rebuilding the upgrade preview.</p>
+          <p id="settings-carry-kept-php-versions-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-backup-kept-php-versions" /><label for="settings-backup-kept-php-versions">Include kept PHP versions in backups</label></div>
+          <p class="field-hint">Off: excluded and noted in the restore guide. On: copied and verified, increasing backup size.</p>
+          <p id="settings-backup-kept-php-versions-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-allow-end-of-life-php-installs" /><label for="settings-allow-end-of-life-php-installs">Allow installing PHP versions that no longer get security fixes</label></div>
+          <p class="field-hint">Off by default. Applies only to kept PHP 8 versions. Each installation needs an extra confirmation.</p>
+          <p id="settings-allow-end-of-life-php-installs-effective-hint" class="field-hint" role="status"></p>
+        </section>
         <section id="settings-diagnostics" class="card settings-section" aria-labelledby="settings-diagnostics-title">
           <h3 id="settings-diagnostics-title">Diagnostics &amp; health</h3>
           <div class="checkbox-row">
@@ -2360,6 +2397,9 @@
             </details>
             <details class="details-block">
               <summary>Cold DB snapshot &amp; health probes</summary>
+              <input type="checkbox" id="carry-kept-php-versions" hidden />
+              <input type="checkbox" id="backup-kept-php-versions" hidden />
+              <input type="checkbox" id="allow-end-of-life-php-installs" hidden />
               <div class="checkbox-row">
                 <input id="full-snapshot-inventory" type="checkbox" aria-describedby="full-snapshot-inventory-hint" />
                 <label for="full-snapshot-inventory">Full MariaDB datadir inventory at cold snapshot</label>
