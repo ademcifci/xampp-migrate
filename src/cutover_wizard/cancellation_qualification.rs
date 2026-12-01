@@ -257,8 +257,7 @@ PidFile "{forward}/apache/logs/httpd.pid"
     fixture.start(&fixture.mysql);
     fixture.start(&fixture.apache);
     fixture.sql(db_port, "CREATE DATABASE cancellation_fixture; CREATE TABLE cancellation_fixture.probe (value VARCHAR(40)); INSERT INTO cancellation_fixture.probe VALUES ('original-row');");
-    let http = reqwest::blocking::Client::builder()
-        .no_proxy()
+    let http = crate::local_http::client_builder()
         .timeout(Duration::from_secs(3))
         .build()
         .unwrap();

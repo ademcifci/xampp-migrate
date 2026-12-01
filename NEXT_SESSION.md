@@ -10,6 +10,11 @@ VM testing**, not a VM-qualified release. See
 [the change audit](docs/CUTOVER_HASHING_3_3_1_AUDIT.md). The supplied VM report
 contains only round 1; await the updated file and final passing console result.
 The account has no password; no account or sign-in policy was changed.
+Source preparation was committed locally as `efbebbd`. The first canonical
+gate stopped on the new qualification test's direct HTTP client construction;
+it was switched to the shared `local_http::client_builder()` before retrying.
+Previous 3.3.0 artifacts and their hash record are preserved in
+`release archive/superseded-3.3.0-before-3.3.1`.
 
 ### 2026-12-01: hashing/estimate WIP reviewed and corrected locally
 

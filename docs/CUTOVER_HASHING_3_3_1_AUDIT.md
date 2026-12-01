@@ -50,6 +50,10 @@ Detailed measurements and raw log locations are in
 ## Candidate qualification
 
 Version 3.3.1 is being prepared as a candidate for full-upgrade VM testing.
+The first canonical gate stopped on the local HTTP client policy scan: the
+new cancellation qualification built a client directly with `no_proxy`.
+It now uses `local_http::client_builder()`, as required for all local probes;
+the policy check remains enforced and no allow-list exception was added.
 The canonical release gate and packaging must pass without skipped tests;
 artifact hashes and provenance must be verified before reporting the build.
 No new download dependency or safety-check bypass is introduced.
