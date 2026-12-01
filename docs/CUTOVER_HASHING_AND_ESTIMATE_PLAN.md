@@ -336,8 +336,8 @@ clarified the guest account has no password. No account or sign-in policy was
 changed. The diagnostic was copied successfully to
 `C:\XtbHashQualification-c8c6fbd82f5546b6975fb26997c6767c`; the owner launched
 `run.cmd` inside the VM and reported that generation completed in 81.363 s,
-with the initial copy running. The VM's final `fixture/timings.json` is still
-needed. File-copy evidence is in
+with the initial copy running. Both completed round records were supplied
+later (below). File-copy evidence is in
 `.local-work/hash-perf-vm-3eba5a7abbff4375bb02d75d89c2b504/`.
 
 The completed full host diagnostic is under
@@ -382,14 +382,30 @@ event timestamps, both pass completions and no reported nonzero lock retries.
 | Copy hash | 118.655 | 326.866 |
 | Complete full-content check | 209.585 | 419.248 |
 
-The VM completed and matched both trees in round 1, but **this JSON contains
-only one round**. It is the intermediate report the diagnostic writes before
-the second round; it is not evidence that the whole two-round test exited
-successfully. Await the updated file with rounds 1 and 2 and the console's
-final `test result: ok. 1 passed`. The asymmetry localizes most of this run's
-hashing time to reading the copy; it does not establish a CPU, storage, cache
-or antivirus cause. No total downtime estimate follows from these numbers.
+The first JSON was an intermediate checkpoint. The owner subsequently supplied
+both rounds, generated at 2026-12-01 23:27:08 Sydney time. Complete normalized
+data is saved as `timings-complete-user.json` in the same evidence folder,
+with the second round separately retained in `timings-round2-user.json`.
+Schema/profile/counts, monotonic timestamps and both pass completions in each
+round were validated. All 200,032 files matched in both rounds, with no
+reported lock retries. A separate final console exit-code transcript was not
+supplied; the saved report establishes both completed content comparisons.
 
-No new installer was built or handed over, no installation swap was performed,
-and no guest account/sign-in policy was changed. Full-upgrade VM downtime is
-still separate qualification after the diagnostic completes.
+| Hash phase | VM round 1 (s) | VM round 2 (s) |
+| --- | ---: | ---: |
+| Production files | 92.216 | 304.112 |
+| Copy files | 326.866 | 376.939 |
+| Complete check | 419.248 | 681.234 |
+
+The round-one asymmetry localized most of that round's hashing time to the
+copy; round two is slower in both passes. Neither observation establishes a
+CPU, storage, cache or antivirus cause. Host activity overlapped the VM work;
+this is not an unloaded/cold-cache comparison. No total downtime estimate
+follows from these numbers.
+
+The canonical **3.3.1 candidate** was subsequently built and independently
+verified; see [the release audit and hashes](CUTOVER_HASHING_3_3_1_AUDIT.md).
+Windows11 was checkpointed and the verified MSI plus a timing collector staged
+for full-upgrade testing. No installation swap was performed by the agent,
+and no guest account/sign-in policy was changed. Installer/GUI testing and
+full-upgrade VM downtime remain pending the owner's staged run/report.

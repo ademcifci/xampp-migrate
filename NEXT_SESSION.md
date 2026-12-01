@@ -2,23 +2,58 @@
 
 ## Start here
 
-### 3.3.1 candidate preparation, 2026-12-01
+### Stop/resume point: 3.3.1 built and staged for VM qualification, 2026-12-01
 
-The owner authorized continuing qualification and the release work. Version
-3.3.1 is prepared for the canonical build as a **candidate for full-upgrade
-VM testing**, not a VM-qualified release. See
-[the change audit](docs/CUTOVER_HASHING_3_3_1_AUDIT.md). The supplied VM report
-contains only round 1; await the updated file and final passing console result.
-The account has no password; no account or sign-in policy was changed.
-Source preparation was committed locally as `efbebbd`. The first canonical
-gate stopped on the new qualification test's direct HTTP client construction;
-it was switched to the shared `local_http::client_builder()` before retrying.
-Previous 3.3.0 artifacts and their hash record are preserved in
-`release archive/superseded-3.3.0-before-3.3.1`.
+The owner asked whether it is safe to stop and resume next session. Host work
+is finished; no build/test process is left running by this session. **If the
+owner has started the full upgrade inside the VM, let that finish and leave
+the VM running; ending the chat does not stop the guest job.** Its status has
+not yet been reported. Do not assume the candidate was installed or tested.
+
+**3.3.1 is built and independently verified from clean source `126466d`.**
+Canonical retry passed without skips: 1,830 Rust tests (31 ignored), Clippy,
+frontend build, dependency audits, packaging regressions, 1,367 browser
+checks and carry review. All five artifact hashes/sizes match, GUI/CLI match
+`target/release`, MSI payload matches the GUI and Inno embeds that MSI.
+`release-hashes.json` was regenerated (`dirty: false`,
+`msi_payload_matches_exe: true`); release status is CURRENT. See
+[the audit and artifact hashes](docs/CUTOVER_HASHING_3_3_1_AUDIT.md).
+Log: `.local-work/release-3.3.1-candidate-retry.log`; independent evidence:
+`.local-work/release-3.3.1-independent-verification.json`. The first attempt
+stopped on the new qualification test's direct HTTP client; source `126466d`
+uses the required shared helper. No gate was skipped or weakened.
+
+Both supplied VM hash rounds matched all 200,032 files: 419.248 and 681.234 s,
+with no reported lock retries. Complete normalized evidence:
+`.local-work/hash-perf-vm-3eba5a7abbff4375bb02d75d89c2b504/timings-complete-user.json`.
+The report proves both content checks completed; a separate final console
+exit-code transcript was not supplied. This does not qualify a full upgrade.
+
+The approved disposable VM is Hyper-V **Windows11**, with no guest password.
+No account/sign-in policy was changed. A verified checkpoint now exists:
+`Xtb-3.3.1-before-full-upgrade-cdb0cd34b7d4476ea48f0379febed31b`
+(ID `1ecfc497-1f85-4f10-ab5f-9b7a50de5567`). The verified MSI, README and
+timing collector are staged at:
+`C:\XtbFullUpgradeQualification-31f91bb63309446886d070803d859d46`.
+Host staging evidence: `.local-work/qualification-3.3.1-kit/prepared-vm.json`.
+Guest file-copy integration was restored to its original enabled state.
+
+**Next:** establish whether the owner installed/started the VM upgrade.
+If not, inside Windows11 run the staged `RUN-SETUP.cmd`, confirm About says
+3.3.1, and use the normal Automatic full-upgrade flow with Quick check off.
+After completion, run staged `COLLECT-RESULT.cmd`, select the upgrade work
+folder and paste `qualification-report.json`, plus the result of the manual
+site/database/banner checks in README. The collector's completed/cancelled
+record checks and syntax passed. It reports a stop-request-to-restart window,
+including overhead, rather than claiming an independently measured HTTP outage.
+
+Full-upgrade and installer/GUI VM qualification remain pending. Nothing was
+published or pushed, and host `D:\xampp` was untouched. Previous 3.3.0 files
+and their hash record are in `release archive/superseded-3.3.0-before-3.3.1`.
 
 ### 2026-12-01: hashing/estimate WIP reviewed and corrected locally
 
-Reviewed `9d262fb`; follow-up changes are in the working tree. Ponytail is
+Reviewed `9d262fb`; follow-up changes are committed in `126466d`. Ponytail is
 active. See the [implementation review and measurements](docs/CUTOVER_HASHING_AND_ESTIMATE_PLAN.md#implementation-review-2026-12-01).
 
 - Selected **256 KiB**, after measuring 32/128/256 KiB against the original
@@ -65,7 +100,7 @@ The reusable runner is `scripts/test-cutover-cancellation.ps1`; it accepts an
 explicit library test binary and extracted vendor root and requests Windows
 elevation only when needed. It keeps fixture logs/data for inspection.
 
-**Mixed-file host diagnostic passed; VM run is pending, 2026-12-01.** Added the
+**Mixed-file host and both VM content checks completed, 2026-12-01.** Added the
 ignored `tests/cutover_hash_performance.rs` diagnostic and PowerShell runners.
 The 42-file self-check passed; Clippy, formatting and script syntax passed.
 The full host run passed with 200,032 files (1,154,195,556 bytes after resync)
@@ -90,19 +125,18 @@ VM initial copy 144.893 s, resync 0.848 s, production hashing 92.216 s, copy
 hashing 326.866 s, complete check 419.248 s; both inventories contain 200,032
 files and match, with zero reported lock retries. Schema/profile/counts and
 event timing were validated against the host report.
-**Await the updated VM `fixture\timings.json` with rounds 1 and 2, and the
-console's final `test result: ok. 1 passed`.** The intermediate file does not
-prove the entire diagnostic finished. Host/VM work overlapped in early
+The owner subsequently supplied both rounds. Round 2 production hashing took
+304.112 s, copy hashing 376.939 s, complete check 681.234 s; all files matched
+with zero reported lock retries. Both rounds are saved in `timings-complete-user.json`
+beside the checkpoint above. A separate final console exit-code transcript
+was not supplied. Host/VM work overlapped in early
 phases; do not describe the comparison as unloaded or cold-cache.
 
-Next: collect the owner's completed VM `fixture\timings.json` and compare
-phase timings with the load/cache limits stated above. This
-diagnostic does not include a database, service stop or full upgrade swap,
-so end-to-end VM downtime calibration remains separate. No real XAMPP
-files, services or database were touched. No installer was rebuilt, installed
-or published; `release/` still contains the previously verified 3.3.0 build
-and is stale against the hashing source changes. Any handover needs a version
-bump and the canonical release build. Then continue 3.4 kept PHP versions.
+The diagnostic does not include a database, service stop or full upgrade
+swap, so end-to-end VM downtime calibration remains separate. Follow the
+3.3.1 candidate resume instructions at the top. `release/` now contains the
+verified 3.3.1 candidate, while full VM qualification remains pending. Then
+continue 3.4 kept PHP versions.
 
 ### Priority before 3.4: cutover hashing time and misleading estimate
 
