@@ -16,7 +16,7 @@ fn hash_file_with_retry<D: Digest>(path: &Path) -> std::io::Result<String> {
         let mut hasher = D::new();
         // Small on purpose: a fresh 1 MiB zeroed buffer per file dominated
         // trees of many small files.
-        let mut buffer = [0u8; 32 * 1024];
+        let mut buffer = [0u8; 256 * 1024];
         loop {
             let n = file.read(&mut buffer)?;
             if n == 0 {
@@ -60,7 +60,7 @@ mod tests {
     fn file_hashes_match_in_memory_digests_across_buffer_boundaries() {
         let dir = std::env::temp_dir().join(format!("hash-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (i, len) in [0usize, 1, 32 * 1024, 32 * 1024 + 1, 3 * 1024 * 1024 + 7]
+        for (i, len) in [0usize, 1, 256 * 1024, 256 * 1024 + 1, 3 * 1024 * 1024 + 7]
             .into_iter()
             .enumerate()
         {

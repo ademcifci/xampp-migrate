@@ -405,8 +405,19 @@ pub async fn autopilot_get_run(app: AppHandle) -> Result<Option<serde_json::Valu
         autopilot::load_run_view(&state.work_root())
             .map_err(map_err)?
             .map(|(run, active)| {
+                let phase = if active && run.cutover.as_ref().is_some_and(|c| !c.rehearsal) {
+                    xampp_toolbox::cutover_wizard::load_session(&run.inputs.work_root)
+                        .filter(|s| {
+                            s.production_root == run.inputs.production_root
+                                && s.rollback_root == run.inputs.rollback_root
+                        })
+                        .and_then(|s| xampp_toolbox::cutover_wizard::promote_progress(&s))
+                } else {
+                    None
+                };
                 let mut value = serde_json::to_value(run).map_err(|e| e.to_string())?;
                 value["runtime_active"] = active.into();
+                value["runtime_swap_phase"] = phase.into();
                 Ok(value)
             })
             .transpose()

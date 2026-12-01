@@ -1,6 +1,6 @@
 # Cutover hashing and estimate investigation
 
-2026-11-30. Planning only; no application changes or new installer. Ponytail
+2026-11-30 investigation; implementation resumed 2026-12-01 (status below). Ponytail
 remained active. Inspected HEAD `0e1bf06`; the six relevant hashing, estimate,
 cutover and automatic-upgrade UI files have no changes from 3.2.6 source
 `20fd9a9` to this HEAD. The screenshot itself does not establish its version.
@@ -188,3 +188,208 @@ cutover-wizard robocopy logs, plus the exact app version and final outcome.
 Those can distinguish time spent before hashing from the two hash passes and
 later copy work. Current VM logs were not available locally. CPU/disk/AV
 attribution needs VM measurements; do not infer it from this screenshot.
+
+## Implementation review, 2026-12-01
+
+Reviewed WIP `9d262fb` and completed the local follow-up. The backend now
+announces swap entry and successful rename separately. The UI offers Cancel
+during the pre-rename checks, removes the unsupported countdown, and shows
+elapsed, phase and downtime clocks. The downtime clock stops at the health
+task, after both services start. Reconnected pages restore timestamps from
+task records and swap progress from the existing wizard recovery checkpoint;
+they keep the existing conservative policy of hiding Cancel after reconnect.
+Rehearsals never show a swap banner or downtime clock. Full-check and Quick
+check wording now reflect their different work. Legacy estimate numbers stay
+in saved-run data for compatibility, but are not displayed as predictions.
+
+Both hash passes announce their start immediately and report bounded
+file/byte/time updates, including lock retry counts and measured sleep time.
+Retry counters belong to the worker thread, so another concurrent operation
+cannot contaminate the pass totals. Full content checking remains the default.
+
+The shared helper uses a fresh **256 KiB** buffer. An optimized disposable
+diagnostic compared the original 1 MiB heap buffer/BufReader with direct reads
+using 32, 128 and 256 KiB stack buffers. All digests matched. Each round rotated
+the variant order; cache state was uncontrolled and the first baseline
+small-file scan took 14.326 seconds, so it is excluded from the warm range.
+
+| Buffer | 20,480 x 1 KiB files, warm | One 512 MiB file, warm |
+| --- | --- | --- |
+| Original 1 MiB | 5.324–6.042 s | 0.192–0.193 s |
+| 32 KiB | 1.732–1.786 s | 0.209–0.212 s |
+| 128 KiB | 1.774–1.782 s | 0.195–0.200 s |
+| 256 KiB | 1.795–1.805 s | 0.192–0.199 s |
+
+256 KiB retains the small-file improvement and avoids most of the 32 KiB
+large-file regression (median within about 1% of the original). These are
+local observations, not a VM speed guarantee. Reproduce with:
+
+```
+cargo run --offline --release --manifest-path .local-work/hash-investigation/Cargo.toml --bin buffers -- .local-work/hash-investigation/fixture-20261130
+```
+
+The diagnostic and raw results remain local scratch (`buffers-results.txt`).
+Regression coverage includes all three hash algorithms at the new buffer
+boundary, scanner-held file retries, cancellation in each actual inventory
+pass through the automatic orchestrator (mocked services), checkpoint banner
+restoration, unknown duration, rehearsal, and downtime stopping after restart.
+
+VM calibration remains outstanding. Live service cancellation passed in the
+follow-up qualification below. No real XAMPP files, services or database were touched;
+no installer was rebuilt, installed or published. A release needs its own
+version bump and the canonical release gate before handover.
+
+Local verification passed: formatting, Clippy with warnings denied, frontend
+build, complete UI smoke/carry checks, and all workspace Rust suites (1,830
+passed, 29 ignored). The initial sandboxed Rust run had eight Windows access
+failures; the approved unrestricted rerun passed. Logs are under `.local-work/`
+as `hashing-rust-unrestricted.log`, `hashing-clippy-resume.log`,
+`hashing-build-resume.log`, and `hashing-ui-verified.log`.
+
+## Live service cancellation qualification, 2026-12-01
+
+The explicit ignored test
+`real_services_restart_after_cancelling_each_htdocs_hash_pass` passed in
+67.51 seconds with administrator rights. It copies extracted vendor Apache
+and MariaDB binaries and a fresh vendor datadir into a unique `.local-work`
+folder, registers uniquely named disposable Windows services, and serves only
+private loopback ports (56429 and 56430 in this run).
+
+Three scenarios passed:
+
+- Cancel after production hashing starts: both originally running services
+  restart, HTTP answers, and SQL returns the original fixture row.
+- Cancel after copy hashing starts: the same recovery and integrity checks
+  pass after the first inventory pass completes.
+- Start with Apache deliberately stopped, then cancel production hashing:
+  MariaDB restarts, Apache stays stopped, and the row survives.
+
+Cancellation is requested 25 ms after the selected inventory pass starts,
+rather than before entering it. Each case checks all 4,097 htdocs files
+against their original content inventory, the production directory identity,
+the cancelled journal state, absence of rollback/rename markers, and the
+original service states. The test calls the actual StopProduction helper,
+actual inventory loop, automatic orchestrator failure handling and real
+`restart_original_production` implementation. Preparation and cold snapshot
+are fixture setup; this is a focused recovery test, not an end-to-end upgrade
+or VM performance measurement.
+
+Both disposable services were stopped/deleted, confirmed absent via SCM
+error 1060, and both private ports could be bound after cleanup. Fixtures
+and evidence remain under `.local-work/cancel-live-0f860b6c756f834e/`;
+each work folder has `qualification-result.json`. The session log is
+`.local-work/cancel-qualification-live.log`, with exit code 0 in
+`cancel-qualification-exit-code.txt`. No user installation or database was used.
+
+To repeat, build the library test binary with
+`cargo test --lib --offline real_services_restart_after_cancelling_each_htdocs_hash_pass --no-run`,
+then pass the printed executable path and an extracted vendor tree to
+`scripts/test-cutover-cancellation.ps1 -TestBinary <test-exe> -VendorRoot <vendor-tree>`.
+The runner validates the paths and requests Windows elevation if needed.
+Clippy with warnings denied, formatting, PowerShell syntax and whitespace
+checks passed after adding this test. The previous complete Rust/UI results
+above remain applicable to the product changes; those suites were not
+repeated for this test-only follow-up.
+
+## Large mixed-file diagnostic, 2026-12-01
+
+Added an explicit ignored integration diagnostic in
+`tests/cutover_hash_performance.rs`. It generates 200,000 small files across
+200 nested project/vendor folders (128 B, 512 B, 1 KiB, 4 KiB and 16 KiB),
+plus 32 files of 8 MiB. The initial tree is 1,154,195,456 bytes. It times
+fixture generation, the real robocopy mirror, a resync after 100 files change,
+and two repetitions of the actual production/copy content-inventory check.
+Both passes must complete with exactly 200,032 files and no differences.
+Progress includes the existing per-pass retry evidence and bounded updates.
+Each completed round saves `fixture/timings.json` immediately.
+
+This is an internal optimized test executable, not an installer or shipping
+app. It uses no services, database, existing installation or network. Cache
+state is uncontrolled: files were just generated/copied, and the second
+round repeats the first. It does not measure cold-cache performance or total
+upgrade downtime. No new total estimate should be derived from these numbers.
+
+The PowerShell runners are `scripts/test-cutover-hashing.ps1` and
+`scripts/test-cutover-hashing-guest.ps1`; `test-cutover-hashing.cmd` launches
+the guest runner interactively. They check free space, refuse an existing
+fixture path, save OS/CPU/memory/disk context and logs, and require the test
+runner to report exactly one passing diagnostic. A 42-file self-check passed;
+Clippy with warnings denied, formatting and PowerShell syntax also passed.
+
+Build the internal diagnostic with:
+
+```
+cargo test --offline --release --test cutover_hash_performance --no-run
+```
+
+Pass the printed test executable to `scripts/test-cutover-hashing.ps1
+-TestBinary <test-exe>`. Adding `-VMName Windows11` copies the diagnostic and launcher to
+a new guest scratch folder, temporarily enabling Hyper-V Guest Service
+Interface if necessary and restoring its prior enabled state afterward.
+It performs no guest sign-in and does not run the diagnostic remotely. The
+unused credential-based execution path was removed after the owner clarified
+the guest account has no password.
+
+The owner confirmed the running Hyper-V `Windows11` VM is the disposable
+qualification VM. PowerShell Direct rejected its credential, and the owner
+clarified the guest account has no password. No account or sign-in policy was
+changed. The diagnostic was copied successfully to
+`C:\XtbHashQualification-c8c6fbd82f5546b6975fb26997c6767c`; the owner launched
+`run.cmd` inside the VM and reported that generation completed in 81.363 s,
+with the initial copy running. The VM's final `fixture/timings.json` is still
+needed. File-copy evidence is in
+`.local-work/hash-perf-vm-3eba5a7abbff4375bb02d75d89c2b504/`.
+
+The completed full host diagnostic is under
+`.local-work/hash-perf-bd60e492c4a845b18219bfd31ebaf84f/`. Host and VM work
+overlapped during the early VM phases, so record this load context and avoid
+treating their times as an unloaded machine comparison. VM results must not
+be inferred from the host run.
+
+The host diagnostic passed (exit code 0, 653.48 seconds total):
+
+| Host phase | Seconds |
+| --- | ---: |
+| Generate synthetic tree | 58.610 |
+| Initial mirror of 200,032 files | 165.508 |
+| Resync 100 changed files | 0.469 |
+| Round 1: production hash pass | 90.787 |
+| Round 1: copy hash pass | 118.655 |
+| Round 1: complete comparison, including sorting/comparison | 209.585 |
+| Round 2: production hash pass | 110.853 |
+| Round 2: copy hash pass | 108.283 |
+| Round 2: complete comparison, including sorting/comparison | 219.271 |
+
+Every pass completed with 200,032 files; both trees matched in both rounds.
+After resync each tree contains 1,154,195,556 bytes. Progress reported no lock
+retries. This does not identify CPU, disk or antivirus costs, or establish why
+the owner's original upgrade took an hour. Internal diagnostic SHA-256:
+`941FA2BF13C5003E24EA3EEDE0C02C49DDAF0F8E1CDD6E25B473233DF6BE5CA8`.
+
+The owner supplied the VM's round-one checkpoint, generated at
+2026-12-01 23:15:47 Sydney time. Saved with formatting normalized but values
+retained in
+`.local-work/hash-perf-vm-3eba5a7abbff4375bb02d75d89c2b504/timings-round1-user.json`.
+Validation confirmed schema/profile, identical file/byte counts, monotonic
+event timestamps, both pass completions and no reported nonzero lock retries.
+
+| Phase | Host round 1 (s) | VM round 1 (s) |
+| --- | ---: | ---: |
+| Generate tree | 58.610 | 81.363 |
+| Initial copy | 165.508 | 144.893 |
+| Resync | 0.469 | 0.848 |
+| Production hash | 90.787 | 92.216 |
+| Copy hash | 118.655 | 326.866 |
+| Complete full-content check | 209.585 | 419.248 |
+
+The VM completed and matched both trees in round 1, but **this JSON contains
+only one round**. It is the intermediate report the diagnostic writes before
+the second round; it is not evidence that the whole two-round test exited
+successfully. Await the updated file with rounds 1 and 2 and the console's
+final `test result: ok. 1 passed`. The asymmetry localizes most of this run's
+hashing time to reading the copy; it does not establish a CPU, storage, cache
+or antivirus cause. No total downtime estimate follows from these numbers.
+
+No new installer was built or handed over, no installation swap was performed,
+and no guest account/sign-in policy was changed. Full-upgrade VM downtime is
+still separate qualification after the diagnostic completes.

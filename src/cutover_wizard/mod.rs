@@ -29,6 +29,7 @@ pub use session::{
     CorruptDbActionEntry, CutoverWizardSession, StepOutcome, StepRecord, WizardStepId,
 };
 pub use steps::production_rolled_back;
+pub use steps::promote_progress;
 pub use steps::refresh_config_differences;
 pub(crate) use steps::restart_original_production;
 pub(crate) use steps::run_step_locked;

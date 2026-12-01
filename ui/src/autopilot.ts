@@ -41,6 +41,8 @@ type TaskRecord = {
   status: TaskStatus;
   message: string;
   output?: { assembled?: string[] } | null;
+  started_at?: string | null;
+  finished_at?: string | null;
 };
 
 type RunState = "preparing" | "paused_for_tests" | "ready_for_review" | "failed" | "cancelled";
@@ -79,6 +81,7 @@ type CutoverRun = {
 
 export type AutopilotRun = {
   runtime_active?: boolean;
+  runtime_swap_phase?: string | null;
   id: string;
   created_at: string;
   inputs: AutopilotInputs;
@@ -200,6 +203,7 @@ const SUMMARY_TASKS: { task: string; label: string }[] = [
  *  second runs the long site-file check before the swap. */
 const STOP_TASK = "stop_production_services";
 const PROMOTE_TASK = "promote_tree";
+const HEALTH_TASK = "health_check";
 /** Progress messages the backend sends around the swap
  *  (cutover_wizard::steps SWAP_STARTING / MOVED_ASIDE); Cancel is ignored
  *  from the first on. */
@@ -210,7 +214,7 @@ const MOVED_ASIDE = "Your old XAMPP has been moved aside";
 const ROLLBACK_PROGRESS = "Restore previous XAMPP";
 
 const DOWNTIME_NOTE =
-  "Not estimated. Your sites stay stopped while every htdocs file is checked twice (your current install, then the copy). With many small files this can take an hour or more.";
+  "Not estimated. Full checking reads every htdocs file twice (your current install, then the copy) while sites are stopped. Quick check compares sizes and dates. Many small files can take an hour or more.";
 
 const APP_TITLE = "XAMPP Toolbox";
 const TEST_SITE_BASE = "http://127.0.0.1:8080/";
@@ -278,6 +282,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   let jobMessage = "";
   /** When the real upgrade stopped the sites; null before and for a rehearsal. */
   let sitesDownSince: number | null = null;
+  let sitesUpAt: number | null = null;
+  let phaseStartedAt = 0;
   let jobTimer: number | undefined;
   let currentTaskIndex = -1;
 
@@ -364,8 +370,9 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
 
   function renderJobProgress() {
     const elapsed = Date.now() - jobStartedAt;
-    const parts = [jobMessage, formatElapsed(elapsed)];
-    if (sitesDownSince !== null) parts.push(`sites down ${formatElapsed(Date.now() - sitesDownSince)}`);
+    const parts = [jobMessage, `elapsed ${formatElapsed(elapsed)}`];
+    if (phaseStartedAt) parts.push(`phase ${formatElapsed(Date.now() - phaseStartedAt)}`);
+    if (sitesDownSince !== null) parts.push(`sites down ${formatElapsed((sitesUpAt ?? Date.now()) - sitesDownSince)}`);
     $("ap-job-progress").textContent = parts.join(" · ");
   }
 
@@ -407,6 +414,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       });
       window.clearInterval(jobTimer);
       sitesDownSince = null;
+      sitesUpAt = null;
+      phaseStartedAt = 0;
       $("ap-job-row").hidden = true;
     }
     updateFooter();
@@ -416,6 +425,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
   function onProgress(message: string) {
     if (!busy) return;
     jobMessage = message;
+    if (/^Checking site files, pass [12] of 2 \(.*\)$/.test(message)) phaseStartedAt = Date.now();
     renderJobProgress();
     const cutoverPage = page === "upgrading";
     if (cutoverPage && !run?.cutover?.rehearsal && (message === SWAP_STARTING || message === MOVED_ASIDE)) {
@@ -440,6 +450,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     const index = titles.findIndex((t) => t.title === message);
     if (index < 0 || index === currentTaskIndex) return;
     currentTaskIndex = index;
+    phaseStartedAt = Date.now();
     // Progress titles fire when a task starts. The pause step stays
     // `pending` while you try sites (not `running`), so mark every earlier
     // task done when a later one starts — matches autopilot-run.json.
@@ -463,6 +474,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       renderCutoverTasks();
       if (!run?.cutover?.rehearsal) {
         if (titles[index].id === STOP_TASK) sitesDownSince = Date.now();
+        // Health begins only after both services have started successfully.
+        if (titles[index].id === HEALTH_TASK && sitesDownSince !== null) sitesUpAt = Date.now();
         // Cancel still works here: the backend checks it while reading files.
         if (titles[index].id === PROMOTE_TASK) {
           announcement += ". Checking site files. Your current XAMPP is still in place and its services are stopped.";
@@ -2158,6 +2171,22 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
           showCutoverOutcome(null, false);
         } else renderTasks();
         if (!setBusy(true, "The automatic upgrade is still running", false)) return;
+        if (page === "upgrading") {
+          const c = existing.cutover!;
+          jobStartedAt = Date.parse(c.started_at);
+          const active = c.tasks.find((t) => t.status === "running");
+          phaseStartedAt = active?.started_at ? Date.parse(active.started_at) : 0;
+          if (!c.rehearsal) {
+            const stop = c.tasks.find((t) => t.task === STOP_TASK);
+            const start = c.tasks.find((t) => t.task === "start_production_services");
+            sitesDownSince = stop?.started_at ? Date.parse(stop.started_at) : null;
+            sitesUpAt = start?.status === "done" && start.finished_at ? Date.parse(start.finished_at) : null;
+            $("ap-ponr").hidden = true;
+            if (existing.runtime_swap_phase) onProgress(existing.runtime_swap_phase);
+            else if (c.point_of_no_return_passed) onProgress(MOVED_ASIDE);
+          }
+          renderJobProgress();
+        }
         const refreshActiveRun = async () => {
           try {
             const fresh = await invoke<AutopilotRun | null>("autopilot_get_run");

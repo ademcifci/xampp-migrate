@@ -1633,6 +1633,18 @@ fn ensure_no_retained_component_copies(production_root: &std::path::Path) -> Res
 pub const SWAP_STARTING: &str = "Starting the swap; it can't be cancelled now";
 pub const MOVED_ASIDE: &str = "Your old XAMPP has been moved aside";
 
+/// Restore live progress after the WebView reconnects, using the existing
+/// recovery checkpoint rather than inferring a rename from the task title.
+pub fn promote_progress(session: &CutoverWizardSession) -> Option<&'static str> {
+    if session.promote_live_completed {
+        Some(MOVED_ASIDE)
+    } else if promote_incomplete_marker_path(session).is_file() {
+        Some(SWAP_STARTING)
+    } else {
+        None
+    }
+}
+
 fn promote_after_rename(
     session: &mut CutoverWizardSession,
     preview: &std::path::Path,
@@ -3306,9 +3318,26 @@ pub struct StepDescription {
     pub default_mode: String,
 }
 
+#[cfg(all(test, windows))]
+#[path = "cancellation_qualification.rs"]
+mod cancellation_qualification;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnect_progress_distinguishes_checks_swap_and_successful_rename() {
+        let mut session = temp_session("progress-reconnect");
+        assert_eq!(promote_progress(&session), None);
+        write_promote_incomplete_marker(&session, "promote in progress", "test").unwrap();
+        assert_eq!(promote_progress(&session), Some(SWAP_STARTING));
+        session.promote_live_completed = true;
+        assert_eq!(promote_progress(&session), Some(MOVED_ASIDE));
+        std::fs::remove_file(promote_incomplete_marker_path(&session)).unwrap();
+        assert_eq!(promote_progress(&session), Some(MOVED_ASIDE));
+        std::fs::remove_dir_all(&session.work_root).unwrap();
+    }
 
     #[test]
     fn swap_progress_messages_match_the_ui() {

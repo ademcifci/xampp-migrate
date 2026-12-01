@@ -1086,6 +1086,12 @@ async function autopilotMock(cmd, args, state) {
       return null;
     case "autopilot_rehearse_cutover":
       state.rehearsed = true;
+      if (state.holdRehearsal) {
+        for (const t of cutoverTasks.slice(0, 6)) emit(t.title);
+        emit("Starting the swap; it can't be cancelled now");
+        emit("Your old XAMPP has been moved aside");
+        while (!state.release) await new Promise((r) => setTimeout(r, 50));
+      }
       state.cutover = makeCutover("completed", "ddddddddsd", { rehearsal: true });
       state.currentRun = prepared();
       return state.currentRun;
@@ -1747,6 +1753,7 @@ async function testAutomaticRunSafeguards(browser) {
   check("an active run stays running when reopened", (await apTitle(page)) === "Upgrading");
   check("an active run offers no recovery", await page.isHidden("#ap-recover"));
   check("an active run holds the page lock", await page.isDisabled("#ap-change-mode"));
+  check("reconnected run restores the moved-aside banner", await page.isVisible("#ap-ponr") && (await page.textContent("#ap-ponr")).includes("moved aside"));
   await page.evaluate(() => {
     window.__mockState.runtimeActive = false;
     window.__mockState.currentRun.cutover.state = "completed";
@@ -1913,7 +1920,7 @@ async function testUpgradeConfirmation(browser) {
   check("Ready to upgrade is in the Upgrade phase", (await page.textContent("#ap-stage")) === "Step 4 of 4 · Upgrade");
   check("summary names the rollback folder", (await page.textContent("#ap-confirm-summary")).includes("D:\\xampp-before-upgrade"));
   const confirmSummary = await page.textContent("#ap-confirm-summary");
-  check("summary says the downtime isn't estimated", confirmSummary.includes("Not estimated. Your sites stay stopped while every htdocs file is checked twice") && !confirmSummary.includes("About 5 minutes"));
+  check("summary says the downtime isn't estimated", confirmSummary.includes("Not estimated. Full checking reads every htdocs file twice") && confirmSummary.includes("Quick check compares sizes and dates") && !confirmSummary.includes("About 5 minutes"));
   check("steps are listed in the intended order", JSON.stringify(await page.locator("#ap-confirm-steps li").allTextContents()) === JSON.stringify([
     "Stop the test copy of Apache and MariaDB", "Confirm the settings that won't carry over",
     "Check your sites before the upgrade", "Stop Apache and MariaDB", "Copy the database files",
@@ -1993,6 +2000,11 @@ async function testUpgradeRun(browser) {
   check("point of no return announced", (await page.textContent("#ap-live")).includes("can't be cancelled"));
   await emitProgress("Your old XAMPP has been moved aside");
   check("banner says the old XAMPP was moved aside only after that message", (await page.textContent("#ap-ponr")).includes("moved aside"));
+  await emitProgress("Check your sites after the upgrade");
+  await page.waitForTimeout(600);
+  const downtime = (await page.textContent("#ap-job-progress")).split("sites down ")[1];
+  await page.waitForTimeout(1100);
+  check("downtime stops increasing after services start", (await page.textContent("#ap-job-progress")).split("sites down ")[1] === downtime);
 
   check("auto-rollback is on by default", (await mockState(page)).upgradeArgs?.autoRollback === true);
   check("no addresses and no go-ahead are sent by default", (await mockState(page)).upgradeArgs?.acceptWeakBaseline === false && (await mockState(page)).upgradeArgs?.extraHealthUrls?.length === 0);
@@ -2173,10 +2185,15 @@ async function testAutoRollbackAndRecovery(browser) {
 
 async function testUpgradeRehearsal(browser) {
   console.log("Automatic upgrade: rehearsal");
-  const page = await openAutopilotPage(browser, { ...readyRun, elevated: false });
+  const page = await openAutopilotPage(browser, { ...readyRun, elevated: false, holdRehearsal: true });
   // No administrator rights or confirmation needed to rehearse.
   await page.click("#ap-rehearse");
   await page.waitForTimeout(400);
+  check("rehearsal never shows the swap banner", await page.isHidden("#ap-ponr"));
+  check("rehearsal keeps cancellation available", await page.isEnabled("#ap-cancel"));
+  check("rehearsal has no downtime clock", !(await page.textContent("#ap-job-progress")).includes("sites down"));
+  await page.evaluate(() => { window.__mockState.release = true; });
+  await page.waitForFunction(() => !document.getElementById("ap-cutover-outcome").hidden);
   check("rehearsal ran", (await mockState(page)).rehearsed === true);
   check("rehearsal has its own title", (await apTitle(page)) === "Rehearsing the upgrade");
   check("rehearsal says nothing changed", (await page.textContent("#ap-cutover-outcome-text")).includes("Nothing was changed"));

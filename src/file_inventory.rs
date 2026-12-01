@@ -131,7 +131,7 @@ pub struct FileInventory {
 const HASH_PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn gb(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+    format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
 }
 
 fn mins_secs(d: std::time::Duration) -> String {
@@ -171,6 +171,12 @@ impl FileInventory {
         let mut hashed_bytes = 0u64;
         let started = std::time::Instant::now();
         let (retries0, wait0) = crate::component_swap::lock_retry_totals();
+        if let Some((n, what)) = pass {
+            crate::jobs::report_progress(&format!(
+                "Checking site files, pass {n} of 2 ({what}, {})",
+                root.display()
+            ));
+        }
         // Hashing a large tree takes minutes; without a line now and then the
         // log and the progress panel look stuck (the promote's htdocs check
         // ran silent for over ten minutes with production stopped).
@@ -180,13 +186,18 @@ impl FileInventory {
             if std::time::Instant::now() >= next_report {
                 next_report = std::time::Instant::now() + HASH_PROGRESS_INTERVAL;
                 crate::jobs::report_progress(&match pass {
-                    Some((n, what)) => format!(
-                        "Checking site files, pass {n} of 2 ({what}, {}): {} files, {}, {}",
+                    Some((n, what)) => {
+                        let (retries, wait) = crate::component_swap::lock_retry_totals();
+                        format!(
+                        "Checking site files, pass {n} of 2 ({what}, {}): {} files, {}, {}, {} lock retries ({}s waiting)",
                         root.display(),
                         files.len(),
                         gb(hashed_bytes),
-                        mins_secs(started.elapsed())
-                    ),
+                        mins_secs(started.elapsed()),
+                        retries - retries0,
+                        (wait - wait0) / 1000
+                    )
+                    }
                     None => format!(
                         "Still hashing files in {} ({} so far)",
                         root.display(),
@@ -730,7 +741,7 @@ pub const HTDOCS_RECONCILE_DEFAULT_DEPTH: usize = 64;
 /// Bounds the outage the promote's htdocs check adds, and its memory (about
 /// 0.5 KB per file across both listings). A developer's htdocs with a few
 /// Node or Composer projects is commonly several hundred thousand files; the
-/// downtime estimate includes this check, so its cost shows beforehand.
+/// preparation warns about this check; its duration cannot be predicted.
 pub const HTDOCS_RECONCILE_DEFAULT_MAX_FILES: usize = 1_000_000;
 /// Upper bounds for values saved from the GUI settings (env is not capped).
 pub const HTDOCS_RECONCILE_MAX_DEPTH_CAP: usize = 64;

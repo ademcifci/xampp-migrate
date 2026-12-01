@@ -1161,6 +1161,7 @@ mod tests {
         /// Set the job's cancel flag when this step runs.
         cancel_at: Cell<Option<WizardStepId>>,
         cancel_flag: RefCell<Option<Arc<AtomicBool>>>,
+        hash_before_promote: Cell<bool>,
         health_checks: Cell<u32>,
         fail_rollback: Cell<bool>,
         /// The health check fails this way: `Some(http_only)`.
@@ -1207,6 +1208,15 @@ mod tests {
                     .as_ref()
                     .unwrap()
                     .store(true, Ordering::SeqCst);
+            }
+            if step == WizardStepId::PromoteTree && self.hash_before_promote.get() {
+                let htdocs = _run.inputs.production_root.join("htdocs");
+                crate::file_inventory::FileInventory::htdocs_missing_from_preview(
+                    &htdocs,
+                    &_run.inputs.work_root.join("preview/htdocs"),
+                    12,
+                    100,
+                )?;
             }
             if step == WizardStepId::PromoteTree && self.promote_renames.get() {
                 self.renamed.set(true);
@@ -1527,6 +1537,42 @@ mod tests {
         );
         assert_eq!(exec.restarts.get(), 1);
         assert!(!exec.calls.borrow().contains(&WizardStepId::PromoteTree));
+    }
+
+    #[test]
+    fn cancel_during_htdocs_hashing_preserves_files_and_restarts_services() {
+        for pass in [1, 2] {
+            let f = fixture(&format!("cancel-hashing-{pass}"));
+            let prod = f.run().inputs.production_root;
+            let preview = f.work().join("preview/htdocs");
+            std::fs::create_dir_all(prod.join("htdocs")).unwrap();
+            std::fs::create_dir_all(&preview).unwrap();
+            std::fs::write(prod.join("htdocs/site.txt"), "original").unwrap();
+            std::fs::write(preview.join("site.txt"), "original").unwrap();
+            let cancel = Arc::new(std::sync::OnceLock::<Arc<AtomicBool>>::new());
+            let target = cancel.clone();
+            let ctrl = JobControl::new(Some(Arc::new(move |message| {
+                if message.starts_with(&format!("Checking site files, pass {pass} of 2")) {
+                    target.get().unwrap().store(true, Ordering::SeqCst);
+                }
+            })));
+            // The progress callback cancels the actual inventory worker.
+            cancel.set(ctrl.cancel_flag()).unwrap();
+            let exec = FakeExecutor::default();
+            exec.hash_before_promote.set(true);
+            let err = with_job(ctrl, || {
+                start_cutover_with(&f.work(), Some(f.auth.clone()), None, false, true, &exec)
+            });
+            assert!(matches!(err, Err(MigrateError::Cancelled)), "{err:?}");
+            assert_eq!(f.cutover().state, CutoverState::Cancelled);
+            assert_eq!(exec.restarts.get(), 1);
+            assert!(!exec.renamed.get());
+            assert_eq!(
+                std::fs::read_to_string(prod.join("htdocs/site.txt")).unwrap(),
+                "original"
+            );
+            assert!(!f.run().inputs.rollback_root.exists());
+        }
     }
 
     #[test]

@@ -2,29 +2,102 @@
 
 ## Start here
 
-### 2026-12-01: hashing/estimate fix is WIP commit `9d262fb` (stopped at time limit)
+### 3.3.1 candidate preparation, 2026-12-01
 
-All four plan items (phase banner, countdown removal, pass-labelled hash
-progress with lock-retry counts, 32 KiB hash buffer) are implemented by a
-Sonnet subagent but **not reviewed by the main session yet**. Passed: fmt,
-Clippy, `cargo test --workspace --offline` (main crate 1,693 passed, 21
-ignored; ran just before the last fmt), `npm run build`. **Not passed:** the
-UI smoke was stopped mid-run.
+The owner authorized continuing qualification and the release work. Version
+3.3.1 is prepared for the canonical build as a **candidate for full-upgrade
+VM testing**, not a VM-qualified release. See
+[the change audit](docs/CUTOVER_HASHING_3_3_1_AUDIT.md). The supplied VM report
+contains only round 1; await the updated file and final passing console result.
+The account has no password; no account or sign-in policy was changed.
 
-Next, in order:
-1. Review the `9d262fb` diff (ponytail; Opus reviews, Sonnet fixes).
-2. `npm.cmd run test:ui` from `D:\dev\...` (uppercase drive); fix failures,
-   likely tests still expecting "About N minutes". Add a rehearsal-never-shows-
-   banner check.
-3. **Buffer decision:** a warm 512 MiB file hashed ~10–25% slower with 32 KiB
-   (about 2.3 vs 2.7 GB/s). Try 128–256 KiB and re-measure both small and large
-   files before keeping the change.
-4. Update stale estimate wording in comments/messages: `src/file_inventory.rs`
-   ~733, `src/cutover.rs` ~807.
-5. Subagent says Cancel before the swap is safe (read the code: `check_cancelled`
-   per entry, `drive()` → `fail()` → `restart_production`) but no live cancel was
-   run. Verify it before release.
-Then the remaining items below (VM calibration) and 3.4.
+### 2026-12-01: hashing/estimate WIP reviewed and corrected locally
+
+Reviewed `9d262fb`; follow-up changes are in the working tree. Ponytail is
+active. See the [implementation review and measurements](docs/CUTOVER_HASHING_AND_ESTIMATE_PLAN.md#implementation-review-2026-12-01).
+
+- Selected **256 KiB**, after measuring 32/128/256 KiB against the original
+  buffer on 20,480 small files and a 512 MiB file. Small-file time stayed near
+  1.8 s; the warm large-file median was within about 1% of the original.
+- Corrected full-check/Quick-check wording and stale estimate comments.
+  Added phase timing and stopped the downtime clock once services restart.
+- Reconnection restores clocks from task timestamps and swap banners from
+  the existing wizard checkpoint. The existing reconnect policy still hides
+  Cancel conservatively. No new recovery state format was introduced.
+- Both hash passes announce their start immediately. Lock retry statistics
+  now count this worker only and measure actual sleep time.
+- Added regressions for rehearsal banners, reconnect banners, downtime
+  stopping, scanner-held hashes and cancellation in each actual inventory
+  pass through the orchestrator. The follow-up live qualification below also
+  passed with real disposable Windows services; original files stay intact
+  and no rename occurs.
+
+Passed: `cargo fmt --all -- --check`, Clippy with warnings denied,
+`npm.cmd run build`, the complete `npm.cmd run test:ui` (including carry
+review), and `cargo test --workspace --offline` (1,830 passed, 29 ignored;
+main library 1,696 passed, 21 ignored). The first sandboxed Rust run had eight
+Windows integration failures from denied process/registry/certificate access;
+the approved unrestricted rerun passed every suite. Logs:
+`.local-work/hashing-rust-unrestricted.log`, `hashing-clippy-resume.log`,
+`hashing-build-resume.log`, and `hashing-ui-verified.log`.
+
+**Live service cancellation passed, 2026-12-01.** The ignored qualification
+`real_services_restart_after_cancelling_each_htdocs_hash_pass` registered
+uniquely named vendor-copy Apache/MariaDB services on private loopback ports
+56429/56430. Cancellation in pass 1 and pass 2 restored both services, HTTP
+and SQL answered, the database row and all 4,097 site files were preserved,
+and no rename/swap marker occurred. A third case preserved an intentionally
+stopped Apache while restarting MariaDB. The test uses actual inventory,
+StopProduction and the real restart implementation through the automatic
+orchestrator; preparation and cold snapshot are fixture setup, not a full
+upgrade qualification. Runtime: 67.51 s. Clippy, formatting, PowerShell syntax
+and whitespace checks passed. Both disposable service registrations were
+confirmed absent afterward (SCM 1060), and both ports were released.
+
+Evidence: `.local-work/cancel-qualification-live.log`, exit-code file `0`, and
+`.local-work/cancel-live-0f860b6c756f834e/work-*/qualification-result.json`.
+The reusable runner is `scripts/test-cutover-cancellation.ps1`; it accepts an
+explicit library test binary and extracted vendor root and requests Windows
+elevation only when needed. It keeps fixture logs/data for inspection.
+
+**Mixed-file host diagnostic passed; VM run is pending, 2026-12-01.** Added the
+ignored `tests/cutover_hash_performance.rs` diagnostic and PowerShell runners.
+The 42-file self-check passed; Clippy, formatting and script syntax passed.
+The full host run passed with 200,032 files (1,154,195,556 bytes after resync)
+per tree: generation 58.610 s, initial copy 165.508 s, resync 0.469 s, both
+hash passes together 209.585 s in round 1 and 219.271 s in round 2. Both
+rounds matched all files with zero reported lock retries. Total diagnostic
+runtime 653.48 s; exit code 0. Evidence:
+`.local-work/hash-perf-bd60e492c4a845b18219bfd31ebaf84f/fixture/timings.json`
+(both rounds recorded) and the adjacent `diagnostic.log`/`exit-code.txt`.
+
+Owner confirmed Hyper-V `Windows11` is disposable. Its account has no
+password, and the attempted PowerShell Direct credential was rejected.
+No account/policy change was made. `scripts/test-cutover-hashing.ps1
+-TestBinary <optimized-test-exe> -VMName Windows11` successfully
+copied the internal diagnostic to
+`C:\XtbHashQualification-c8c6fbd82f5546b6975fb26997c6767c\run.cmd`, restoring
+the guest file-copy integration setting afterward. The owner started it;
+generation completed in 81.363 s. The owner then supplied a **round-one
+checkpoint only**, saved as
+`.local-work/hash-perf-vm-3eba5a7abbff4375bb02d75d89c2b504/timings-round1-user.json`.
+VM initial copy 144.893 s, resync 0.848 s, production hashing 92.216 s, copy
+hashing 326.866 s, complete check 419.248 s; both inventories contain 200,032
+files and match, with zero reported lock retries. Schema/profile/counts and
+event timing were validated against the host report.
+**Await the updated VM `fixture\timings.json` with rounds 1 and 2, and the
+console's final `test result: ok. 1 passed`.** The intermediate file does not
+prove the entire diagnostic finished. Host/VM work overlapped in early
+phases; do not describe the comparison as unloaded or cold-cache.
+
+Next: collect the owner's completed VM `fixture\timings.json` and compare
+phase timings with the load/cache limits stated above. This
+diagnostic does not include a database, service stop or full upgrade swap,
+so end-to-end VM downtime calibration remains separate. No real XAMPP
+files, services or database were touched. No installer was rebuilt, installed
+or published; `release/` still contains the previously verified 3.3.0 build
+and is stale against the hashing source changes. Any handover needs a version
+bump and the canonical release build. Then continue 3.4 kept PHP versions.
 
 ### Priority before 3.4: cutover hashing time and misleading estimate
 

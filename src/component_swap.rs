@@ -663,14 +663,14 @@ pub(crate) fn is_lock_error(e: &std::io::Error) -> bool {
         ))
 }
 
-static LOCK_RETRIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static LOCK_WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static LOCK_TOTALS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
 
-/// Process-wide (lock retries, milliseconds slept) so far in `retry_io_value`;
+/// This worker's (lock retries, milliseconds slept) so far in `retry_io_value`;
 /// a caller reports the difference between two readings.
 pub(crate) fn lock_retry_totals() -> (u64, u64) {
-    use std::sync::atomic::Ordering::Relaxed;
-    (LOCK_RETRIES.load(Relaxed), LOCK_WAIT_MS.load(Relaxed))
+    LOCK_TOTALS.with(|totals| totals.get())
 }
 
 /// Like `retry_io`, but for operations that hand back a value, such as
@@ -685,10 +685,12 @@ pub(crate) fn retry_io_value<T>(
         match op() {
             Ok(v) => return Ok(v),
             Err(e) if is_lock_error(&e) && start.elapsed() < timeout => {
-                use std::sync::atomic::Ordering::Relaxed;
-                LOCK_RETRIES.fetch_add(1, Relaxed);
-                LOCK_WAIT_MS.fetch_add(100, Relaxed);
-                std::thread::sleep(Duration::from_millis(100))
+                let waiting = Instant::now();
+                std::thread::sleep(Duration::from_millis(100));
+                LOCK_TOTALS.with(|totals| {
+                    let (count, ms) = totals.get();
+                    totals.set((count + 1, ms + waiting.elapsed().as_millis() as u64));
+                });
             }
             Err(e) => return Err(e),
         }
@@ -981,6 +983,35 @@ mod tests {
 mod lock_retry_tests {
     use super::*;
     use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn hashing_retries_a_locked_file_and_counts_only_this_worker() {
+        let dir = std::env::temp_dir().join(format!("hash-lock-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("file.txt");
+        std::fs::write(&path, b"contents").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let before = lock_retry_totals();
+        let release = std::thread::spawn(move || {
+            assert_eq!(lock_retry_totals(), (0, 0));
+            std::thread::sleep(Duration::from_millis(250));
+            drop(held);
+        });
+        assert_eq!(
+            crate::hash::sha256_file(&path).unwrap(),
+            crate::hash::sha256_bytes(b"contents")
+        );
+        let after = lock_retry_totals();
+        assert!(after.0 > before.0);
+        assert!(after.1 >= before.1 + 100);
+        release.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn copy_and_remove_wait_out_a_scanner_holding_the_file() {

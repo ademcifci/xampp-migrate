@@ -661,8 +661,9 @@ impl PrepareExecutor for RealExecutor {
                 let bytes_to_copy = preview_bytes + 2 * datadir_bytes;
                 // While stopped, the promote also reads every htdocs file
                 // twice (production and the copy) to check it, unless the
-                // quick check (sizes and dates) is on. Counted at the copy
-                // rate, which is the slower of the two.
+                // quick check (sizes and dates) is on. Retain the legacy
+                // numeric estimate for saved-run compatibility only: copy
+                // throughput does not predict serial per-file checks.
                 let htdocs = prod.join("htdocs");
                 let htdocs_bytes = crate::disk::dir_size(&htdocs);
                 let htdocs_files = walkdir::WalkDir::new(&htdocs)
@@ -679,14 +680,19 @@ impl PrepareExecutor for RealExecutor {
                     htdocs_files,
                     measured_bytes_per_sec: rate,
                     estimated_seconds,
-                    note: "The downtime can't be predicted: while your sites are stopped, every htdocs file is read twice (your current install, then the copy), and many small files take far longer than their size suggests."
+                    note: "The downtime can't be predicted. Full checking reads both htdocs trees while sites are stopped; Quick check compares sizes and dates. Many small files can take far longer than their size suggests."
                         .into(),
                 };
                 done(
                     format!(
-                        "Not estimated. htdocs holds {} ({:.1} GB); sites stay stopped while each is checked twice",
+                        "Not estimated. htdocs holds approximately {} ({:.1} GiB); {}",
                         crate::plural(htdocs_files as usize, "file"),
-                        htdocs_bytes as f64 / (1u64 << 30) as f64
+                        htdocs_bytes as f64 / (1u64 << 30) as f64,
+                        if crate::file_inventory::quick_htdocs_promote_check_requested() {
+                            "Quick check compares sizes and dates while sites are stopped"
+                        } else {
+                            "full checking reads both trees while sites are stopped"
+                        }
                     ),
                     serde_json::to_value(&estimate)?,
                 )

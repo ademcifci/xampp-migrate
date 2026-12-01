@@ -804,7 +804,7 @@ fn htdocs_limit_blocker_with(production_root: &Path, depth: usize, files: usize)
         Ok(scan) if scan.risk_label() == "over_limit" => Some(format!(
             "htdocs is larger than the full upgrade is set to check while your sites are stopped: {}. \
              Raise the limit in Settings → Promote / htdocs reconcile limits (up to 2,000,000 files and \
-             64 levels; a larger htdocs means a longer outage, which the downtime estimate shows), or \
+             64 levels; a larger htdocs can mean a longer outage of unknown duration), or \
              move sites you no longer use out of htdocs. The command-line tool reads \
              XAMPP_TOOLBOX_HTDOCS_RECONCILE_MAX_FILES and XAMPP_TOOLBOX_HTDOCS_RECONCILE_DEPTH",
             if scan.over_file_limit {
