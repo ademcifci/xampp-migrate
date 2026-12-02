@@ -409,3 +409,44 @@ Windows11 was checkpointed and the verified MSI plus a timing collector staged
 for full-upgrade testing. No installation swap was performed by the agent,
 and no guest account/sign-in policy was changed. Installer/GUI testing and
 full-upgrade VM downtime remain pending the owner's staged run/report.
+
+## Full-upgrade VM report received, 2026-12-02
+
+The owner supplied the collector's report for run `20261201-214116`:
+`.local-work/qualification-3.3.1-kit/results/vm-run-20261201-214116-user.json`.
+Its adjacent validation receipt checks all ten required task records,
+completed statuses, monotonic timestamps, per-task durations and the derived
+stop-to-restart window. The backend records a completed live upgrade, not a
+rehearsal. Source report SHA-256:
+`721C2DFA9D527DED9337C23A2ED555638586BDBC0F57AAF6E6D31D7068788A03`.
+
+| Measurement | Seconds | Rounded duration |
+| --- | ---: | --- |
+| Entire cutover | 3943.854 | 65m 44s |
+| Stop request to restart completion | 3734.747 | 62m 15s |
+| Service stop | 45.784 | 46s |
+| Cold database snapshot | 43.999 | 44s |
+| Promote tree | 3637.263 | 60m 37s |
+| Configuration validation | 1.801 | 2s |
+| Service restart | 5.886 | 6s |
+| Final health check | 121.230 | 2m 1s |
+
+Promote accounts for 97.39% of the maintenance window. It contains multiple
+operations, so this does **not** measure hashing alone. The supplied report
+does not include per-pass file/byte totals, elapsed times, lock retries or
+resync/copy summaries. Obtain the VM's diagnostic startup/version and pass
+start/end entries, then the relevant robocopy summaries to localize the delay.
+Do not extrapolate the separate mixed-file diagnostic into this real run or
+name antivirus, storage or CPU as the cause without further evidence.
+
+The health message reports no regressions, MariaDB responding and 63 of 77
+URLs answering without a PHP error. The baseline reported 60 of 77 URLs
+answering 2xx/3xx; these summary counts do not prove every site or database
+works. The owner cannot remember the manual checks, so those remain unknown.
+
+Candidate identity also remains unconfirmed: `expected_candidate: 3.3.1` is a
+collector constant, and the running GUI version array is empty. It does not
+prove the upgrade used 3.3.1. Banner and cancellation behavior were not
+remembered. This is useful backend completion/timing evidence, with VM
+qualification still open. The maintenance window is not an independently
+measured HTTP outage. Host production XAMPP was not touched.

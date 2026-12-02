@@ -100,3 +100,15 @@ No candidate should be described as VM-qualified or published on that basis.
 The owner requested a stop/resume point before reporting the staged
 installer/upgrade status. Nothing was pushed or published; host XAMPP was
 untouched. If a guest upgrade has started, ending the chat does not stop it.
+
+### VM report received, 2026-12-02
+
+The owner subsequently supplied a backend-completed live-upgrade report:
+65m 44s total cutover, 62m 15s stop-to-restart window, with 60m 37s in promote.
+All task durations and ordering validate. The report records no health
+regressions, but it does not separate hashing from copying and does not
+identify the running app version: the GUI-version array is empty, while the
+expected version is a collector constant. The owner cannot remember the
+manual version, site/database or banner/cancellation checks. Keep VM
+qualification open and obtain diagnostic logs; see
+[the complete evidence and limits](CUTOVER_HASHING_AND_ESTIMATE_PLAN.md#full-upgrade-vm-report-received-2026-12-02).

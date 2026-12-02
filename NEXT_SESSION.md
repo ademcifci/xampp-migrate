@@ -2,6 +2,33 @@
 
 ## Start here
 
+### 2026-12-02: VM completion report received; long promote needs detailed logs
+
+Owner supplied the timing collector's report for run `20261201-214116`.
+All ten tasks are done, `rehearsal` is false, and the backend records a
+completed live upgrade of guest `C:\xampp`. Task timestamps, durations and
+ordering were validated. Total cutover: **3,943.854 s (65m 44s)**;
+stop-request through restart completion: **3,734.747 s (62m 15s)**;
+`promote_tree`: **3,637.263 s (60m 37s)**, 97.39% of that maintenance window.
+The report does not split promote into resync, hashing and installation copy,
+so it cannot establish which part caused the delay or an independent HTTP
+outage duration. Health reports no regressions, 63/77 URLs passing the final
+check and MariaDB responding (baseline: 60/77 URLs answering 2xx/3xx).
+
+**Do not mark 3.3.1 VM-qualified yet.** `expected_candidate` is hardcoded by
+the collector, and `running_gui_product_versions` is empty. The owner cannot
+remember About, manual site/database checks or the hash/cancellation/banner
+observations; these remain unknown. Next evidence: the VM work folder's
+`logs/session-*.jsonl*` startup/version entries and site-file pass start/end
+messages, followed by copy-log summaries if needed. Do not attribute the
+hour to hashing, the VM, antivirus or the 3.3.1 binary without that evidence.
+
+Original report preserved verbatim at
+`.local-work/qualification-3.3.1-kit/results/vm-run-20261201-214116-user.json`;
+validation receipt: adjacent `vm-run-20261201-214116-validation.json`.
+See [the updated hashing evidence](docs/CUTOVER_HASHING_AND_ESTIMATE_PLAN.md#full-upgrade-vm-report-received-2026-12-02).
+The verified 3.4.0 candidate below is unchanged; host `D:\xampp` was untouched.
+
 ### 2026-12-02: 3.4.0 built and verified; VM acceptance remains pending
 
 Owner confirmed the Windows11 full upgrade with 3.3.1 had **not started**, then
