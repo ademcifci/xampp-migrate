@@ -2,6 +2,48 @@
 
 ## Start here
 
+### 2026-12-02: 3.4.1 built, verified and copied into Windows11
+
+Four-reader full htdocs verification is built from clean source
+`80c60b03934a0317a26bc2dfe9d21c76cfe6371a`. Canonical build:
+`scripts/build-gui-release.ps1`, no skipped gates. Successful full rerun:
+**1,849 Rust tests passed / 33 ignored; 1,385 browser assertions plus carry
+review/keyboard checks; lint, audits, notices and packaging regressions passed**.
+Initial gate failed the existing browser "lost test stack offers rebuilding"
+scenario; the required Chromium refresh and complete rerun passed without GUI
+or test source changes. Failed and successful logs are preserved as
+`.local-work/release-3.4.1-candidate.log` and `...-candidate-retry.log`.
+
+The build regenerated `release-hashes.json` and extracted/verified the MSI app
+and notices (`msi_payload_matches_exe: true`). Independent checks rehashed and
+measured all five artifacts, matched GUI/CLI against `target/release`, matched
+MSI against the canonical bundle and Inno MSI input, and checked GUI product
+version / CLI version = 3.4.1. Inno payload was not independently extracted.
+Proof: `.local-work/release-3.4.1-independent-verification.json` and readable
+`.local-work/release-3.4.1-verification.md`. Both prior 3.4.0 and 3.3.1 candidate
+archives remain hash-identical. Release status is CURRENT.
+
+Artifacts (names, bytes and complete SHA-256 values are in `release-hashes.json`):
+- GUI `xampp-toolbox-gui-3.4.1.exe`: 24,025,600 bytes.
+- MSI `XAMPP Toolbox_3.4.1_x64_en-US.msi`: 9,109,504 bytes,
+  `A5EA18607D770F95598E0694E2DBC09F29E442738477B9B2E3BA2E080C10252D`.
+- CLI `xampp-toolbox-3.4.1.exe`: 12,832,256 bytes.
+- Inno `XAMPP-Toolbox-3.4.1-x64-setup.exe`: 10,926,562 bytes.
+- Notices: 772,904 bytes (unchanged).
+
+**Primary MSI copied into Windows11, installation not launched:**
+`C:\XtbCandidate-3.4.1-03c94252dbe942ae8a66de078bdaf5c2\RUN-INSTALL.cmd`.
+The same folder contains the MSI and `candidate.json`; the launcher runs the
+interactive MSI and logs to `install.log`. Staging receipt:
+`.local-work/candidate-3.4.1-vm-b48b4708d7694c48ad8f3ebee3350468/prepared-vm.json`.
+Guest Service Interface was enabled before and after; no checkpoint was changed.
+Only the Toolbox installer was staged, with no XAMPP or database changes.
+
+**Full VM upgrade acceptance and actual 3.4.1 downtime remain unmeasured.**
+The 4.51x result below is from separate first-read sample groups, not an actual
+3.4.1 cutover. Real disposable-service cancellation qualification passed, but
+do not mark the candidate VM-qualified or revert/re-run the VM automatically.
+
 ### 2026-12-02: first-read trial supports four readers; 3.4.1 candidate
 
 The owner returned the schema-2 VM diagnostic. Identity matches
