@@ -450,3 +450,50 @@ prove the upgrade used 3.3.1. Banner and cancellation behavior were not
 remembered. This is useful backend completion/timing evidence, with VM
 qualification still open. The maintenance window is not an independently
 measured HTTP outage. Host production XAMPP was not touched.
+
+## Follow-up logs confirm 3.3.1 and localize the delay, 2026-12-02
+
+The owner supplied 130 JSONL entries containing historical startups and this
+run's hash progress. PID **6528** records startup as
+`version=3.3.1 commit=126466d614e9` at `2026-12-01T23:00:02.9660085Z`, then
+both pass starts and completions inside run `20261201-214116`'s promote
+interval. This resolves the earlier candidate-identity uncertainty. The
+historical 2.0.38 and other startup entries belong to earlier processes/runs.
+
+| Operation | Start (UTC) | Finish (UTC) | Seconds |
+| --- | --- | --- | ---: |
+| Original htdocs, pass 1 | Dec 1 23:03:54.3823615 | Dec 1 23:56:33.9104976 | 3159.528 |
+| Preview htdocs, pass 2 | Dec 1 23:56:34.1041379 | Dec 1 23:58:42.7683729 | 128.664 |
+| Combined hashing | | | 3288.192 |
+| Other promote time | | | 349.071 |
+
+Both passes report **232,694 files and 10.7 GiB** (the byte display is rounded).
+Every supplied periodic retry count is zero, and neither completion reports
+retries. Pass 1 takes **24.56 times** pass 2. Hashing accounts for **90.40%**
+of the 3,637.263-second promote task. Time before pass 1 is 13.477 s,
+between passes 0.194 s, and after pass 2 is 335.400 s. These residuals identify
+where time lies; they do not independently identify each copy/rename operation.
+
+This confirms that original-tree inventory/content hashing is the main delay
+in the real run. It does not establish a storage, cache, CPU/scheduling or
+antivirus cause. Zero application lock retries does not rule out OS/filter
+delays in successful opens or reads. The source and preview scans use the
+same walker and SHA-256 helper; source link handling is an explicit parameter.
+The shared hashing implementation is unchanged between 3.3.1 and 3.4.0
+(`src/hash.rs` unchanged; `src/file_inventory.rs` changes only operator settings).
+Do not describe 3.4 as fixing this observed slowdown.
+
+The next useful experiment is read-only profiling of these actual trees on
+the disposable VM: separate enumeration/metadata/open/read costs and repeat
+the scans in reverse order. That can distinguish a persistent original-tree
+slowdown from first-read/cache/order or changing load effects. Preserve the
+data, keep full checking available, and do not change antivirus policy as a
+substitute for measurement.
+
+Raw evidence:
+`.local-work/qualification-3.3.1-kit/results/vm-run-20261201-214116-hash-log-user.jsonl`.
+SHA-256: `A5C4B58D5F87FF42970B5DAD98C527D5A15F01E99D825594630708D6A4EDDFAD`.
+Adjacent `vm-run-20261201-214116-hash-analysis.json` records validated process
+identity, timestamp-derived durations, ratios and remaining limits. Manual
+site/database and banner/cancellation checks remain unknown; these logs resolve
+version and timing, not complete VM acceptance.

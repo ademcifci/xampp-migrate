@@ -2,7 +2,39 @@
 
 ## Start here
 
-### 2026-12-02: VM completion report received; long promote needs detailed logs
+### 2026-12-02: 3.3.1 confirmed; original htdocs hash takes 52m 39.5s
+
+Follow-up JSONL logs identify the live-upgrade worker as **PID 6528,
+version 3.3.1, source `126466d614e9`**, started at 23:00:02.966 UTC on
+2026-12-01 (10:00:02.966 Sydney, 2026-12-02). Both pass records share that
+PID and fall inside the supplied run's promote interval. Earlier startup
+entries are historical versions, not the version of this upgrade.
+
+- Original `C:\xampp\htdocs`: **3159.528 s (52m 39.5s)**.
+- Preview `htdocs`: **128.664 s (2m 08.7s)**.
+- Both report **232,694 files, 10.7 GiB**, and no lock retries.
+- Hashing together: **3288.192 s (54m 48.2s)**, 90.40% of promote.
+- Remaining promote work: 349.071 s; 335.400 s occurs after pass 2.
+
+The first scan is 24.56 times slower than the second. This localizes the
+principal delay to the original-tree inventory/hash scan, but does not
+identify disk/metadata latency, cache/order effects, transient VM load or
+filesystem filtering as the cause. No OS-level trace was supplied. Both passes
+use the shared walker/hash helper; **3.4.0 has the same hashing implementation**
+as 3.3.1, so the new kept-PHP feature does not establish a speed fix here.
+
+Next diagnostic: read-only profiling of the actual original/new trees on the
+disposable VM, separating enumeration, metadata/open/read time and repeat scans
+in reversed order. Keep full integrity checking enabled; do not change antivirus
+settings or infer a specific cause from these logs. Manual site/database and
+banner/cancellation observations remain unknown, so VM acceptance is still open.
+
+Evidence: `.local-work/qualification-3.3.1-kit/results/` contains
+`vm-run-20261201-214116-hash-log-user.jsonl` (verbatim supplied lines) and
+`vm-run-20261201-214116-hash-analysis.json` (validated identity and timings).
+See [the detailed follow-up](docs/CUTOVER_HASHING_AND_ESTIMATE_PLAN.md#follow-up-logs-confirm-331-and-localize-the-delay-2026-12-02).
+
+### 2026-12-02: initial VM completion report (identity resolved above)
 
 Owner supplied the timing collector's report for run `20261201-214116`.
 All ten tasks are done, `rehearsal` is false, and the backend records a

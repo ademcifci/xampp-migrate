@@ -112,3 +112,12 @@ expected version is a collector constant. The owner cannot remember the
 manual version, site/database or banner/cancellation checks. Keep VM
 qualification open and obtain diagnostic logs; see
 [the complete evidence and limits](CUTOVER_HASHING_AND_ESTIMATE_PLAN.md#full-upgrade-vm-report-received-2026-12-02).
+
+Follow-up logs now confirm the worker was 3.3.1, source `126466d614e9`, PID 6528.
+Original-tree hashing took 3159.528 s; preview hashing took 128.664 s. Both
+reported 232,694 files, 10.7 GiB and no lock retries. Hashing is 90.40% of
+promote, dominated by the original tree. This identifies the main delayed
+operation but not the OS/storage/cache/filter cause. See
+[the validated pass evidence](CUTOVER_HASHING_AND_ESTIMATE_PLAN.md#follow-up-logs-confirm-331-and-localize-the-delay-2026-12-02).
+The original-tree slowdown remains unresolved; 3.4 shares this hashing code.
+Manual site/database and banner/cancellation acceptance checks remain unknown.
