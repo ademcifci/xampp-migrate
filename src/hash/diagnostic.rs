@@ -68,6 +68,10 @@ fn plain_root(root: &Path) -> io::Result<PathBuf> {
 }
 
 fn sample(root: &Path) -> io::Result<(Vec<PathBuf>, Listing)> {
+    sample_window(root, 0)
+}
+
+fn sample_window(root: &Path, skip: usize) -> io::Result<(Vec<PathBuf>, Listing)> {
     let started = Instant::now();
     let mut listing = Listing::default();
     let mut candidates = BTreeMap::new();
@@ -108,7 +112,7 @@ fn sample(root: &Path) -> io::Result<(Vec<PathBuf>, Listing)> {
             .map_err(io::Error::other)?
             .to_owned();
         candidates.insert((rank(&relative), relative), metadata.len());
-        if candidates.len() > MAX_FILES {
+        if candidates.len() > MAX_FILES + skip {
             candidates.pop_last();
         }
         if listing.files % 20_000 == 0 {
@@ -123,6 +127,7 @@ fn sample(root: &Path) -> io::Result<(Vec<PathBuf>, Listing)> {
     let mut bytes = 0;
     let selected = candidates
         .into_iter()
+        .skip(skip)
         .filter_map(|((_, path), size)| {
             if bytes + size > MAX_BYTES {
                 return None;
@@ -133,6 +138,101 @@ fn sample(root: &Path) -> io::Result<(Vec<PathBuf>, Listing)> {
         .collect();
     listing.seconds = started.elapsed().as_secs_f64();
     Ok((selected, listing))
+}
+
+fn match_paths(
+    roots: &[PathBuf; 2],
+    selected: Vec<PathBuf>,
+) -> io::Result<(Vec<PathBuf>, u64, Vec<serde_json::Value>)> {
+    let mut paths = Vec::new();
+    let mut bytes = 0;
+    let mut unmatched = Vec::new();
+    for path in selected {
+        let a = regular_file(&roots[0], &path)?;
+        let b = regular_file(&roots[1], &path)?;
+        if a.is_some()
+            && a == b
+            && a.unwrap_or(0) <= MAX_FILE_BYTES
+            && bytes + a.unwrap_or(0) <= MAX_BYTES
+        {
+            bytes += a.unwrap_or(0);
+            paths.push(path);
+        } else {
+            unmatched.push(serde_json::json!({"path":path, "source_bytes":a, "copy_bytes":b,
+                "note":"null means missing, non-file or reparse path; a size difference is not proof of data loss"}));
+        }
+    }
+    Ok((paths, bytes, unmatched))
+}
+
+fn difference_paths(paths: &[PathBuf], first: &[String], second: &[String]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .zip(first.iter().zip(second))
+        .filter_map(|(path, (a, b))| (a != b).then_some(path.clone()))
+        .collect()
+}
+
+fn first_read_groups(
+    roots: &[PathBuf; 2],
+    paths: &[PathBuf],
+    mut save: impl FnMut(&[serde_json::Value]) -> io::Result<()>,
+) -> io::Result<Vec<serde_json::Value>> {
+    // New paths (rank window 2048..4096) avoid those read by the previous kit.
+    // Split by descending size round-robin to reduce group payload imbalance.
+    let mut sized = paths
+        .iter()
+        .map(|path| regular_file(&roots[0], path).map(|size| (size.unwrap_or(0), path.clone())))
+        .collect::<io::Result<Vec<_>>>()?;
+    sized.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut groups = vec![Vec::new(); 6];
+    let mut bytes = [0u64; 6];
+    for (i, (size, path)) in sized.into_iter().enumerate() {
+        groups[i % 6].push(path);
+        bytes[i % 6] += size;
+    }
+    let counts = [1, 2, 4, 4, 2, 1];
+    let mut baseline: Vec<[Option<Vec<String>>; 2]> = (0..6).map(|_| [None, None]).collect();
+    let mut rows = Vec::new();
+    for phase in ["first_read", "repeat"] {
+        for (group, paths) in groups.iter().enumerate() {
+            if paths.is_empty() {
+                continue;
+            }
+            let order = if group.is_multiple_of(2) {
+                [0, 1]
+            } else {
+                [1, 0]
+            };
+            for tree in order {
+                jobs::check_cancelled().map_err(io::Error::other)?;
+                let (retries0, wait0) = crate::component_swap::lock_retry_totals();
+                let started = Instant::now();
+                let (hashes, timings) = read_sample(&roots[tree], paths, counts[group])?;
+                let seconds = started.elapsed().as_secs_f64();
+                let (retries, wait) = crate::component_swap::lock_retry_totals();
+                let changed = baseline[group][tree]
+                    .as_ref()
+                    .map(|other| difference_paths(paths, &hashes, other));
+                let differences = baseline[group][1 - tree]
+                    .as_ref()
+                    .map(|other| difference_paths(paths, &hashes, other));
+                rows.push(serde_json::json!({"group":group, "phase":phase, "tree":tree, "readers":counts[group],
+                    "files":paths.len(), "bytes":bytes[group], "seconds":seconds, "worker_seconds":timings,
+                    "lock_retries":retries-retries0, "retry_wait_ms":wait-wait0,
+                    "changed_paths":changed, "different_paths":differences}));
+                if baseline[group][tree].is_none() {
+                    baseline[group][tree] = Some(hashes);
+                }
+                println!(
+                    "Disjoint group {group}, {phase}, tree {tree}, {} readers: {seconds:.3}s",
+                    counts[group]
+                );
+                save(&rows)?;
+            }
+        }
+    }
+    Ok(rows)
 }
 
 fn regular_file(root: &Path, relative: &Path) -> io::Result<Option<u64>> {
@@ -286,35 +386,33 @@ pub fn compare_trees(first: &Path, second: &Path, report: &Path) -> io::Result<(
         .open(report)?;
     let (selected, listing) = sample(&roots[0])?;
     let matching_started = Instant::now();
-    let mut paths = Vec::new();
-    let mut unmatched = 0;
-    let mut bytes = 0;
-    for relative in selected {
-        let a = regular_file(&roots[0], &relative)?;
-        let b = regular_file(&roots[1], &relative)?;
-        if a.is_some()
-            && a == b
-            && a.unwrap_or(0) <= MAX_FILE_BYTES
-            && bytes + a.unwrap_or(0) <= MAX_BYTES
-        {
-            bytes += a.unwrap_or(0);
-            paths.push(relative);
-        } else {
-            unmatched += 1;
-        }
-    }
+    let (paths, bytes, unmatched) = match_paths(&roots, selected)?;
     let matching_seconds = matching_started.elapsed().as_secs_f64();
     if paths.is_empty() {
         return Err(io::Error::other("no matching regular files to sample"));
     }
     let mut readings = Vec::new();
     let mut baseline: [Option<Vec<String>>; 2] = [None, None];
-    let save = |readings: &[Reading]| -> io::Result<()> {
+    let (fresh, fresh_listing) = sample_window(&roots[0], MAX_FILES)?;
+    let (fresh_paths, fresh_bytes, fresh_unmatched) = match_paths(&roots, fresh)?;
+    let mut save = |readings: &[Reading],
+                    first_reads: &[serde_json::Value],
+                    baseline: &[Option<Vec<String>>; 2]|
+     -> io::Result<()> {
+        let differences = baseline[0]
+            .as_ref()
+            .zip(baseline[1].as_ref())
+            .map(|(a, b)| difference_paths(&paths, a, b));
         let data = serde_json::json!({
-            "schema_version": 1, "roots": roots, "listing_first_tree": listing,
+            "schema_version": 2, "roots": roots, "listing_first_tree": listing,
             "completed": readings.len() == 12,
             "matching_seconds": matching_seconds, "sample_files": paths.len(), "sample_bytes": bytes,
-            "unmatched_selected_files": unmatched, "sample_paths": paths,
+            "unmatched_selected_files": unmatched.len(), "unmatched_paths":unmatched, "sample_paths": paths,
+            "different_paths": differences,
+            "first_read_trial": {"excluded_prior_rank_paths":MAX_FILES, "listing":fresh_listing,
+                "sample_files":fresh_paths.len(), "sample_bytes":fresh_bytes, "unmatched_paths":fresh_unmatched,
+                "note":"Six disjoint size-balanced groups, 1/2/4/4/2/1 readers, each read once per tree then repeated. Previously sampled rank window excluded. External cache/background activity uncontrolled; not a cold-cache claim.",
+                "readings":first_reads},
             "limits": {"files": MAX_FILES, "bytes": MAX_BYTES, "file_bytes": MAX_FILE_BYTES, "listing_seconds": MAX_LISTING_SECONDS, "listing_entries": MAX_ENTRIES},
             "cache_context": "Uncontrolled; listing and earlier reads warm caches. Both orders measured, no cache flush.",
             "scope": "Bounded sample only, not full integrity verification or an outage measurement. Live writes may explain differences. Worker times are sums, not wall times.",
@@ -326,8 +424,10 @@ pub fn compare_trees(first: &Path, second: &Path, report: &Path) -> io::Result<(
         serde_json::to_writer_pretty(&mut output, &data)?;
         output.flush()
     };
-    let mut save = save;
-    save(&readings)?;
+    save(&readings, &[], &baseline)?;
+    let first_reads = first_read_groups(&roots, &fresh_paths, |rows| {
+        save(&readings, rows, &baseline)
+    })?;
     // Reverse both reader count and tree order in the second sweep.
     for (readers, order) in [
         (1, [0, 1]),
@@ -363,7 +463,7 @@ pub fn compare_trees(first: &Path, second: &Path, report: &Path) -> io::Result<(
                 baseline[tree] = Some(hashes);
             }
             println!("Tree {tree}, {readers} readers: {:.3}s", seconds);
-            save(&readings)?;
+            save(&readings, &first_reads, &baseline)?;
         }
     }
     Ok(())
@@ -420,6 +520,7 @@ mod tests {
         assert_eq!(data["readings"].as_array().unwrap().len(), 12);
         assert!(data["readings"][0]["differs_from_other_tree"].is_null());
         assert_eq!(data["readings"][1]["differs_from_other_tree"], 1);
+        assert_eq!(data["different_paths"][0], "same-size.txt");
         assert_eq!(data["readings"][11]["tree"], 0);
         assert_eq!(data["readings"][11]["changed_since_first_read"], 0);
         assert_eq!(data["readings"][11]["worker_seconds"]["bytes_read"], 3);
@@ -470,11 +571,60 @@ mod tests {
         let (paths, listing) = sample(&a).unwrap();
         assert_eq!(listing.files, MAX_FILES + 10);
         assert_eq!(paths.len(), MAX_FILES);
+        let (next_paths, _) = sample_window(&a, MAX_FILES).unwrap();
+        assert_eq!(next_paths.len(), 10);
+        assert!(next_paths.iter().all(|path| !paths.contains(path)));
         assert!(compare_trees(&a, &b, &a.join("report.json")).is_err());
         let report = root.join("report.json");
         std::fs::write(&report, "preserved").unwrap();
         assert!(compare_trees(&a, &b, &report).is_err());
         assert_eq!(std::fs::read_to_string(&report).unwrap(), "preserved");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn disjoint_groups_read_each_path_once_before_repeats_and_report_unmatched_paths() {
+        let root = std::env::temp_dir().join(format!("hash-first-read-{}", std::process::id()));
+        let roots = [root.join("a"), root.join("b")];
+        for tree in &roots {
+            std::fs::create_dir_all(tree).unwrap();
+        }
+        let paths: Vec<PathBuf> = (0..18).map(|i| format!("file-{i}").into()).collect();
+        for (i, path) in paths.iter().enumerate() {
+            for tree in &roots {
+                std::fs::write(tree.join(path), vec![i as u8; i + 1]).unwrap();
+            }
+        }
+        let mut saves = 0;
+        let rows = first_read_groups(&roots, &paths, |rows| {
+            saves += 1;
+            assert_eq!(rows.len(), saves);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(rows.len(), 24);
+        assert_eq!(saves, 24);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["phase"] == "first_read" && row["tree"] == 0)
+                .map(|row| row["files"].as_u64().unwrap())
+                .sum::<u64>(),
+            18
+        );
+        for row in rows.iter().skip(12) {
+            assert_eq!(row["phase"], "repeat");
+            assert!(row["changed_paths"].as_array().unwrap().is_empty());
+            assert!(row["different_paths"].as_array().unwrap().is_empty());
+            assert_eq!(row["worker_seconds"]["bytes_read"], row["bytes"]);
+        }
+        std::fs::remove_file(roots[1].join(&paths[0])).unwrap();
+        std::fs::write(roots[1].join(&paths[1]), b"size changed").unwrap();
+        let (matched, _, unmatched) = match_paths(&roots, paths.clone()).unwrap();
+        assert_eq!(matched.len(), 16);
+        assert_eq!(unmatched[0]["path"], paths[0].to_string_lossy().as_ref());
+        assert!(unmatched[0]["copy_bytes"].is_null());
+        assert_eq!(unmatched[1]["source_bytes"], 2);
+        assert_eq!(unmatched[1]["copy_bytes"], 12);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

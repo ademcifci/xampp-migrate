@@ -560,3 +560,54 @@ for the production walker, retain existing limits/link handling/progress, run
 real cutover cancellation qualification, and build a newly versioned candidate
 through the canonical release gate. No new installable release is implied by
 this diagnostic.
+
+### VM sample result and first-read follow-up (2026-12-02)
+
+The returned VM report matches diagnostic SHA-256
+`ED11CBED15E996C1E2D1EF8D7063BA972CF1BA5C0B52E616185CB0CDAAAD4A03`.
+All 12 rows completed on Windows 11 Pro build 26200, 10 logical processors,
+6,434,652,160 bytes RAM. Original listing found 236,567 files (3,873 more than
+the earlier full-upgrade log), 11,590,257,327 bytes, in 21.800s; metadata took
+18.543s of that time. 68 large files were excluded from selection. Matching
+sample: 2,010 files, 38,340,501 bytes, and 38 unmatched selected paths.
+
+| Measurement | Original tree | New tree |
+|---|---:|---:|
+| First serial sample | 26.033s | 17.316s |
+| Successful file opening within first sample | 24.890s (95.61%) | 16.401s (94.72%) |
+| Reading within first sample | 0.220s | 0.129s |
+| Digest computation within first sample | 0.0165s | 0.0147s |
+| Final warm serial sample | 0.543s | 0.544s |
+| Reversed-order warm four-reader sample | 0.162s | 0.160s |
+| Warm four-reader speedup | 3.35x | 3.40x |
+
+No lock retries occurred. One same-size sampled file consistently differed
+between trees; all repeat reads within each tree were stable. The unmatched
+paths and single content difference are not proof of data loss: these are
+post-upgrade trees with possible application writes, and even their file count
+differs from the upgrade log. The v1 report omits the differing path names.
+
+This localizes the slow sample to successful first opens, not digest CPU or
+bulk reads. It does not identify the OS cause. The 48x original-tree serial
+first-to-repeat change is cache/order/load-sensitive and must not be presented
+as a parallel speedup. All parallel rows came after serial reads had warmed
+the same sample; the slow first-read case remains unmeasured for 2/4 readers.
+
+Schema 2 therefore adds a first-read trial before repeating the original sample.
+It selects the next 2,048 ranked paths, excluding the previous kit's path range,
+with the same 128 MiB / 16 MiB file caps. Six disjoint groups are assigned
+1/2/4/4/2/1 readers. Descending file sizes are distributed round-robin, and
+file/byte counts are reported per group. Group tree order alternates. Every
+group is read once on each tree before repeat reads start. Background caching
+is still uncontrolled: this is first diagnostic use of those groups, not a
+guaranteed cold-cache experiment. Small trees may lack a second sample window.
+
+The report now names sampled content differences and unmatched paths (including
+both sizes, or null for unavailable/non-file/reparse paths), plus changes and
+differences in each disjoint group. It copies no file contents and automatically
+repairs nothing. First-read rows are saved incrementally. Use the same build,
+staging and guest-run commands above; the kit uses a new unique guest directory.
+
+Verbatim VM evidence and calculations are retained under
+`.local-work/hash-sample-vm-9da58cbad47a4e858dcd720acd96026d/` as
+`vm-result-20261202-104836-user.json` and `vm-result-analysis.json`.

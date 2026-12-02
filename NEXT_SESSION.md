@@ -2,6 +2,45 @@
 
 ## Start here
 
+### 2026-12-02: VM result identifies first-open delay; first-read trial follows
+
+Owner returned the staged benchmark's `RESULT.json`. Executable SHA matches
+the staged kit exactly, and all 12 rows completed. Original listing: 236,567
+files / 11,590,257,327 bytes, 21.800s; 68 files over 16 MiB excluded from
+selection, no listing limit or links encountered. The current tree contains
+3,873 more files than the earlier upgrade's 232,694-file log: do not treat
+this as the identical dataset or extrapolate an outage duration.
+
+- Matching sample: 2,010 files / 38,340,501 bytes; 38 selected paths unmatched.
+- Original first serial: 26.033s, including **24.890s opening files (95.61%)**;
+  reading 0.220s, digest 0.0165s, path metadata 0.789s.
+- New tree first serial: 17.316s, including **16.401s opening (94.72%)**.
+- Final warm serial: 0.543s original / 0.544s new; warm four readers:
+  0.162s / 0.160s, **3.35x / 3.40x faster**. No lock retries in any row.
+- **One stable same-size content difference** between trees. No sampled file
+  changes within either tree across repeats. The 38 unmatched paths can be
+  missing, different sizes or non-regular paths; the compact v1 report does
+  not name them. Neither count establishes corruption or upgrade data loss.
+
+The bottleneck is successful first opens, not SHA-256 computation. Cache or
+filter behavior and changing load remain possible; no specific OS cause is
+proven. **Parallel first reads were not measured:** the original benchmark
+read every sampled file serially before testing parallel readers. Warm gains
+support the candidate but cannot establish a fix for the 52-minute scan.
+
+Verbatim evidence and validated calculations:
+`.local-work/hash-sample-vm-9da58cbad47a4e858dcd720acd96026d/vm-result-20261202-104836-user.json`
+and adjacent `vm-result-analysis.json`. Raw evidence SHA-256:
+`5A306BD02286ADC820EC37065A395E0EC6C88B678441BA4026FD78CEEE18334F`.
+
+Follow-up diagnostic schema 2 adds six disjoint size-balanced groups with
+1/2/4/4/2/1 readers, each group read once per tree and then repeated. It
+excludes the previous sample's first 2,048 ranked paths. No cold-cache claim:
+background reads and tree changes can affect cache state or rank membership.
+It also names stable content differences and unmatched paths, reporting only
+paths/sizes/hashes' comparison results, never file contents. Production hashing
+remains serial and full checking stays enabled pending first-read evidence.
+
 ### 2026-12-02: owner approved profiling and bounded-reader benchmark
 
 The owner said **"Do it"** to read-only profiling of the actual original/new
