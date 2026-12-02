@@ -41,6 +41,28 @@ It also names stable content differences and unmatched paths, reporting only
 paths/sizes/hashes' comparison results, never file contents. Production hashing
 remains serial and full checking stays enabled pending first-read evidence.
 
+Follow-up source commit: `28f9ae9`. Six focused hash/diagnostic tests passed,
+including disjoint groups, named differences and locked-read cancellation;
+`cargo clippy --lib --tests -- -D warnings` and formatting checks passed.
+Optimized executable: 843,264 bytes, SHA-256
+`CB579CA24778EE25F603C678160E2AEF10EB3663556D53F6A6FCC93014864F98`.
+Full local collector passed in 49.12s: 2,048 first-read sample files /
+18,012,928 bytes, 24 first-read/repeat rows plus 12 original sample rows;
+no differences on the identical disposable host fixture. One large file makes
+group 0's byte payload larger: compare group counts, payloads and measured
+open/read work rather than assuming perfectly identical groups. Per-file
+ancestor validation also costs more metadata calls than production's walker,
+so sample speedups are not predicted production speedups.
+
+**Follow-up copied into Windows11, not executed:**
+`C:\XtbHashSample-ae2ab16f5d894bbebbf041e012e07d4d\RUN.cmd`.
+The owner must run this NEW kit and return its `sample-<guid>\RESULT.json`.
+Executable identity and unchanged enabled Guest Service Interface verified.
+Build log `.local-work/hash-sample-v2-optimized-build.log`, host collector log
+`.local-work/hash-sample-v2-host-run.log`, combined receipt
+`.local-work/hash-sample-v2-verification.json`. The original v1 executable is
+preserved beside its returned VM evidence as `hash-sample-v1.exe`.
+
 ### 2026-12-02: owner approved profiling and bounded-reader benchmark
 
 The owner said **"Do it"** to read-only profiling of the actual original/new
