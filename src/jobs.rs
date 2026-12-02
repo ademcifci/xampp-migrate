@@ -2,7 +2,7 @@ use regex::Regex;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +15,8 @@ pub type ProgressFn = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct JobControl {
     cancel: Arc<AtomicBool>,
     progress: Option<ProgressFn>,
+    retries: Arc<AtomicU64>,
+    retry_wait_ms: Arc<AtomicU64>,
 }
 
 impl JobControl {
@@ -22,12 +24,46 @@ impl JobControl {
         Self {
             cancel: Arc::new(AtomicBool::new(false)),
             progress,
+            retries: Arc::new(AtomicU64::new(0)),
+            retry_wait_ms: Arc::new(AtomicU64::new(0)),
         }
     }
 
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         self.cancel.clone()
     }
+
+    pub(crate) fn retry_totals(&self) -> (u64, u64) {
+        (
+            self.retries.load(Ordering::Relaxed),
+            self.retry_wait_ms.load(Ordering::Relaxed),
+        )
+    }
+}
+
+/// Scoped workers share cancellation and counters. A parent past its cancellation
+/// boundary masks user cancellation for its children until they have joined.
+pub(crate) fn worker_control() -> JobControl {
+    let mut control = CURRENT_JOB
+        .with(|job| job.borrow().clone())
+        .unwrap_or_default();
+    if UNCANCELLABLE_DEPTH.with(|depth| depth.get() > 0) {
+        control.cancel = Arc::new(AtomicBool::new(false));
+    }
+    control
+}
+
+pub(crate) fn job_retry_totals() -> Option<(u64, u64)> {
+    CURRENT_JOB.with(|job| job.borrow().as_ref().map(JobControl::retry_totals))
+}
+
+pub(crate) fn record_lock_retry(wait_ms: u64) {
+    CURRENT_JOB.with(|job| {
+        if let Some(control) = job.borrow().as_ref() {
+            control.retries.fetch_add(1, Ordering::Relaxed);
+            control.retry_wait_ms.fetch_add(wait_ms, Ordering::Relaxed);
+        }
+    });
 }
 
 /// What the second Ctrl+C does: end the process, unless a step past a point
@@ -1101,6 +1137,24 @@ pub(crate) fn require_complete_dump(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_workers_share_job_retry_totals_without_leaking_to_another_job() {
+        let control = JobControl::default();
+        with_job(control.clone(), || {
+            record_lock_retry(100);
+            let inherited = worker_control();
+            std::thread::scope(|scope| {
+                scope.spawn(|| with_job(inherited, || record_lock_retry(200)));
+            });
+            assert_eq!(job_retry_totals(), Some((2, 300)));
+            with_job(JobControl::default(), || {
+                assert_eq!(job_retry_totals(), Some((0, 0)))
+            });
+            assert_eq!(job_retry_totals(), Some((2, 300)));
+        });
+        assert_eq!(control.retry_totals(), (2, 300));
+    }
 
     #[test]
     fn a_dump_must_end_with_mysqldumps_closing_comment() {

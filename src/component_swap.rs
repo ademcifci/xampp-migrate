@@ -673,10 +673,10 @@ thread_local! {
     static LOCK_TOTALS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-/// This worker's (lock retries, milliseconds slept) so far in `retry_io_value`;
-/// a caller reports the difference between two readings.
+/// This job's (lock retries, milliseconds slept), including its scoped workers.
+/// Without a job, counters remain local to the current thread.
 pub(crate) fn lock_retry_totals() -> (u64, u64) {
-    LOCK_TOTALS.with(|totals| totals.get())
+    crate::jobs::job_retry_totals().unwrap_or_else(|| LOCK_TOTALS.with(|totals| totals.get()))
 }
 
 /// Like `retry_io`, but for operations that hand back a value, such as
@@ -693,10 +693,12 @@ pub(crate) fn retry_io_value<T>(
             Err(e) if is_lock_error(&e) && start.elapsed() < timeout => {
                 let waiting = Instant::now();
                 std::thread::sleep(Duration::from_millis(100));
+                let waited = waiting.elapsed().as_millis() as u64;
                 LOCK_TOTALS.with(|totals| {
                     let (count, ms) = totals.get();
-                    totals.set((count + 1, ms + waiting.elapsed().as_millis() as u64));
+                    totals.set((count + 1, ms + waited));
                 });
+                crate::jobs::record_lock_retry(waited);
             }
             Err(e) => return Err(e),
         }

@@ -497,3 +497,66 @@ Adjacent `vm-run-20261201-214116-hash-analysis.json` records validated process
 identity, timestamp-derived durations, ratios and remaining limits. Manual
 site/database and banner/cancellation checks remain unknown; these logs resolve
 version and timing, not complete VM acceptance.
+
+### Read-only sample benchmark (2026-12-02)
+
+The owner approved profiling the actual VM trees and measuring bounded parallel
+SHA-256 readers before choosing the production optimization. The internal
+`cutover_hash_sample` diagnostic now measures one, two and four scoped readers,
+then repeats with reader counts and tree order reversed. Every selected file is
+read in full. It uses the same digest, buffer and lock retry helper as the app;
+only the diagnostic adds per-chunk cancellation and open/read/digest timers.
+Workers share cancellation and retry counters, and are joined before returning.
+The production inventory remains serial and full verification remains the default.
+
+Default guest inputs are the post-upgrade physical trees:
+`C:\xampp-original\htdocs` and `C:\xampp\htdocs`. No install, service control,
+database access, antivirus change or cache flush is performed. Roots and their
+ancestors must be plain directories; links within the trees are skipped, not
+followed. Inputs must remain stable during sampling. Component checks reduce
+accidental link traversal but do not provide snapshot isolation against concurrent
+filesystem changes.
+
+The diagnostic selects at most 2,048 files / 128 MiB, excluding individual files
+over 16 MiB. Selection spreads paths deterministically across the enumerated
+portion of the original tree. Listing stops at 120 seconds or one million entries;
+a depth over 128 is refused. Limits are checked between filesystem operations,
+so a blocked OS call can exceed the time budget. The report explicitly records
+whether listing stopped at its limit. Matching uses regular relative paths and
+equal sizes; content differences and repeat-read changes are reported separately.
+This is a sample, not full-tree integrity verification or VM release acceptance.
+
+Listing wall time includes enumeration, metadata and sample selection; the
+metadata field is a subset. Per-read wall time includes component validation,
+opening, reading, hashing and scheduling. `worker_seconds` sums measured work
+across readers and can exceed wall time. Cache state and background load are
+uncontrolled; listing and earlier reads warm caches. A local speedup alone does
+not establish that the VM's 52-minute source scan is fixed.
+
+Build this internal diagnostic from the repo root (not an installer):
+
+```powershell
+$env:CARGO_TARGET_DIR = "$PWD\target"
+cargo test --release --test cutover_hash_sample --no-run
+```
+
+Use the exact executable reported by Cargo:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-cutover-hash-sample.ps1 -TestBinary '<repo>\target\release\deps\cutover_hash_sample-<hash>.exe' -VMName Windows11
+```
+
+The staging script copies a unique `C:\XtbHashSample-<guid>` kit into the guest
+and restores the initial Guest Service Interface setting. It does not execute
+inside the guest. Run its `RUN.cmd` in Windows11, then return `RESULT.json`
+from the newly created `sample-<guid>` folder. That compact receipt includes
+environment, diagnostic executable hash and all 12 timing rows. The local
+`timings.json` also retains the sampled relative paths. Progress and partial
+timings remain beside it if the diagnostic fails or is interrupted.
+
+Next decision: compare VM opening, metadata, read and digest costs, repeat-order
+effects and the two/four-reader measurements. Only then select a reader count
+for the production walker, retain existing limits/link handling/progress, run
+real cutover cancellation qualification, and build a newly versioned candidate
+through the canonical release gate. No new installable release is implied by
+this diagnostic.

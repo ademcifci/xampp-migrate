@@ -2,6 +2,31 @@
 
 ## Start here
 
+### 2026-12-02: owner approved profiling and bounded-reader benchmark
+
+The owner said **"Do it"** to read-only profiling of the actual original/new
+VM trees, followed by measuring limited parallel SHA-256 reading. Do not enable
+Quick htdocs checking, weaken full verification, or claim a measured VM speedup
+without VM results. Production inventory is still serial; this step prepares
+the evidence needed to select its implementation.
+
+New internal diagnostic: `tests/cutover_hash_sample.rs`, implemented in
+`src/hash/diagnostic.rs`. It reads a bounded, matching sample with 1/2/4 readers
+in both orders, separates path metadata/open/read/digest timing, tracks content
+differences and joins workers on cancellation/error. Selection caps and cache
+limits are explicit in its JSON. Full workspace tests, focused cancellation
+checks, optimized host measurements and VM staging receipts are recorded under
+`.local-work/hash-sample-*`. See the new section in
+[the hashing plan](docs/CUTOVER_HASHING_AND_ESTIMATE_PLAN.md#read-only-sample-benchmark-2026-12-02)
+for build/stage commands and remaining qualification.
+
+The Windows11 guest has no PowerShell Direct credentials, so staging does not
+mean execution. The owner must run the copied kit's `RUN.cmd` and return its
+`sample-<guid>\RESULT.json`. Defaults: `C:\xampp-original\htdocs` and
+`C:\xampp\htdocs`, read only. Do not change guest account policy or stop
+services for this diagnostic. Existing 3.4.0 installers remain the previous
+kept-PHP candidate; no new installable release is built for this experiment.
+
 ### 2026-12-02: 3.3.1 confirmed; original htdocs hash takes 52m 39.5s
 
 Follow-up JSONL logs identify the live-upgrade worker as **PID 6528,
