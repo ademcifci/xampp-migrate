@@ -2,6 +2,58 @@
 
 ## Start here
 
+### 2026-12-02: first-read trial supports four readers; 3.4.1 candidate
+
+The owner returned the schema-2 VM diagnostic. Identity matches
+`CB579CA24778EE25F603C678160E2AEF10EB3663556D53F6A6FCC93014864F98`;
+24 disjoint-group rows + 12 original sample rows completed. Fresh sample:
+2,008 files / 61,643,461 bytes. No repeat changes or lock retries. Pooled
+first-read throughput: **105.0 files/s serial, 199.3 with two readers,
+473.3 with four**, normalized four-reader improvement **4.51x**. Different
+group payloads and uncontrolled caches/load mean this is not an outage or
+full-upgrade speed prediction. Successful file opening still dominates.
+
+Differences now named: original sample has 37 unmatched paths under
+`wp-clone-test/wp-content/upgrade/` plus `dashboard/zh_tw/faq.html`; fresh
+sample has 39 in the same update-staging folder plus `dashboard/zh_tw/index.html`.
+Two same-size content differences are WordPress translation JSON files in
+`wordpress-playground/wp-content/languages/` (suffixes `a25d1cc7...` and
+`f575f481...`). No contents were collected and no automatic repair is justified.
+XAMPP dashboard replacement is supported by cutover, but the report does not
+prove why these files differ or the upgrade's integrity as a whole.
+
+Verbatim second result and calculations:
+`.local-work/hash-sample-vm-4bae9a6746e346f6b9de4258de045976/vm-result-20261202-110821-user.json`
+and adjacent `vm-result-analysis.json`. Evidence SHA-256:
+`8C003B303A974B1513FC5C8FB2D85B52456FB820F8BAB7CA14324C2B7F9ECBA8`.
+
+3.4.1 now hashes the two full htdocs passes with four scoped readers in
+64-file batches. Walk limits, link handling, sorted inventory, SHA-256 content
+comparison, progress and default-full mode remain. Other inventory/hash uses
+stay serial. Batches inherit job cancellation and retry accounting, stop siblings
+on error, join every worker before returning, and publish no partial batch.
+Chunk/retry cancellation respects a parent's uncancellable boundary. There is
+no diagnostic file-size cap in production and no extra dependency or setting.
+
+Focused inventory tests passed (serial/parallel parity across batches and
+buffer boundaries, limits, failures and cancellation during a locked read);
+workspace Clippy denied warnings and passed. The 3.4.1 library test executable
+`target/debug/deps/xampp_toolbox-6bedf521cfe70606.exe` passed real disposable
+Apache/MariaDB cancellation qualification in 71.98s: each hash pass and an
+initially stopped Apache case preserved files, original directory and DB row,
+restored service states, never renamed production, and removed private services.
+Log `.local-work/cancel-qualification-live.log`, fixture
+`.local-work/cancel-live-0e47b4d1448833b7/`. An earlier qualification used the
+previous-version test executable with the new algorithm and was repeated against
+3.4.1; that earlier log is `.local-work/cancel-qualification-parallel-first.log`.
+
+All version fields moved to 3.4.1; notices regenerated (no content change).
+The five verified 3.4.0 artifacts and hash record are preserved under
+`release archive/candidate-3.4.0-before-3.4.1`. Canonical 3.4.1 gate/build and
+independent artifact verification follow. A full VM upgrade with the candidate
+remains unqualified until separately run; do not revert the VM or change its
+account policy automatically. The host `D:\xampp` was not touched.
+
 ### 2026-12-02: VM result identifies first-open delay; first-read trial follows
 
 Owner returned the staged benchmark's `RESULT.json`. Executable SHA matches

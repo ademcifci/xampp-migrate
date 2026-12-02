@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
+mod hash_batch;
+
 /// Prefix for promote/assembly errors so the GUI can show a dedicated panel.
 pub const HTDOCS_RECONCILE_LIMIT_PREFIX: &str = "HTDOCS_RECONCILE_LIMIT:";
 
@@ -168,6 +170,7 @@ impl FileInventory {
         pass: Option<(u32, &str)>,
     ) -> std::io::Result<Self> {
         let mut files = Vec::new();
+        let mut batch_start = 0;
         let mut hashed_bytes = 0u64;
         let started = std::time::Instant::now();
         let (retries0, wait0) = crate::component_swap::lock_retry_totals();
@@ -243,8 +246,19 @@ impl FileInventory {
                     .map_err(std::io::Error::other)?
                     .to_owned(),
                 bytes,
-                sha256: crate::hash::sha256_file(entry.path())?,
+                sha256: if pass.is_some() {
+                    String::new()
+                } else {
+                    crate::hash::sha256_file(entry.path())?
+                },
             });
+            if pass.is_some() && files.len() - batch_start == hash_batch::BATCH_FILES {
+                hash_batch::fill_hashes(root, &mut files[batch_start..])?;
+                batch_start = files.len();
+            }
+        }
+        if pass.is_some() {
+            hash_batch::fill_hashes(root, &mut files[batch_start..])?;
         }
         if let Some((n, _)) = pass {
             let (retries, wait) = crate::component_swap::lock_retry_totals();

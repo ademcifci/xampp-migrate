@@ -611,3 +611,68 @@ staging and guest-run commands above; the kit uses a new unique guest directory.
 Verbatim VM evidence and calculations are retained under
 `.local-work/hash-sample-vm-9da58cbad47a4e858dcd720acd96026d/` as
 `vm-result-20261202-104836-user.json` and `vm-result-analysis.json`.
+
+### First-read VM result and 3.4.1 implementation (2026-12-02)
+
+The second returned result matches diagnostic SHA-256
+`CB579CA24778EE25F603C678160E2AEF10EB3663556D53F6A6FCC93014864F98`.
+All 24 disjoint-group rows and 12 original-sample rows completed. The fresh
+sample has 2,008 files / 61,643,461 bytes. Listing still finds 236,567 files,
+with no limit reached. No repeat-read changes or lock retries occurred.
+
+First-read measurements pooled across both trees and both groups per reader
+count (each group is separate, so no file is warmed by a different reader count):
+
+| Readers | File reads | Total wall seconds | Files/second |
+|---|---:|---:|---:|
+| 1 | 1,338 | 12.745 | 105.0 |
+| 2 | 1,338 | 6.712 | 199.3 |
+| 4 | 1,340 | 2.831 | 473.3 |
+
+Four-reader throughput is **4.51x** the serial sample. Opening files still
+dominates worker time and overlaps across workers; for example, original
+group 2 takes 0.966s wall time with 3.651 summed worker-seconds in opens.
+This supports four readers for the production htdocs check. It is not a
+prediction that the whole upgrade or its 52-minute pass will improve 4.51x:
+payload sizes differ between groups, background caches/load are uncontrolled,
+and the diagnostic performs more ancestor checks than the production walker.
+
+The reported differences can now be named. In the original sample, 37 of 38
+unmatched paths are beneath `wp-clone-test/wp-content/upgrade/`; the other is
+`dashboard/zh_tw/faq.html` with a size difference. In the fresh sample, 39 of
+40 unmatched paths are under that WordPress upgrade-staging folder; the other
+is `dashboard/zh_tw/index.html`. Unavailable copies are reported as null,
+which does not distinguish missing/non-file/reparse paths. Two stable same-size
+content differences are WordPress language JSON files in
+`wordpress-playground/wp-content/languages/`, with suffixes
+`a25d1cc7bf7ca0b4e114f6bea64943f4` and `f575f481034e90e21d832e415fd95fcf`.
+XAMPP dashboard replacement is explicitly supported by cutover; the report
+does not establish the cause of the staging/translation differences. Do not
+restore, delete or excuse site files automatically based on these samples.
+
+3.4.1 uses four scoped readers in batches of at most 64 entries for the two
+full htdocs inventory passes. The existing walker still handles depth/file
+limits, links, metadata, progress and sorting. Every file still receives a
+complete SHA-256, with no diagnostic size cap. Backup/DB inventories and other
+hash users retain their existing serial behavior; Quick checking remains off
+by default. No new dependency, setting or persistent background worker is added.
+
+Each batch inherits cancellation and shared retry accounting. It checks cancel
+between read chunks and lock retries, aborts siblings on error/panic, joins
+every worker, then publishes hashes only after success. It never sets the
+user's cancel flag for an internal I/O failure. A parent beyond a cancellation
+boundary masks user cancellation for its scoped workers. No worker can outlive
+the call into service restart/recovery or the rename boundary. A blocking
+kernel file operation still cannot be forcibly interrupted, as before.
+
+Tests compare complete serial/parallel inventories across batch and buffer
+boundaries, including a file over the diagnostic's 16 MiB cap, and exercise
+limits, cancellation, lock retries, failure, and uncancellable parent behavior.
+Real disposable Apache/MariaDB cancellation qualification and the canonical
+new-version release gate must pass before handing over 3.4.1. A full VM upgrade
+with 3.4.1 remains a separate acceptance check, not proved by this sample.
+
+Second raw report and validation:
+`.local-work/hash-sample-vm-4bae9a6746e346f6b9de4258de045976/vm-result-20261202-110821-user.json`
+and adjacent `vm-result-analysis.json`. Evidence SHA-256:
+`8C003B303A974B1513FC5C8FB2D85B52456FB820F8BAB7CA14324C2B7F9ECBA8`.
