@@ -27,6 +27,28 @@ mean execution. The owner must run the copied kit's `RUN.cmd` and return its
 services for this diagnostic. Existing 3.4.0 installers remain the previous
 kept-PHP candidate; no new installable release is built for this experiment.
 
+Completed diagnostic source commit: `d056291`. Optimized executable:
+`target/release/deps/cutover_hash_sample-985f051dc24deedc.exe`, 808,960 bytes,
+SHA-256 `ED11CBED15E996C1E2D1EF8D7063BA972CF1BA5C0B52E616185CB0CDAAAD4A03`.
+Workspace run: 1,844 passed / 33 ignored; latest focused hash tests: 5 passed
+(including cancellation during a locked read); workspace Clippy denies warnings
+and passed. PowerShell scripts parsed; complete optimized collector ran locally.
+
+Host fixture listing: 200,032 files / 1,154,195,556 bytes in 21.470s, including
+18.906s metadata time. Matching sample: 2,048 files / 9,061,632 bytes; all 12
+readings completed without differences, repeat changes or lock retries. First
+serial reads took 2.060s / 2.030s; warm final serial 1.004s / 0.976s, versus
+four readers about 0.28s. Compare warm runs (~3.5x), not the cache-confounded
+first serial run. No VM speed claim follows from this small synthetic sample.
+
+**Copied into Windows11, not executed:**
+`C:\XtbHashSample-38a4e3945c364e438439d182c09aa525\RUN.cmd`.
+Guest Service Interface was enabled before and after staging. Receipt:
+`.local-work/hash-sample-vm-9da58cbad47a4e858dcd720acd96026d/prepared-vm.json`.
+Host results:
+`.local-work/hash-sample-host-ca62c55d0c2d4d96a3538bbe9a1e37c1/sample-00048f11b8ac4e31ae0eddbfdc8e3f67/RESULT.json`.
+Combined checks: `.local-work/hash-sample-verification.json`.
+
 ### 2026-12-02: 3.3.1 confirmed; original htdocs hash takes 52m 39.5s
 
 Follow-up JSONL logs identify the live-upgrade worker as **PID 6528,
