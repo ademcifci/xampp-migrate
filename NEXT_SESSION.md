@@ -2,6 +2,24 @@
 
 ## Start here
 
+### 2026-12-02: owner reports 3.4.1 installed; full upgrade next session
+
+The owner confirmed: **"I've installed, will do a full upgrade in the next
+session."** Record installation as owner-reported, not independently observed.
+The earlier staging receipt remains a historical copy-only receipt; do not
+rewrite it as proof of installation or successful qualification.
+
+Next session: resume with the installed 3.4.1 candidate and prepare the full
+upgrade qualification with the owner. Preserve full SHA-256 checking. Capture
+the actual worker startup version/commit and run identity, both hash-pass
+durations, overall cutover/service window, cancellation/banner behavior, and
+site/database checks. The existing VM has a previous completed upgrade and
+rollback tree: establish the intended test baseline before a new run, without
+automatically reverting checkpoints or discarding recovery data. No upgrade,
+rollback, checkpoint change or other VM action is requested for this session.
+
+Full VM acceptance, actual 3.4.1 downtime, and publication remain pending.
+
 ### 2026-12-02: 3.4.1 built, verified and copied into Windows11
 
 Four-reader full htdocs verification is built from clean source
