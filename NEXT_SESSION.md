@@ -2,6 +2,51 @@
 
 ## Start here
 
+### 2026-12-03: 3.4.2 built and staged for the active carry review
+
+Canonical release built from clean source
+`a6d03ee04291061085589981cf53850b5d9eab0d`, with all gates enabled:
+**1,849 Rust tests passed / 33 ignored; 1,385 browser assertions plus the
+expanded carry-review, keyboard and screenshot checks passed**, as did lint,
+audits, notices and packaging regressions. Log:
+`.local-work/release-3.4.2-candidate.log`. No gate retries were needed.
+
+New controls: **Bring over all undecided** / **Leave all undecided** in Needs
+your decision, across all paginated entries, preserving choices already made
+in the current review. Accept recommendations now explains manual/no-recommendation
+items and disables when no applicable recommendations remain. Apply remains
+explicit. Regression coverage includes both actions over 1,005 files (only 100
+rendered), existing choices, non-carryable files, no premature backend apply,
+focus, the previous 5,000-file performance checks and Auto/Advanced flows.
+
+Release hashes regenerated; all five artifacts independently rehashed/measured.
+GUI/CLI match `target/release`, GUI product version and CLI version are 3.4.2,
+MSI matches the canonical bundle, and the build verified its payload
+(`msi_payload_matches_exe: true`). Inno canonical MSI input and outer hash checked;
+its payload was not independently extracted. Receipts:
+`.local-work/release-3.4.2-independent-verification.json` and readable
+`.local-work/release-3.4.2-verification.md`. All names/sizes/SHA-256 values are
+also tracked in `release-hashes.json`. Prior 3.4.1 and 3.3.1 archives verified
+unchanged; the 3.4.0 archive remains available from its earlier preservation.
+
+**Primary MSI copied into Windows11, not installed by the agent:**
+`C:\XtbCandidate-3.4.2-7e44e4d53f1b402eb4cd1d87a2f34798\RUN-INSTALL.cmd`.
+MSI: `XAMPP Toolbox_3.4.2_x64_en-US.msi`, 9,109,504 bytes,
+SHA-256 `BF8493A9682A417B2483C628E63EB7B7F6D9FE42AA9D8D67ABCA56DA079B2A25`.
+Staging receipt:
+`.local-work/candidate-3.4.2-vm-59e79dae54a74c70b74faf2bf71522d5/prepared-vm.json`.
+Guest Service Interface remained enabled; no checkpoint or active upgrade was
+changed. The launcher starts the interactive MSI and logs to `install.log`.
+
+The owner is paused at Step 3 / Test copy on 3.4.1. Close Toolbox while paused,
+install 3.4.2, then reopen the saved review to use the bulk controls. **Unapplied
+selections are held only in the UI and reset on app restart**; saved preparation
+and applied choices retain the same data format. Do not promise preservation
+of unsaved choices across installation. Manual confirmation of the new controls
+and the full VM upgrade/downtime qualification remain pending. Backend hashing
+and carry-application policy are unchanged from 3.4.1; no live host XAMPP data
+was touched and no installer or cutover was launched automatically.
+
 ### 2026-12-03: 3.4.2 carry-review bulk choices
 
 Owner is using 3.4.1 in **Automatic upgrade, Step 3 of 4 / Test copy**.
