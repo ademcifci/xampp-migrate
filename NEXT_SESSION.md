@@ -2,6 +2,46 @@
 
 ## Start here
 
+### 2026-12-03: 3.4.3 verified and staged — filtered/global bulk fix
+
+Canonical release completed from clean source
+`5d6a36fbbd8ef08ec48c709516ae0183b830c140` with all gates enabled:
+**1,849 Rust tests / 33 ignored; 1,385 browser assertions plus expanded carry
+review/keyboard/screenshots; lint, audits, notices and packaging regressions**.
+All passed on the first gate run. Log `.local-work/release-3.4.3-candidate.log`.
+
+The three global controls now remain below the dropdown in All, Needs decision
+and search. They operate on ALL undecided editable items in the entire review,
+including routine files and hidden/unrendered entries; existing choices stay.
+The scope note explicitly includes items outside search/filter results. Filtered
+radio changes update the list/count immediately and retain useful keyboard focus.
+Show 100 more is only for inspection. Apply is still a separate explicit action.
+Nine regression scenarios cover Bring/Leave across 1,605 mixed files and global
+recommendations across 1,005 mixed items, in all three views. Earlier 3.4.2
+tests missed mixed tiers and filtered controls; that source defect is fixed.
+
+`release-hashes.json` regenerated; independent verification checked all five
+artifact hashes/sizes, GUI/CLI equality with canonical target outputs, GUI/CLI
+version 3.4.3, MSI bundle equality and build-extracted payload match
+(`msi_payload_matches_exe: true`). Inno input MSI hash and outer hash match;
+its embedded payload was not independently extracted. Proof:
+`.local-work/release-3.4.3-independent-verification.json` and readable
+`.local-work/release-3.4.3-verification.md`. Prior 3.4.2 and 3.3.1 archives
+verified unchanged; older candidate archives remain available.
+
+**Copied to Windows11, installer not launched:**
+`C:\XtbCandidate-3.4.3-634c0789373240d5b4ae60a263d2a16b\RUN-INSTALL.cmd`.
+Primary MSI: `XAMPP Toolbox_3.4.3_x64_en-US.msi`, 9,109,504 bytes,
+SHA-256 `4BEB6E04F92D53CBF41A3A460EF01FB3FC1BE3834B851026904906745E20C14F`.
+Receipt:
+`.local-work/candidate-3.4.3-vm-472fe888e11a4b5d96de62c69e3c2f23/prepared-vm.json`.
+Guest Service Interface stayed enabled; no checkpoint/prepared run was changed.
+
+Owner should close Toolbox while paused, install 3.4.3 and reopen the saved
+review. Unapplied selections reset on restart. Actual VM confirmation of the
+controls and full-upgrade/downtime qualification remain pending. No cutover,
+installer or live XAMPP/database change was launched by the agent.
+
 ### 2026-12-03: 3.4.3 fixes bulk controls in filtered/mixed reviews
 
 After the 3.4.2 handoff, owner reported that the controls disappear when
