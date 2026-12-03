@@ -2,6 +2,43 @@
 
 ## Start here
 
+### 2026-12-03: 3.4.2 carry-review bulk choices
+
+Owner is using 3.4.1 in **Automatic upgrade, Step 3 of 4 / Test copy**.
+They reported that Accept recommendations leaves items undecided, then
+confirmed those items say "This may be your own file" with no recommendation.
+Screenshot examples: `apache/ssl/cert.conf` and
+`apache/ssl/localhost/server.crt`. This follows the backend's intentional
+manual-review policy; the panel did not explain it clearly. Owner then asked
+for Accept all / Leave all controls because there are thousands of files.
+
+3.4.2 changes the shared Automatic/Advanced carry panel:
+- Items without recommendations explicitly say to choose Bring over or Leave.
+- Status counts remaining items without recommendations; the recommendations
+  button disables when there are no undecided recommendations left.
+- **Bring over all undecided** / **Leave all undecided** operate on every
+  undecided item in the Needs your decision section, including paginated rows.
+  They preserve existing choices and skip files that cannot be carried.
+- These are preview selections only. **Apply my choices** is still required;
+  routine-folder controls and the Mailpit choice retain their existing scope.
+- Keyboard focus moves to Apply when enabled, otherwise to the explanation
+  when the bulk action has disabled itself.
+
+Added a failing-then-passing Chromium regression for the confirmed manual SSL
+case and both bulk actions across 1,005 files (only 100 displayed). It checks
+preserved prior choices, no premature Apply/backend call, info-file exclusion,
+disabled controls and keyboard focus. Focused carry review, existing 5,000-file
+performance/pagination checks, screenshots and TypeScript/Vite build passed.
+Logs: `.local-work/carry-manual-decisions-before.log`,
+`carry-manual-decisions-after.log`, `carry-bulk-choices-final.log`.
+
+All version fields moved to 3.4.2. Notices regenerated; prior verified 3.4.1
+artifacts and hash record preserved under
+`release archive/candidate-3.4.1-before-3.4.2`. The canonical release gate and
+new installer handoff follow. Backend carry decisions, four-reader SHA-256
+checks and data formats are unchanged. The active VM upgrade remains pending;
+do not launch cutover, revert checkpoints or discard its prepared/recovery data.
+
 ### 2026-12-02: owner reports 3.4.1 installed; full upgrade next session
 
 The owner confirmed: **"I've installed, will do a full upgrade in the next

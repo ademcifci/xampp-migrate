@@ -55,6 +55,65 @@ try {
     return {elapsed, initialRadios, initiallyDisabled, found, focus, pagingFocus, rows, filtered, sent, globalResults, infoNoRadios, mailpitSent, mailSummaryBefore, mailSummaryAfter};
   });
   assert(result.elapsed < 1000); assert(result.initialRadios < 300); assert(result.initiallyDisabled); assert.equal(result.globalResults, 100); assert(result.infoNoRadios); assert.equal(result.mailpitSent[1], true); assert(result.mailSummaryBefore.includes('Mailpit messages: leave')); assert(result.mailSummaryAfter.includes('Mailpit messages: bring over')); assert(result.found); assert(result.focus); assert(result.pagingFocus); assert.equal(result.rows, 200); assert(result.filtered); assert.equal(result.sent[0]['0'], 'carry'); assert.equal(result.sent[0]['1'], 'carry'); assert.equal(result.sent[0]['2'], 'leave'); assert.deepEqual(result.sent[2], ['php/pear']);
+  const decisions = await page.evaluate(async () => {
+    const { renderCarryPanel } = await import("/src/carry.ts");
+    const host = document.createElement("div"); document.body.append(host);
+    const item = (id, recommend, state = "undecided") => ({ id, kind: "content", file: id, title: id, detail: "", carryable: true, why_not: null, requires: [], state, problem: null, tier: "decide", recommend, reason: recommend ? "Recommended choice" : "This may be your own file." });
+    let sent;
+    renderCarryPanel(host, { items: [item("recommended-carry", "carry"), item("recommended-leave", "leave"), item("apache/ssl/cert.conf", null), item("previous-choice", "carry", "left")], unsettled: 3 }, { idPrefix: "decisions", onApply: async choices => { sent = choices; } });
+    const accept = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Accept recommendations for items needing a decision");
+    accept().click();
+    const field = [...host.querySelectorAll("fieldset")].find(field => field.querySelector("legend").textContent === "apache/ssl/cert.conf");
+    const afterAccept = {
+      manualStillUndecided: !field.querySelector("input:checked"),
+      manualExplained: field.textContent.includes("No recommendation"),
+      statusExplained: host.querySelector('[role="status"]').textContent.includes("1 item has no recommendation"),
+      acceptDisabled: accept().disabled,
+      applyDisabled: host.querySelector(".primary-action").disabled,
+      focusOnExplanation: document.activeElement === host.querySelector('[role="status"]'),
+    };
+    field.querySelector('input[value="leave"]').click();
+    host.querySelector(".primary-action").click();
+    return { afterAccept, sent };
+  });
+  assert(decisions.afterAccept.manualStillUndecided);
+  assert(decisions.afterAccept.manualExplained, "items without recommendations must explain that a manual choice is required");
+  assert(decisions.afterAccept.statusExplained);
+  assert(decisions.afterAccept.acceptDisabled);
+  assert(decisions.afterAccept.applyDisabled);
+  assert(decisions.afterAccept.focusOnExplanation);
+  assert.deepEqual(decisions.sent, { "recommended-carry": "carry", "recommended-leave": "leave", "apache/ssl/cert.conf": "leave", "previous-choice": "leave" });
+  const bulkChoices = await page.evaluate(async () => {
+    const { renderCarryPanel } = await import("/src/carry.ts");
+    const results = [];
+    for (const action of ["Bring over", "Leave"]) {
+      const host = document.createElement("div"); document.body.append(host);
+      const items = Array.from({ length: 1005 }, (_, i) => ({ id: `ssl-${i}`, kind: "content", file: `apache/ssl/file${i}.conf`, title: `file${i}`, detail: "", carryable: true, why_not: null, requires: [], state: i === 0 ? "left" : i === 1 ? "carried" : "undecided", problem: null, tier: "decide", recommend: null, reason: "This may be your own file." }));
+      items.push({ ...items[0], id: "old-binary", tier: "info", state: "undecided", carryable: false });
+      let sent;
+      renderCarryPanel(host, { items, unsettled: 1003 }, { idPrefix: action, onApply: async choices => { sent = choices; } });
+      const shown = host.querySelectorAll("fieldset").length;
+      const button = [...host.querySelectorAll("button")].find(button => button.textContent === `${action} all undecided`);
+      button.click();
+      const notAppliedBeforeClick = sent === undefined;
+      const buttonDisabled = [...host.querySelectorAll("button")].find(button => button.textContent === `${action} all undecided`).disabled;
+      const focusOnApply = document.activeElement === host.querySelector('.primary-action');
+      host.querySelector(".primary-action").click();
+      results.push({ action, shown, notAppliedBeforeClick, buttonDisabled, focusOnApply, sent });
+    }
+    return results;
+  });
+  for (const result of bulkChoices) {
+    assert.equal(result.shown, 100);
+    assert(result.notAppliedBeforeClick);
+    assert(result.buttonDisabled);
+    assert(result.focusOnApply);
+    assert.equal(Object.keys(result.sent).length, 1005);
+    assert.equal(result.sent["ssl-0"], "leave");
+    assert.equal(result.sent["ssl-1"], "carry");
+    assert.equal(result.sent["ssl-1004"], result.action === "Bring over" ? "carry" : "leave");
+    assert(!Object.hasOwn(result.sent, "old-binary"));
+  }
   await page.evaluate(async () => {
     const { renderCarryPanel } = await import("/src/carry.ts");
     document.body.style.display = "block";

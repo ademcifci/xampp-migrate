@@ -15,7 +15,7 @@ debug = "line-tables-only"
 
 [package]
 name = "xampp-toolbox"
-version = "3.4.1"
+version = "3.4.2"
 edition = "2021"
 # Tauri's minimum; the workspace is checked to build with exactly this.
 rust-version = "1.90"
