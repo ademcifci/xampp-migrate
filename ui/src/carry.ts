@@ -86,6 +86,29 @@ export function renderCarryPanel(host: HTMLElement, view: CarryView, options: {
         select.append(o);
     }
     const groups = el("div");
+    const bulk = el("div", "action-row");
+    const accept = el("button", "secondary", "Accept recommendations for all undecided items");
+    accept.type = "button";
+    const bulkChoices = (["carry", "leave"] as CarryChoice[]).map(value => {
+        const button = el("button", "secondary", `${value === "carry" ? "Bring over" : "Leave"} all undecided`);
+        button.type = "button";
+        button.addEventListener("click", () => {
+            for (const item of view.items) {
+                if (tier(item) !== "info" && !choices[item.id] && (value === "leave" || item.carryable)) choices[item.id] = value;
+            }
+            refresh();
+            redrawFocused(button);
+        });
+        return { button, value };
+    });
+    accept.addEventListener("click", () => {
+        for (const item of view.items) {
+            if (tier(item) !== "info" && !choices[item.id] && item.recommend && (item.recommend === "leave" || item.carryable)) choices[item.id] = item.recommend;
+        }
+        refresh();
+        redrawFocused(accept);
+    });
+    bulk.append(accept, ...bulkChoices.map(choice => choice.button));
     const apply = el("button", "primary-action", "Apply my choices");
     apply.type = "button";
     const actions = el("div", "action-row");
@@ -94,7 +117,9 @@ export function renderCarryPanel(host: HTMLElement, view: CarryView, options: {
     status.id = `${options.idPrefix}-carry-status`;
     status.setAttribute("role", "status");
     status.tabIndex = -1;
-    host.append(lead, summary, search, select, groups, actions, status);
+    host.append(lead, summary, search, select, bulk,
+        el("p", "field-hint", "These buttons cover every undecided item in the review, including routine files, other pages and items hidden by search or filters. Existing choices are kept. Apply my choices rebuilds the test copy."),
+        groups, actions, status);
     const folderSettled = (name: string, items: CarryItem[]) => accepted.has(name) || items.every(i => !!choices[i.id]);
     const dirty = () => messages !== (view.carry_mailpit_messages ?? undefined) || accepted.size > 0 || view.items.some(i => choices[i.id] !== initial[i.id] || (i.state === "not_applied" && !!choices[i.id]));
     function refresh() {
@@ -108,14 +133,14 @@ export function renderCarryPanel(host: HTMLElement, view: CarryView, options: {
         options.onDirty?.(changed);
         status.textContent = decideOpen + folderOpen ? `${plural(decideOpen, "item")} and ${plural(folderOpen, "group")} still need your choice.` : changed ? "Every item has a choice. Apply to rebuild the new install with them." : "Your choices are applied.";
         if (manualOpen) status.textContent += ` ${plural(manualOpen, "item")} ${manualOpen === 1 ? "has" : "have"} no recommendation. Choose Bring over or Leave for ${manualOpen === 1 ? "it" : "each"}.`;
-        const accept = groups.querySelector<HTMLButtonElement>("[data-accept-decisions]");
-        if (accept) accept.disabled = decideOpen === manualOpen;
-        for (const button of groups.querySelectorAll<HTMLButtonElement>("[data-decide-all]")) button.disabled = !pending.some(i => button.dataset.decideAll === "leave" || i.carryable);
+        const allPending = view.items.filter(i => tier(i) !== "info" && !choices[i.id]);
+        accept.disabled = !allPending.some(i => i.recommend && (i.recommend === "leave" || i.carryable));
+        for (const { button, value } of bulkChoices) button.disabled = !allPending.some(i => value === "leave" || i.carryable);
     }
     function redrawFocused(button: HTMLButtonElement) {
         const name = button.textContent;
         draw();
-        const replacement = [...groups.querySelectorAll("button")].find(b => b.textContent === name);
+        const replacement = [...host.querySelectorAll("button")].find(b => b.textContent === name);
         if (replacement?.disabled) (apply.disabled ? status : apply).focus();
         else replacement?.focus();
     }
@@ -152,7 +177,17 @@ export function renderCarryPanel(host: HTMLElement, view: CarryView, options: {
                 label.htmlFor = input.id;
                 wrapper.append(input, label);
                 field.append(wrapper);
-                input.addEventListener("change", () => { choices[item.id] = value; refresh(); });
+                input.addEventListener("change", () => {
+                    choices[item.id] = value;
+                    if (filter !== "all") {
+                        const before = [...groups.querySelectorAll<HTMLInputElement>(`input[type=radio][value=${value}]`)];
+                        const position = before.indexOf(input);
+                        draw();
+                        refresh();
+                        const after = [...groups.querySelectorAll<HTMLInputElement>(`input[type=radio][value=${value}]`)];
+                        (after.find(node => node.id === input.id) ?? after[Math.min(position, after.length - 1)] ?? (apply.disabled ? status : apply)).focus();
+                    } else refresh();
+                });
             }
             li.append(field);
             return li;
@@ -185,34 +220,6 @@ export function renderCarryPanel(host: HTMLElement, view: CarryView, options: {
             const populate = () => {
                 if (body.childNodes.length || !d.open)
                     return;
-                if (key === "decide" && items.some(i => i.recommend)) {
-                    const accept = el("button", "secondary", "Accept recommendations for items needing a decision");
-                    accept.type = "button";
-                    accept.dataset.acceptDecisions = "";
-                    accept.disabled = !items.some(i => !choices[i.id] && i.recommend);
-                    accept.addEventListener("click", () => { for (const i of items)
-                        if (!choices[i.id] && i.recommend)
-                            choices[i.id] = i.recommend; refresh(); redrawFocused(accept); });
-                    body.append(accept);
-                }
-                if (key === "decide" && items.length) {
-                    const bulk = el("div", "action-row");
-                    for (const value of ["carry", "leave"] as CarryChoice[]) {
-                        const button = el("button", "secondary", `${value === "carry" ? "Bring over" : "Leave"} all undecided`);
-                        button.type = "button";
-                        button.dataset.decideAll = value;
-                        button.disabled = !items.some(i => !choices[i.id] && (value === "leave" || i.carryable));
-                        button.addEventListener("click", () => {
-                            for (const item of items) {
-                                if (!choices[item.id] && (value === "leave" || item.carryable)) choices[item.id] = value;
-                            }
-                            refresh();
-                            redrawFocused(button);
-                        });
-                        bulk.append(button);
-                    }
-                    body.append(bulk, el("p", "field-hint", "These buttons cover every undecided item in this section, including items not currently displayed. Existing choices are kept. Apply my choices rebuilds the test copy."));
-                }
                 if (key === "decide" && messages !== undefined) {
                     const field = el("fieldset", "carry-choice");
                     field.append(el("legend", undefined, "Mailpit messages"));

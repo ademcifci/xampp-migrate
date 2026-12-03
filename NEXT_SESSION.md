@@ -2,6 +2,43 @@
 
 ## Start here
 
+### 2026-12-03: 3.4.3 fixes bulk controls in filtered/mixed reviews
+
+After the 3.4.2 handoff, owner reported that the controls disappear when
+"Needs decision" is selected and some files still require Show 100 more.
+The 3.4.2 source confirms two missed cases: its flattened search/filter branch
+never rendered actions, and its global bulk handlers covered only Tier::Decide
+while the dropdown also lists undecided routine files. Installed version was
+not reconfirmed; the reported behavior is reproducible from 3.4.2 source.
+
+3.4.3 moves three global controls outside the grouped/filtered rendering:
+**Accept recommendations for all undecided items**, **Bring over all undecided**,
+and **Leave all undecided**. They stay visible with every dropdown/search setting
+and operate on all undecided editable items in the entire review, including
+routine files and unrendered pages. A visible note explicitly includes items
+hidden by search/filters. Existing choices, info/non-carryable protection,
+explicit Apply, Mailpit choice and routine-folder controls are preserved.
+
+Filtered radio changes redraw the matching list immediately, updating counts,
+removing chosen rows from Needs decision and replenishing the displayed page.
+Focus stays on the corresponding row/control or the Apply/explanation fallback.
+Show 100 more is for inspection, not required to make a bulk choice effective.
+
+Expanded Chromium regressions cover Bring/Leave across 1,605 mixed files in
+All, Needs decision and searched views; global recommendations across another
+1,005 mixed items in all three modes; previous choices; out-of-page routine
+items; no premature backend apply; info exclusion; filtered row removal and
+keyboard order. Focused checks and TypeScript/Vite build passed. Log:
+`.local-work/carry-filter-bulk-final.log`. The prior tests covered unfiltered
+decision-only data and missed this user flow.
+
+All versions bumped to 3.4.3; notices regenerated. Verified 3.4.2 artifacts
+and hash record preserved under `release archive/candidate-3.4.2-before-3.4.3`.
+Canonical build/staging follows. Backend data formats, carry policy, hashing
+and the active prepared VM run remain unchanged. Do not launch cutover or
+revert/discard the owner's active preparation. Unapplied UI choices reset on
+restart; reopen the saved review after installing the new candidate.
+
 ### 2026-12-03: 3.4.2 built and staged for the active carry review
 
 Canonical release built from clean source

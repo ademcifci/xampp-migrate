@@ -61,7 +61,7 @@ try {
     const item = (id, recommend, state = "undecided") => ({ id, kind: "content", file: id, title: id, detail: "", carryable: true, why_not: null, requires: [], state, problem: null, tier: "decide", recommend, reason: recommend ? "Recommended choice" : "This may be your own file." });
     let sent;
     renderCarryPanel(host, { items: [item("recommended-carry", "carry"), item("recommended-leave", "leave"), item("apache/ssl/cert.conf", null), item("previous-choice", "carry", "left")], unsettled: 3 }, { idPrefix: "decisions", onApply: async choices => { sent = choices; } });
-    const accept = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Accept recommendations for items needing a decision");
+    const accept = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Accept recommendations for all undecided items");
     accept().click();
     const field = [...host.querySelectorAll("fieldset")].find(field => field.querySelector("legend").textContent === "apache/ssl/cert.conf");
     const afterAccept = {
@@ -86,12 +86,25 @@ try {
   const bulkChoices = await page.evaluate(async () => {
     const { renderCarryPanel } = await import("/src/carry.ts");
     const results = [];
-    for (const action of ["Bring over", "Leave"]) {
+    for (const action of ["Bring over", "Leave"]) for (const mode of ["all", "open", "search"]) {
       const host = document.createElement("div"); document.body.append(host);
       const items = Array.from({ length: 1005 }, (_, i) => ({ id: `ssl-${i}`, kind: "content", file: `apache/ssl/file${i}.conf`, title: `file${i}`, detail: "", carryable: true, why_not: null, requires: [], state: i === 0 ? "left" : i === 1 ? "carried" : "undecided", problem: null, tier: "decide", recommend: null, reason: "This may be your own file." }));
       items.push({ ...items[0], id: "old-binary", tier: "info", state: "undecided", carryable: false });
+      items.push(...Array.from({ length: 600 }, (_, i) => ({ ...items[2], id: `routine-${i}`, file: `php/pear/vendor${i}.php`, title: `vendor${i}`, tier: "routine", recommend: "leave", folder: "php/pear" })));
       let sent;
-      renderCarryPanel(host, { items, unsettled: 1003 }, { idPrefix: action, onApply: async choices => { sent = choices; } });
+      renderCarryPanel(host, { items, unsettled: 1004 }, { idPrefix: `bulk-${action}-${mode}`, onApply: async choices => { sent = choices; } });
+      const select = host.querySelector("select");
+      select.value = mode === "all" ? "all" : "open";
+      select.dispatchEvent(new Event("change"));
+      if (mode === "search") {
+        const search = host.querySelector('input[type="search"]');
+        search.value = "file1004"; search.dispatchEvent(new Event("input"));
+      }
+      let filteredChoiceRemoved = true;
+      if (mode === "open") {
+        host.querySelector(`input[value="${action === "Bring over" ? "leave" : "carry"}"]`).click();
+        filteredChoiceRemoved = ![...host.querySelectorAll("legend")].some(node => node.textContent === "file2");
+      }
       const shown = host.querySelectorAll("fieldset").length;
       const button = [...host.querySelectorAll("button")].find(button => button.textContent === `${action} all undecided`);
       button.click();
@@ -99,20 +112,52 @@ try {
       const buttonDisabled = [...host.querySelectorAll("button")].find(button => button.textContent === `${action} all undecided`).disabled;
       const focusOnApply = document.activeElement === host.querySelector('.primary-action');
       host.querySelector(".primary-action").click();
-      results.push({ action, shown, notAppliedBeforeClick, buttonDisabled, focusOnApply, sent });
+      results.push({ action, mode, shown, filteredChoiceRemoved, notAppliedBeforeClick, buttonDisabled, focusOnApply, sent });
     }
     return results;
   });
   for (const result of bulkChoices) {
-    assert.equal(result.shown, 100);
+    assert.equal(result.shown, result.mode === "search" ? 1 : 100);
+    assert(result.filteredChoiceRemoved);
     assert(result.notAppliedBeforeClick);
     assert(result.buttonDisabled);
     assert(result.focusOnApply);
-    assert.equal(Object.keys(result.sent).length, 1005);
+    assert.equal(Object.keys(result.sent).length, 1605);
     assert.equal(result.sent["ssl-0"], "leave");
     assert.equal(result.sent["ssl-1"], "carry");
     assert.equal(result.sent["ssl-1004"], result.action === "Bring over" ? "carry" : "leave");
+    assert.equal(result.sent["routine-599"], result.action === "Bring over" ? "carry" : "leave");
+    if (result.mode === "open") assert.equal(result.sent["ssl-2"], result.action === "Bring over" ? "leave" : "carry");
     assert(!Object.hasOwn(result.sent, "old-binary"));
+  }
+  const recommendedChoices = await page.evaluate(async () => {
+    const { renderCarryPanel } = await import("/src/carry.ts");
+    const results = [];
+    for (const mode of ["all", "open", "search"]) {
+      const host = document.createElement("div"); document.body.append(host);
+      const items = Array.from({ length: 1005 }, (_, i) => ({ id: `recommend-${i}`, kind: "content", file: `file${i}`, title: `file${i}`, detail: "", carryable: true, why_not: null, requires: [], state: i === 0 ? "left" : i === 1 ? "carried" : "undecided", problem: null, tier: i % 2 ? "routine" : "decide", recommend: i % 2 ? "leave" : "carry", folder: i % 2 ? "php/pear" : null }));
+      let sent;
+      renderCarryPanel(host, { items, unsettled: 1004 }, { idPrefix: `recommend-${mode}`, onApply: async choices => { sent = choices; } });
+      const select = host.querySelector("select"); select.value = mode === "all" ? "all" : "open"; select.dispatchEvent(new Event("change"));
+      if (mode === "search") { const search = host.querySelector('input[type="search"]'); search.value = "file1004"; search.dispatchEvent(new Event("input")); }
+      const button = [...host.querySelectorAll("button")].find(button => button.textContent === "Accept recommendations for all undecided items");
+      button.click();
+      const selectedOnly = sent === undefined;
+      const ready = !host.querySelector(".primary-action").disabled;
+      const disabled = button.disabled;
+      host.querySelector(".primary-action").click();
+      results.push({ mode, selectedOnly, ready, disabled, sent });
+    }
+    return results;
+  });
+  for (const result of recommendedChoices) {
+    assert(result.selectedOnly && result.ready && result.disabled);
+    assert.equal(Object.keys(result.sent).length, 1005);
+    assert.equal(result.sent["recommend-0"], "leave");
+    assert.equal(result.sent["recommend-1"], "carry");
+    assert.equal(result.sent["recommend-2"], "carry");
+    assert.equal(result.sent["recommend-3"], "leave");
+    assert.equal(result.sent["recommend-1004"], "carry");
   }
   await page.evaluate(async () => {
     const { renderCarryPanel } = await import("/src/carry.ts");
@@ -124,6 +169,12 @@ try {
   const search = page.getByRole("searchbox", { name: "Search files and settings" });
   await search.focus(); await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Show");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Accept recommendations for all undecided items");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Bring over all undecided");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Leave all undecided");
   await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(() => document.activeElement.tagName), "SUMMARY");
   await page.keyboard.press("Enter");
