@@ -14,7 +14,13 @@ Owner decisions: automatic start type; Remove only deletes services recorded in
 Fake-based tests only; the ignored real test (`real_services_install_run_and_remove`,
 needs elevation and `XAMPP_TOOLBOX_TEST_VENDOR_ROOT`) has not run. Qualify on the VM:
 remove services in the Control Panel, confirm the notice, install via Toolbox, then
-a PHP switch and Servers. Needs a 3.5.0 build.
+a PHP switch and Servers.
+
+**3.5.0 built from clean `19154a7`** (UI fixes + Install as services), all gates
+on, first run: 1,725 library tests, full UI smoke and carry review passed. Log
+`.local-work/release-3.5.0-candidate.log`. GUI/CLI exes equal `target/release`;
+MSI `D8367380…A039`, `msi_payload_matches_exe: true`; all five hashes rechecked.
+3.4.5 set preserved in `release archive/candidate-3.4.5-before-3.5.0`. Not staged on the VM.
 
 ### 2026-12-04: owner installed 3.4.3 on Windows11; bulk controls confirmed
 
