@@ -27,6 +27,14 @@ function setBackupMailpit(present: boolean) {
 }
 
 export function initCurrentStack() {
+  const syncHome = () => {
+    for (const key of ["xampp", "php", "mariadb", "phpmyadmin"]) {
+      document.getElementById(`home-stack-${key}`)!.textContent = document.getElementById(`current-stack-${key}`)!.textContent + (document.getElementById(`current-stack-${key}-patch`)?.textContent ?? "");
+    }
+    document.getElementById("home-stack-note")!.textContent = document.getElementById("current-stack-note")!.textContent;
+  };
+  new MutationObserver(syncHome).observe(document.getElementById("current-stack")!, { subtree: true, childList: true, characterData: true });
+  syncHome();
   const note = document.getElementById("current-stack-note")!;
   const root = document.getElementById("current-stack-root")!;
   const extrasList = document.getElementById("current-stack-extras")!;

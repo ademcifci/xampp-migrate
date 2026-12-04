@@ -2460,6 +2460,8 @@ async function testComponentPageLayout(browser) {
     await pma.click('#phpmyadmin-switch');
     await pma.waitForFunction(()=>document.querySelector('#phpmyadmin-app').dataset.currentPage==='result');
     check(`${viewport.width}: success hides old check and management forms`, await pma.isVisible('#phpmyadmin-result-done') && await pma.isHidden('#phpmyadmin-summary') && await pma.isHidden('#phpmyadmin-rollback') && await pma.isHidden('#phpmyadmin-finalize-options'));
+    check(`${viewport.width}: result separates version, health and retained copy`, (await pma.textContent('#phpmyadmin-result-summary')).includes('Health checkPassed at installation.') && (await pma.textContent('#phpmyadmin-result-summary')).includes('Retained previous copy') && !(await pma.textContent('#phpmyadmin-lifecycle-summary')).includes('state:'));
+    check(`${viewport.width}: internal state starts behind Technical details`, await pma.isVisible('#phpmyadmin-result-details') && await pma.isHidden('#phpmyadmin-result-state'));
     await pma.click('#phpmyadmin-manage-cleanup');
     check(`${viewport.width}: cleanup is deliberate and does not preselect deletion`, await pma.isVisible('#phpmyadmin-finalize') && !await pma.isChecked('#phpmyadmin-delete-old') && await pma.isHidden('#phpmyadmin-rollback'));
     await pma.click('#phpmyadmin-lifecycle-back');
@@ -3433,10 +3435,12 @@ async function testPhpSettings(browser) {
   }, { journal: null, outcome: "verified" });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-servers"); await page.waitForSelector(".servers-row");
+  await page.locator('.servers-row').first().locator('.row-more > summary').click();
   await page.getByRole("button", { name: "Manage PHP" }).click();
   await page.click("#php-open-settings");
   await page.waitForSelector("#ps-memory_limit");
   check("Servers opens PHP settings", await page.isVisible("#php-settings-app"));
+  check("PHP settings keeps Components selected", await page.locator('[data-task-destination="parts"][aria-current="page"]').count() === 1);
   check("settings controls have labels", await page.locator('label[for="ps-memory_limit"]').count() === 1 && await page.locator('label[for="ps-date.timezone"]').count() === 1);
   await page.focus("#ps-memory_limit"); await page.keyboard.press("Tab");
   check("keyboard moves between settings", await page.evaluate(() => document.activeElement?.id) === "ps-upload_max_filesize");
@@ -3451,6 +3455,17 @@ async function testPhpSettings(browser) {
 
   await page.fill("#ps-memory_limit", "bad"); await page.click("#ps-next");
   check("invalid setting is explained before continuing", (await page.textContent("#ps-error")).includes("memory_limit"));
+  await page.click("#ps-review");
+  check("direct review also validates changes", (await page.textContent("#ps-error")).includes("memory_limit") && await page.isVisible("#ps-memory_limit"));
+  await page.fill("#ps-memory_limit", "1G");
+  await page.click("#ps-review");
+  check("a single setting can go straight to guarded review", await page.isVisible("#ps-typed-root") && (await page.textContent("#ps-content")).includes("512M"));
+  await page.click('#ps-back');
+  check("Back from direct review returns to the edited section", await page.isVisible('#ps-memory_limit') && (await page.inputValue('#ps-memory_limit')) === '1G');
+  await page.click('[data-ps-section="1"]');
+  check("sections open directly and preserve the draft", await page.isVisible("#ps-ext-gd"));
+  await page.click('[data-ps-section="0"]');
+  check("returning to Settings keeps edits and shows format help", (await page.inputValue("#ps-memory_limit")) === "1G" && (await page.textContent("#ps-memory_limit-hint")).includes("512M"));
   await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-next");
   await page.check("#ps-ext-gd"); await page.click("#ps-next");
   await page.selectOption("#ps-xdebug", "install"); await page.click("#ps-next");
@@ -3549,6 +3564,7 @@ async function testServiceSetup(browser) {
   page = await open({ elevated: true, installed: true, created: [] });
   check("services present: no notice", await page.isHidden("#services-notice"));
   await page.click("#mode-settings");
+  await page.locator('.settings-nav a[href="#settings-danger"]').click();
   await page.waitForSelector("#services-remove");
   check("Remove is disabled while the record lists no services", await page.isDisabled("#services-remove"));
   check("a hint says the services weren't created from this work folder", (await page.textContent("#services-remove-why")).includes("weren't created by XAMPP Toolbox from this work folder") && (await page.getAttribute("#services-remove", "aria-describedby")).includes("services-remove-why"));
@@ -3556,12 +3572,14 @@ async function testServiceSetup(browser) {
 
   page = await open({ elevated: true });
   await page.click("#mode-settings");
+  await page.locator('.settings-nav a[href="#settings-danger"]').click();
   await page.waitForSelector("#services-remove");
   check("with no services the hint says so", (await page.textContent("#services-remove-why")).includes("No Windows services for this install."));
   await page.close();
 
   page = await open({ elevated: true, installed: true, created: ["Apache2.4", "mysql"] });
   await page.click("#mode-settings");
+  await page.locator('.settings-nav a[href="#settings-danger"]').click();
   await page.waitForFunction(() => !document.querySelector("#services-remove").disabled);
   check("Remove is labelled and enabled with recorded services", await page.getByRole("button", { name: "Remove the services XAMPP Toolbox created" }).isEnabled());
   await page.click("#services-remove");
@@ -3595,7 +3613,11 @@ async function testServers(browser) {
   check("a backend reason without a full stop gets one before the admin note", (await rows.nth(0).innerText()).includes("Not available. Administrator rights required: start."));
   check("unknown version and status, PID and port owner render", (await rows.nth(0).innerText()).includes("Unknown") && (await rows.nth(0).innerText()).includes("Other PID 7") && (await rows.nth(1).innerText()).includes("42"));
   check("one compact table row per server, PID and ports in the mono font", await page.locator("#servers-list th[scope=col]").count() === 6 && await rows.count() === 3 && await rows.nth(1).locator("td.mono").first().evaluate(el => getComputedStyle(el).fontFamily.includes("Consolas")) && (await rows.nth(1).locator("td.mono").first().innerText()) === "42");
-  check("no More disclosure; each row has exactly one Manage button, Mercury's named plainly", await page.locator("details.row-more").count() === 0 && await page.locator('#servers-list button[aria-label^="Manage"]').count() === 3 && await rows.nth(0).getByRole("button", { name: /^Manage/ }).count() === 1 && await rows.nth(0).getByRole("button", { name: "Manage PHP", exact: false }).count() === 1 && (await rows.nth(2).getByRole("button", { name: /^Manage/ }).first().textContent()) === "Manage Mercury");
+  check("secondary actions start behind More", await page.locator("details.row-more").count() === 3 && await page.locator('#servers-list .servers-update:visible').count() === 0 && await rows.nth(0).getByRole("button", { name: "Logs (Apache)", exact: true }).isVisible());
+  await rows.nth(0).locator('.row-more > summary').click();
+  check("More exposes Restart and one Manage action", await rows.nth(0).getByRole("button", { name: "Restart (Apache)", exact: true }).isVisible() && await rows.nth(0).getByRole("button", { name: "Manage PHP (Apache)", exact: true }).isVisible());
+  await page.keyboard.press('Escape');
+  check("Escape closes More and returns focus", !await rows.nth(0).locator('.row-more').evaluate(el => el.open) && await rows.nth(0).locator('.row-more > summary').evaluate(el => el === document.activeElement));
   check("ports group by process, separated by semicolons", (await rows.nth(1).locator("td.mono").nth(1).innerText()) === "3306, 3307 · mysqld.exe (PID 42); 3308" && (await rows.nth(0).locator("td.mono").nth(1).innerText()) === "80 · Other PID 7");
   check("a server that is not installed is dimmed but still has its actions", await page.locator(".servers-row.is-absent").count() === 1 && await rows.nth(2).getByRole("button", { name: "Logs (Mercury)", exact: true }).isVisible());
   check("the administrator note is one callout above the list, with its action", await page.isVisible("#servers-elevation-note") && await page.isVisible("#servers-relaunch") && await page.locator("#servers-back").count() === 0);
@@ -5500,7 +5522,7 @@ async function testHttps(browser) {
   const title = () => page.textContent("#https-title");
   const last = (cmd) => page.evaluate((c) => [...window.__mockState.calls].reverse().find((x) => x.cmd === c) ?? null, cmd);
 
-  check("mode chooser asks what to do", (await page.textContent("#mode-title")) === "What do you want to do?");
+  check("Home names the installation overview", (await page.textContent("#mode-title")) === "Your XAMPP installation");
   await page.click("#mode-https");
   await page.waitForTimeout(300);
   check("HTTPS screen shown", await page.isVisible("#https-app"));
@@ -5837,6 +5859,8 @@ async function testCurrentStackFooter(browser) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
   await withMockedTauri(page, sitesMock, { stackSnapshot: { root: "D:\\xampp", xampp: "8.2.0", php: "8.2.35", mariadb: "10.11.19", phpmyadmin: "5.2.3", extras: [] } });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.locator('#home-stack-php').filter({hasText:'8.2.35'}).waitFor();
+  check('Home exposes installed versions before opening Details', await page.isVisible('#home-overview') && (await page.textContent('#home-stack-mariadb')) === '10.11.19' && (await page.textContent('#home-stack-root')).includes('xampp'));
   await openDetails(page);
   await page.locator("#current-stack-php").filter({ hasText: "8.2.35" }).waitFor();
   check("status bar mirrors folder, versions and app version", (await page.textContent("#status-bar-info")).includes("D:\\xampp") && (await page.textContent("#status-bar-info")).includes("PHP 8.2.35 · MariaDB 10.11.19 · phpMyAdmin 5.2.3 · v2.0.0"));
@@ -6125,6 +6149,7 @@ async function testWorkRootLockFooter(browser) {
 async function testReflowAndHomeNotices(browser) {
   console.log("Reflow menu, first-run callout, services notice");
   const handler = (cmd, args, state) => {
+    if (cmd === "recovery_records") return state.recoveryRecords ?? [];
     if (cmd === "get_settings") return { work_root: "D:/w", xampp_root: state.noRoot ? null : "D:/xampp", staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] };
     if (cmd === "servers_snapshot") return { root: "D:/xampp", elevated: true, rows: [
       { id: "apache", name: "Apache", version: "2.4", status: "Running", how: state.manual ? "manual" : "service", pids: [], ports: [], can_start: false, can_stop: true, can_restart: true, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null },
@@ -6157,6 +6182,7 @@ async function testReflowAndHomeNotices(browser) {
   await withMockedTauri(page, handler);
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   check("with a folder saved: no first-run callout, and no services notice when both are services", await page.isHidden("#first-run-note") && await page.isHidden("#services-notice"));
+  check("Home shows server state beside the selected installation", await page.isVisible('#home-overview') && (await page.textContent('#home-servers')).includes('Apache: Running') && (await page.textContent('#home-stack-root')) === 'D:/xampp');
   check("above 700px the Menu button is not shown", await page.isHidden("#menu-toggle"));
   await page.close();
   page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
@@ -6169,17 +6195,24 @@ async function testReflowAndHomeNotices(browser) {
   await withMockedTauri(page, handler, { noRoot: true });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   check("with no folder: the callout is shown and the services notice is not", await page.isVisible("#first-run-note") && await page.isHidden("#services-notice"));
+  await page.evaluate(() => { window.__mockState.recoveryRecords = [{ what: 'PHP update', file: 'php-update-journal.json', detail: 'rolled_back' }]; });
+  await page.click('[data-task-destination="choose"]');
+  await page.waitForSelector('#home-recovery');
+  check("Home keeps unfinished updates visible even without a saved install", (await page.textContent('#home-recovery-records')).includes('PHP update: rolled back') && await page.isVisible('#home-resume'));
   await page.close();
 }
 
 async function testAppShell(browser) {
   console.log("App shell: sidebar, theme, status bar, scrolling");
   const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
-  await withMockedTauri(page, (cmd, args, state) => {
-    if (cmd === "set_settings") state.saved = true;
-    return cmd === "get_settings"
-      ? { work_root: "D:\\w", xampp_root: null, staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] }
-      : null;
+  await withMockedTauri(page, async (cmd, args, state) => {
+    if (cmd === 'suggest_rollback_path') return 'D:/suggested-rollback';
+    if (cmd === 'set_settings') { state.saved = true; state.settings = args.settings; }
+    if (cmd === 'get_settings') {
+      if (state.holdSettings) await new Promise(resolve => { (window.__releaseSettings ??= []).push(resolve); });
+      return state.settings ?? { work_root: 'D:/w', xampp_root: null, staged_version: '8.2.12', rollback_root: '', backup_databases: [], backup_exclude_databases: [], service_backup_names: [] };
+    }
+    return null;
   });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   const current =() => page.evaluate(() => [...document.querySelectorAll('#app-sidebar [aria-current="page"]')].map(b => b.dataset.taskDestination).join());
@@ -6192,17 +6225,35 @@ async function testAppShell(browser) {
   await page.click('#app-sidebar [data-task-destination="settings"]');
   check("sidebar opens Settings and marks it", await page.isVisible("#settings-app") && (await current()) === "settings");
   check("Settings starts without an unsaved-changes notice", (await page.textContent("#settings-dirty")) === "");
+  check("a suggested rollback folder is a hint, not an unsaved edit", await page.inputValue('#settings-rollback-root') === '' && await page.getAttribute('#settings-rollback-root', 'placeholder') === 'D:/suggested-rollback');
   await page.fill("#settings-work-root", "D:\\w-edited");
   check("an edit shows Unsaved changes in the save bar", (await page.textContent("#settings-dirty")) === "Unsaved changes");
+  await page.click('#app-sidebar [data-task-destination="choose"]');
+  await page.click('#app-sidebar [data-task-destination="settings"]');
+  check("navigation preserves unsaved settings", (await page.inputValue("#settings-work-root")) === "D:\\w-edited" && (await page.textContent("#settings-dirty")) === "Unsaved changes");
+  await page.locator('.settings-nav a[href="#settings-php-versions"]').click();
+  check("PHP versions has a settings destination", await page.isVisible('#settings-php-versions'));
+  await page.locator('.settings-nav a[href="#settings-environment"]').click();
+  check("advanced settings links open their disclosures and mark the section", await page.locator('#settings-advanced').evaluate(el=>el.open) && await page.locator('#settings-environment').evaluate(el=>el.open) && await page.locator('.settings-nav a[href="#settings-environment"]').getAttribute('aria-current') === 'location');
   await page.click("#settings-save");
   await page.waitForFunction(() => document.getElementById("settings-dirty").textContent === "");
   check("saving clears the notice", await page.evaluate(() => window.__mockState.saved === true));
+  await page.evaluate(() => { window.__mockState.holdSettings = true; });
+  await page.click('#app-sidebar [data-task-destination="choose"]');
+  await page.click('#app-sidebar [data-task-destination="settings"]');
+  await page.waitForFunction(() => window.__releaseSettings?.length >= 2);
+  await page.fill('#settings-work-root', 'D:/new-draft');
+  await page.evaluate(() => { window.__mockState.holdSettings = false; window.__releaseSettings.splice(0).forEach(resolve => resolve()); });
+  await page.waitForTimeout(100);
+  check('a delayed settings read cannot overwrite a new draft', (await page.inputValue('#settings-work-root')) === 'D:/new-draft' && (await page.textContent('#settings-dirty')) === 'Unsaved changes');
   await page.click('#app-sidebar [data-task-destination="parts"]');
   check("sidebar opens Components and marks it", await page.isVisible("#parts-app") && (await current()) === "parts");
   await page.evaluate(() => { document.getElementById("app-scroll").scrollTop = 400; });
   await page.click("#mode-php");
   check("a component sub-screen keeps Components marked", (await current()) === "parts");
   check("a new screen opens at the top, not at the last screen's scroll position", await page.evaluate(() => document.getElementById("app-scroll").scrollTop === 0));
+  await page.click('#php-open-versions');
+  check("PHP versions keeps Components marked", (await current()) === "parts");
   await page.click('#app-sidebar [data-task-destination="choose"]');
   await page.click("#mode-advanced");
   check("Advanced mode marks Upgrade XAMPP", (await current()) === "auto");
@@ -6312,7 +6363,17 @@ async function main() {
       process.env.XM_TEST_CHROMIUM_PATH ? { executablePath: process.env.XM_TEST_CHROMIUM_PATH } : {},
     );
     try {
-      if (process.env.XM_TEST_SCENARIO === "php-versions") {
+      if (process.env.XM_TEST_SCENARIO === "ui-review") {
+        await testAppShell(browser);
+        await testReflowAndHomeNotices(browser);
+        await testCurrentStackFooter(browser);
+        await testServiceSetup(browser);
+        await testServers(browser);
+        await testPhpSettings(browser);
+        await testPhpVersions(browser, BASE_URL, withMockedTauri, check);
+        await testComponentPageLayout(browser);
+        await testLogViewer(browser, BASE_URL, withMockedTauri, check);
+      } else if (process.env.XM_TEST_SCENARIO === "php-versions") {
         await testPhpVersions(browser, BASE_URL, withMockedTauri, check);
       } else if (process.env.XM_TEST_SCENARIO === "servers") {
         await testServers(browser);

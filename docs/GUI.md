@@ -12,7 +12,7 @@ thread-safe build, carries settings and extensions through normal preparation,
 and tests it under an isolated Apache. Installation leaves the active PHP in
 place. Use **Switch** when ready: type the XAMPP folder, confirm the restart,
 then review the result in PHP. A failed site check restores the original PHP
-and returns the target to its kept folder. Finalize a successful switch before
+and returns the target to its kept folder. Close a successful switch before
 switching again; both versions remain installed.
 
 After a normal PHP update, cleanup offers **Keep the old PHP installed for
@@ -31,6 +31,9 @@ and reviewing the full-upgrade preview.
 
 Open **Components → PHP → PHP settings**, or **Manage PHP** on the Apache row of
 Servers. Settings, Extensions, Xdebug and Review and apply share one batch.
+Use the section buttons to open Settings, Extensions or Xdebug directly.
+**Review changes** checks the whole batch from any section; Back returns to
+the section you were editing. Size and time fields include format examples.
 The settings page shows the last active INI value, with PHP's built-in defaults
 as a reference. Error reporting has four presets; an existing custom expression
 is identified as custom. Time zones come from the installed PHP itself.
@@ -55,9 +58,9 @@ the changed-values report when assessing application behavior.
 
 ## Upgrade workflow notes
 
-From 2.0.13, Automatic mode reloads the saved run whenever you return to it. A run still held by a live job is shown as running, with actions disabled until polling confirms it finished; it is not offered for recovery. F5, Ctrl+R and the WebView context menu are disabled to keep progress attached. Upgrade, Recover, Keep and Finalize ignore duplicate clicks while their confirmation or job is pending.
+From 2.0.13, Automatic mode reloads the saved run whenever you return to it. A run still held by a live job is shown as running, with actions disabled until polling confirms it finished; it is not offered for recovery. F5, Ctrl+R and the WebView context menu are disabled to keep progress attached. Upgrade, Recover, Keep and Close upgrade ignore duplicate clicks while their confirmation or job is pending.
 
-On the test pause, **Skip testing** explicitly records that testing was skipped. If a reboot stopped the test database, **Rebuild the test copy and try again** rebuilds the missing results before pausing again. **Finished** offers **Put my old XAMPP back** with the same typed-folder confirmation until Finalize ends the rollback window. A rollback completed in Advanced mode is reflected when returning to Automatic mode.
+On the test pause, **Skip testing** explicitly records that testing was skipped. If a reboot stopped the test database, **Rebuild the test copy and try again** rebuilds the missing results before pausing again. **Finished** offers **Put my old XAMPP back** with the same typed-folder confirmation until Close upgrade ends the rollback window. A rollback completed in Advanced mode is reflected when returning to Automatic mode.
 
 ## Navigation and component maintenance
 
@@ -68,7 +71,10 @@ mutation operation runs.
 
 Maintenance is grouped under **Components**. Its hub offers PHP, MariaDB,
 phpMyAdmin, Tomcat, Mailpit (test mail), FileZilla (FTP) and Mercury (legacy
-mail). Home also exposes **Servers** and **View logs** directly.
+mail). Home shows the selected installation, installed file versions and a
+snapshot of server status. Unfinished update records remain visible with a
+review action. Compact shortcuts put **Servers** and **View logs** next to
+the recommended full upgrade.
 
 The folders are called **XAMPP folder**, **Work folder** and **Rollback folder**
 on every screen. **Rollback folder** must be a full path such as
@@ -92,20 +98,35 @@ requirements are not met. A slow Tomcat version lookup does not block navigation
 to another component. Mailpit checkbox rows retain usable label widths in narrow
 windows.
 
-Task labels describe the action: **Update PHP**, **Update MariaDB**, **Update
+Task labels describe the action: **Manage PHP**, **Update MariaDB**, **Update
 phpMyAdmin**, **Update Tomcat**, **Set up / open Mailpit**, **Migrate FileZilla**,
 and **Disable / restore Mercury**. "Update" is reserved for components Toolbox
 can update; FTP migration and legacy mail are not presented as updates.
+**Manage PHP** includes updates, settings, extensions, Xdebug and kept versions.
+
+Settings keeps unsaved edits when changing tasks, including when a delayed
+settings read finishes after editing starts. Section links include PHP versions
+and environment overrides, mark the current section, and open advanced options
+when needed. Limits, diagnostics, service removal and environment overrides sit
+under **Advanced tuning and recovery**. The Save bar stays visible.
+
+MariaDB confirmation summarizes the version change, downtime, backup coverage
+and rollback consequence. Backup exclusions have their own warning. phpMyAdmin
+results separate the installed version, health checks and retained copies;
+internal record state is under **Technical details**. **Close update** (or
+**Close upgrade**) ends the rollback option; retained copies stay unless deletion
+is explicitly selected. The CLI command names still use `finalize`.
 
 ## Servers
 
 Choose **Servers** from the mode chooser or a component page. It shows the selected XAMPP folder, each server's version, status, run method, PIDs and configured ports with an owner when available. It refreshes on entry, on focus and every three seconds while visible. Start, Stop and Restart are enabled only when supported and allowed by the current elevation; Start all and Stop all continue through individual failures. Errors and bounded log tails appear as text. Actions use the shared job progress and cancellation controls. Closing the app does not stop servers started independently by it.
 
-Service and scheduled-task actions require administrator rights; the screen offers **Restart as administrator** when needed. A Control Panel MariaDB can be stopped cleanly with its root password when required; the password is held only for the action and is not saved. Control Panel Apache must be stopped there if it is not a service. A manually started Tomcat that cannot be verified must also be stopped in its own controls. Mercury and FileZilla have no Start action here; use the other-components page for their existing controls and FileZilla guide. Each row has Start, Stop, Restart, Logs and one **Manage <name>** button that opens the relevant component page (**Manage PHP** on the Apache row opens the PHP page, with PHP settings and PHP versions). Ports are shown grouped by the process holding them, such as `80, 443 · httpd.exe (PID 15216)`. The Tomcat status reads a stock `server.xml`. See [operator notes](OPERATOR.md#servers).
+Service and scheduled-task actions require administrator rights; the screen offers **Restart as administrator** when needed. A Control Panel MariaDB can be stopped cleanly with its root password when required; the password is held only for the action and is not saved. Control Panel Apache must be stopped there if it is not a service. A manually started Tomcat that cannot be verified must also be stopped in its own controls. Mercury and FileZilla have no Start action here; use the other-components page for their existing controls and FileZilla guide. Each row shows the relevant Start/Stop action and Logs. **More** contains Restart and one **Manage <name>** button that opens the relevant component page (**Manage PHP** on the Apache row opens the PHP page, with PHP settings and PHP versions). Ports are shown grouped by the process holding them, such as `80, 443 · httpd.exe (PID 15216)`. The Tomcat status reads a stock `server.xml`. See [operator notes](OPERATOR.md#servers).
 
 ## Logs
 
 Choose **Logs** on Servers, a server row, or beside a server's failure excerpt.
+The compact filter toolbar and count cards leave more space for log entries.
 The server link selects that server's streams: Apache includes PHP; Tomcat includes
 Catalina and localhost. **All sources** excludes Apache access, which is available
 as an explicit source. Entry times show in your local time, with the UTC time beside them.
@@ -296,9 +317,9 @@ and Next stays disabled while any decision or unapplied change remains.
 The Advanced wizard uses the same panel and saved choices. Recognised Mailpit
 installs include **Carry Mailpit's messages** in the personal-decision group.
 
-**Ready to upgrade** is the only page that authorizes changing production. It needs administrator rights (it offers **Restart as administrator**, and the elevated app reopens on this page), a reviewed checkbox after the separate carry review is settled, and the XAMPP folder typed exactly. The confirmation is used for that one attempt and never saved. **Rehearse first** runs the same steps with every production step as a dry run. On **Upgrading**, Cancel works until the production swap starts. A failure before the swap restarts Apache and MariaDB and changes nothing. A failure after it (including the after-upgrade site check finding a regression) puts the old install back automatically, unless that option on Ready to upgrade was unticked; then, or if the rollback fails, **Put my old XAMPP back** does it, after confirming again. After a crash mid-upgrade, **Recover** rolls back if production had been swapped and otherwise just restarts the services. **Finished** offers **Finalize**, optionally deleting the old install; that confirmation names the backup folder and its `HOW-TO-RESTORE.txt`, since the backup is then the only copy. If the new XAMPP's PHP or MariaDB is out of security support (XAMPP 8.2.12 ships MariaDB 10.4, which ended in June 2024), **Finished** says so and names **Update PHP only** or **Update MariaDB only**. The pre-flight checks warn about the current PHP and MariaDB the same way. **Use the cutover wizard instead** on the test results page hands off to Advanced mode, which carries on from the same session. See [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md).
+**Ready to upgrade** is the only page that authorizes changing production. It needs administrator rights (it offers **Restart as administrator**, and the elevated app reopens on this page), a reviewed checkbox after the separate carry review is settled, and the XAMPP folder typed exactly. The confirmation is used for that one attempt and never saved. **Rehearse first** runs the same steps with every production step as a dry run. On **Upgrading**, Cancel works until the production swap starts. A failure before the swap restarts Apache and MariaDB and changes nothing. A failure after it (including the after-upgrade site check finding a regression) puts the old install back automatically, unless that option on Ready to upgrade was unticked; then, or if the rollback fails, **Put my old XAMPP back** does it, after confirming again. After a crash mid-upgrade, **Recover** rolls back if production had been swapped and otherwise just restarts the services. **Finished** offers **Close upgrade**, optionally deleting the old install; that confirmation names the backup folder and its `HOW-TO-RESTORE.txt`, since the backup is then the only copy. If the new XAMPP's PHP or MariaDB is out of security support (XAMPP 8.2.12 ships MariaDB 10.4, which ended in June 2024), **Finished** says so and names **Update PHP only** or **Update MariaDB only**. The pre-flight checks warn about the current PHP and MariaDB the same way. **Use the cutover wizard instead** on the test results page hands off to Advanced mode, which carries on from the same session. See [AUTOMATED_MODE_PLAN.md](AUTOMATED_MODE_PLAN.md).
 
-**Update PHP only** (`ui/src/php-update.ts`) replaces just the `php` folder: Check PHP → Choose a PHP version → Prepare the new PHP → Ready to switch → Switching PHP → Finished. The check is read-only. The version page lists windows.php.net's current build of each line (end-of-life lines, the installed release and older ones can't be chosen) and defaults to the newest build on the current line; another line shows a warning and asks again. An unpinned build is downloaded and checked against both published SHA-256 hashes after confirming. Prepare runs in the work folder and on port 8080 with Cancel, then lists blockers, warnings, `php.ini` settings commented out, DLLs Apache will preload and files carried over. **Ready to switch** has the same authorization as the automatic upgrade (administrator rights for a real install, a reviewed checkbox, the XAMPP folder typed exactly) and the auto-rollback option, on by default. Cancel works until Apache is stopped. **Finished** shows the website's PHP before and after, **Put my old PHP back**, and **Finalize** with an opt-in delete of the old folder; after a rollback, Finalize deletes the PHP that failed, and after an interrupted switch only rollback is offered. A build already prepared for this install is offered on the check page. See [PHP_ONLY_MODE_PLAN.md](PHP_ONLY_MODE_PLAN.md).
+**Update PHP only** (`ui/src/php-update.ts`) replaces just the `php` folder: Check PHP → Choose a PHP version → Prepare the new PHP → Ready to switch → Switching PHP → Finished. The check is read-only. The version page lists windows.php.net's current build of each line (end-of-life lines, the installed release and older ones can't be chosen) and defaults to the newest build on the current line; another line shows a warning and asks again. An unpinned build is downloaded and checked against both published SHA-256 hashes after confirming. Prepare runs in the work folder and on port 8080 with Cancel, then lists blockers, warnings, `php.ini` settings commented out, DLLs Apache will preload and files carried over. **Ready to switch** has the same authorization as the automatic upgrade (administrator rights for a real install, a reviewed checkbox, the XAMPP folder typed exactly) and the auto-rollback option, on by default. Cancel works until Apache is stopped. **Finished** shows the website's PHP before and after, **Put my old PHP back**, and **Close update** with an opt-in delete of the old folder; after a rollback, closing the update can delete the PHP that failed, and after an interrupted switch only rollback is offered. A build already prepared for this install is offered on the check page. See [PHP_ONLY_MODE_PLAN.md](PHP_ONLY_MODE_PLAN.md).
 
 **Local HTTPS** (`ui/src/https.ts`) gives `https://localhost` and local site names a certificate browsers trust: Local HTTPS → Ready to set up HTTPS → HTTPS set up. The first page lists Apache's HTTPS sites and their certificates, the names on offer (local ones ticked; names that could be a real site's aren't), who should trust it (your account, or every account as administrator), and a preview of which HTTPS sites would change and which are left alone. The confirmation is the same as the PHP switch's (administrator rights for a real install, the XAMPP folder typed exactly). If Windows' trust dialog is answered No, **Ask Windows again** retries. When the tool has set one up, the first page shows it with **Remove it**, and applying again renews it. See [LOCAL_HTTPS_PLAN.md](LOCAL_HTTPS_PLAN.md).
 

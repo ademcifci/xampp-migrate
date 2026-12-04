@@ -36,7 +36,7 @@ type StorageReport = {
   missing_table_sql?: string[];
   table_error_codes?: Record<string, number>;
 };
-type UpdateJournal = { step: string; from_version: string; to_version: string; message: string | null };
+type UpdateJournal = { step: string; from_version: string; to_version: string; message: string | null; restored_health_verified?: boolean | null };
 type StorageRepairStatus = { version: string; step: string; backup_dir: string };
 type StorageRepairPlan = { control_user: string; database: string; host: string; port: number };
 type SchemaReview = { schema_review_required: boolean; from_version: string; target_version: string; source_sql: string; target_sql: string };
@@ -168,12 +168,12 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     return null;
   }
 
-  function row(label: string, value: string) {
+  function row(label: string, value: string, list = "phpmyadmin-summary") {
     const dt = document.createElement("dt");
     const dd = document.createElement("dd");
     dt.textContent = label;
     dd.textContent = value;
-    $("phpmyadmin-summary").append(dt, dd);
+    $(list).append(dt, dd);
   }
   function setBusy(value: boolean): boolean {
     if (value) {
@@ -558,7 +558,18 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     ($("phpmyadmin-switch-reviewed") as HTMLInputElement).checked = false;
     ($("phpmyadmin-delete-old") as HTMLInputElement).checked = false;
     $("phpmyadmin-lifecycle-title").textContent = report.error ? "Recovery needs manual attention" : journal ? journal.step === "switched" ? "phpMyAdmin updated" : journal.step === "rolled_back" ? "Previous phpMyAdmin restored" : "Recover the interrupted update" : switchVersion ? `Ready to install phpMyAdmin ${switchVersion}` : `phpMyAdmin ${notReady[0]?.version ?? ""} needs validating again`;
-    $("phpmyadmin-lifecycle-summary").textContent = report.error ?? `${report.xampp_root}. Installed: ${report.installed_version ?? "unknown"}.${journal ? ` Update ${journal.from_version} → ${journal.to_version}; state: ${journal.step}.${report.previous_dir ? ` Previous copy: ${report.previous_dir}.` : ""}${report.failed_dir ? ` Retained failed copy: ${report.failed_dir}.` : ""}${journal.message ? ` ${journal.message}` : ""}` : ""}${notReadyText}`;
+    $("phpmyadmin-lifecycle-summary").textContent = [report.error, journal?.message, notReadyText].filter(Boolean).join(" ");
+    $("phpmyadmin-result-summary").replaceChildren();
+    row("XAMPP folder", report.xampp_root, "phpmyadmin-result-summary");
+    row("Installed version", report.installed_version ?? "Unknown", "phpmyadmin-result-summary");
+    if (journal) row("Version change", `${journal.from_version} → ${journal.to_version}`, "phpmyadmin-result-summary");
+    row("Health check", journal?.step === "switched" ? "Passed at installation."
+      : journal?.step === "rolled_back" ? journal.restored_health_verified === true ? "Restored copy verified." : "Restored health is not confirmed. Check Apache and phpMyAdmin before use."
+        : switchVersion ? "Validated; installation will check health again." : "Not confirmed for installation.", "phpmyadmin-result-summary");
+    if (report.previous_dir) row("Retained previous copy", report.previous_dir, "phpmyadmin-result-summary");
+    if (report.failed_dir) row("Retained failed copy", report.failed_dir, "phpmyadmin-result-summary");
+    $("phpmyadmin-result-details").hidden = !journal;
+    $("phpmyadmin-result-state").textContent = journal ? `Update record state: ${journal.step}` : "";
     $("phpmyadmin-validation-warnings").replaceChildren();
     for (const warning of report.ready_warnings ?? []) { const li = document.createElement("li"); li.textContent = warning; $("phpmyadmin-validation-warnings").append(li); }
     if (journal || report.error) {
@@ -578,6 +589,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       $("phpmyadmin-lifecycle").hidden = false;
       $("phpmyadmin-lifecycle-title").textContent = "phpMyAdmin update closed";
       $("phpmyadmin-lifecycle-summary").textContent = "The update record has been archived. Review the operation result above for retained or deleted files.";
+      $("phpmyadmin-result-summary").replaceChildren();
+      $("phpmyadmin-result-details").hidden = true;
     }
   }
   function confirmedFolder(): string | null {
@@ -651,15 +664,15 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   });
   $("phpmyadmin-rollback").addEventListener("click", () => {
     if (busy) return; const typedPath = confirmedFolder(); if (!typedPath) return;
-    void lifecycleJob("Restoring the previous phpMyAdmin…", async () => { await invoke("phpmyadmin_rollback", { typedPath }); $("phpmyadmin-status").textContent = "The previous phpMyAdmin files were restored. The replaced copy is retained until finalization."; });
+    void lifecycleJob("Restoring the previous phpMyAdmin…", async () => { await invoke("phpmyadmin_rollback", { typedPath }); $("phpmyadmin-status").textContent = "The previous phpMyAdmin files were restored. The replaced copy is retained until you close the update."; });
   });
   $("phpmyadmin-finalize").addEventListener("click", () => {
     if (busy) return; const deleteOld = ($("phpmyadmin-delete-old") as HTMLInputElement).checked;
     const typedPath = deleteOld ? confirmedFolder() : ""; if (typedPath === null) return;
-    void lifecycleJob("Finalizing the phpMyAdmin update…", async () => {
+    void lifecycleJob("Closing the phpMyAdmin update…", async () => {
       const result = await invoke<{ deleted: string[]; kept: string[] }>("phpmyadmin_finalize", { typedPath, deleteOld });
-      $("phpmyadmin-status").textContent = result.deleted.length ? `Update finalized; deleted: ${result.deleted.join(", ")}.`
-        : result.kept.length ? `Update finalized; kept: ${result.kept.join(", ")}. Relocate the retained copy before another update.` : "Update finalized. No retained copy remained.";
+      $("phpmyadmin-status").textContent = result.deleted.length ? `Update closed; deleted: ${result.deleted.join(", ")}.`
+        : result.kept.length ? `Update closed; kept: ${result.kept.join(", ")}. Relocate the retained copy before another update.` : "Update closed. No retained copy remained.";
     });
   });
   $("phpmyadmin-relaunch").addEventListener("click", async () => {

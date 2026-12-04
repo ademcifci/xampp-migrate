@@ -1658,8 +1658,8 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     $("ap-finalize-path-row").hidden = !field("ap-delete-old").checked;
     if (finalized) {
       note.textContent = c?.old_install_deleted
-        ? "Finalized. Your old install was deleted."
-        : `Finalized. Your old install is still in ${i.rollback_root}, but it can't be switched back to any ` +
+        ? "Upgrade closed. Your old install was deleted."
+        : `Upgrade closed. Your old install is still in ${i.rollback_root}, but it can't be switched back to any ` +
           "more; delete it when you no longer need it.";
     }
     void refreshFinishExtensions();
@@ -1729,14 +1729,14 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       if (!ok) return;
     } else {
       const ok = await ask(
-        "Finalize the upgrade? You won't be able to roll back to your old install afterwards: from then " +
+        "Close the upgrade? You won't be able to roll back to your old install afterwards: from then " +
           `on, updates and other changes to XAMPP are allowed again. The old install stays in ${current().rollback_root} ` +
           "until you delete it.",
-        { title: "Finalize the upgrade?", kind: "warning", okLabel: "Finalize", cancelLabel: "Cancel" },
+        { title: "Close the upgrade?", kind: "warning", okLabel: "Close upgrade", cancelLabel: "Cancel" },
       );
       if (!ok) return;
     }
-    if (!setBusy(true, deleteOld ? "Deleting the old install…" : "Finalizing…", false)) return;
+    if (!setBusy(true, deleteOld ? "Deleting the old install…" : "Closing the upgrade…", false)) return;
     const typedPath = deleteOld ? field("ap-finalize-path").value : undefined;
     if (deleteOld) field("ap-finalize-path").value = "";
     try {
@@ -1747,7 +1747,7 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
       });
     } catch (e) {
       setBusy(false);
-      showError(`Couldn't finalize: ${String(e)}`);
+      showError(`Couldn't close the upgrade: ${String(e)}`);
       return;
     }
     setBusy(false);

@@ -228,6 +228,7 @@ export function initMariaDbUpdate(options: {
       if (backupFact) backupFact.textContent = confirmedExclusions.length
         ? "The remaining databases must export completely and the SQL backup must verify before MariaDB stops."
         : "An SQL backup of every database is taken first, unless a complete one is under an hour old; a reused backup does not include changes made since it was taken.";
+      renderConfirmSummary();
       go("confirm");
       updateSwitchButton();
     });
@@ -248,6 +249,16 @@ export function initMariaDbUpdate(options: {
     dt.textContent = label;
     dd.textContent = value;
     $(list).append(dt, dd);
+  }
+  function renderConfirmSummary() {
+    if (!marker) return;
+    $("mariadb-confirm-summary").replaceChildren();
+    row("mariadb-confirm-summary", "Version", `${marker.from_version} → ${marker.version}`);
+    row("mariadb-confirm-summary", "Expected downtime", `About ${marker.estimated_downtime_seconds} seconds; websites show database errors during this time.`);
+    row("mariadb-confirm-summary", "SQL backup", confirmedExclusions.length
+      ? `${confirmedExclusions.length} databases excluded. The remaining databases must export and verify before MariaDB stops.`
+      : "Every database must have a verified backup before MariaDB stops. A complete backup under an hour old may be reused.");
+    row("mariadb-confirm-summary", "Rollback", "Previous MariaDB and data are retained. Restoring them loses anything written after the switch. Closing the update ends the app's rollback option.");
   }
   function findings(list: string, items: Finding[]) {
     $(list).replaceChildren(...items.map((f) => {
@@ -636,7 +647,7 @@ export function initMariaDbUpdate(options: {
     $("mariadb-lifecycle-text").textContent = note ?? (finished
       ? `The previous MariaDB ${j.from_version} and its original data are kept in ${j.previous_dir}.`
       : undone
-        ? `The update to MariaDB ${j.to_version} was undone. ${j.failed_dir ? `The new folder is kept in ${j.failed_dir}; finalize to delete it or keep it.` : "Finalize to close it."}`
+        ? `The update to MariaDB ${j.to_version} was undone. ${j.failed_dir ? `The new folder is kept in ${j.failed_dir}; close the update to delete it or keep it.` : "Close the update when you are done."}`
         : `It stopped at "${j.step.replace(/_/g, " ")}"${j.message ? `: ${j.message}` : ""}. Put the old MariaDB back to recover.`);
     // Writes made after the switch stay only in the kept folder: offer the
     // in-app way to export them (pass 30 M4).
@@ -644,7 +655,7 @@ export function initMariaDbUpdate(options: {
     $("mariadb-failed-recovery").hidden = !failedHoldsWrites;
     if (failedHoldsWrites && j.failed_dir) {
       $("mariadb-failed-recovery").dataset.from = j.failed_dir;
-      $("mariadb-failed-recovery-text").textContent = `Anything written to MariaDB ${j.to_version} after the switch is only in ${j.failed_dir}. To keep it, start a recovery copy of that folder and export the databases you need before you finalize and delete it.`;
+      $("mariadb-failed-recovery-text").textContent = `Anything written to MariaDB ${j.to_version} after the switch is only in ${j.failed_dir}. To keep it, start a recovery copy of that folder and export the databases you need before you close the update and delete it.`;
     } else {
       delete $("mariadb-failed-recovery").dataset.from;
     }
@@ -868,7 +879,7 @@ export function initMariaDbUpdate(options: {
     const password = input("mariadb-finalize-password").value;
     input("mariadb-finalize-password").value = "";
     const finalize = (discardNewerWrites: boolean) =>
-      job("Finalizing the MariaDB update…", false, () => invoke<FinalizeReport>("mariadb_finalize", {
+      job("Closing the MariaDB update…", false, () => invoke<FinalizeReport>("mariadb_finalize", {
         deleteOld,
         typedPath: deleteOld ? input("mariadb-finalize-root").value : null,
         discardNewerWrites,
@@ -894,19 +905,19 @@ export function initMariaDbUpdate(options: {
         }
         report = await finalize(true);
       }
-      $("mariadb-lifecycle-title").textContent = "MariaDB update finalized";
+      $("mariadb-lifecycle-title").textContent = "MariaDB update closed";
       $("mariadb-lifecycle-text").textContent = report.deleted.length
         ? `Deleted ${report.deleted.join(", ")}. ${report.server_check ? `${report.server_check} ` : ""}The SQL backup under backups\\ (including mysql) still holds users and grants.`
         : `Nothing was deleted${report.kept.length ? `; ${report.kept.join(", ")} is kept. Delete it by hand when you no longer need it; the next MariaDB update needs it gone` : ""}.`;
       $("mariadb-rollback-block").hidden = true;
       $("mariadb-finalize-block").hidden = true;
-      announce("MariaDB update finalized.");
+      announce("MariaDB update closed.");
       $("mariadb-manage-rollback").hidden = true;
       $("mariadb-manage-cleanup").hidden = true;
       go("result");
       reveal($("mariadb-lifecycle-title"));
     } catch (err) {
-      showError(err, `Could not finalize: `);
+      showError(err, `Could not close the update: `);
     }
   });
 
