@@ -29,7 +29,8 @@ the worker starts and failed/rolled-back outcomes returned within a successful
 IPC response. Panic messages are recorded when Rust's panic hook runs; abrupt
 process termination, a native crash or power loss may leave only earlier events.
 Frontend unhandled failures record a category rather than arbitrary browser
-error payloads. CLI logs include command names, progress, returned errors and
+error payloads. On screen, error boxes show a backend failure's text in full; only
+a frontend script error shows "Something went wrong in the app". CLI logs include command names, progress, returned errors and
 explicit exit reasons. CLI parsing/help/version exits happen before a session
 starts. Logs do not replace the on-screen findings or structured reports.
 
@@ -52,21 +53,19 @@ When reporting a problem, include:
 Keep the original update journal intact: recovery uses it. Logs can be copied
 for diagnosis but cannot authorize or replace a recovery journal.
 
-## Central log viewer (3.2)
+## Central log viewer
 
-The 3.2.1 UI also offers **View logs** on Home and shared
-task navigation. Source-attention guidance beside the entries opens the source
-details. **How this view works** explains count filters and bounded history;
-copy and saved-result actions are grouped below the entries. The canonical 3.2.1
-build includes these UX changes; Windows VM qualification remains pending.
+The UI offers **View logs** on Home and in the sidebar. Source-attention guidance
+beside the entries opens the source details. **How this view works** explains
+count filters and bounded history; copy and saved-result actions are grouped
+below the entries. Entry times show in local time with the UTC time beside them.
 
 Configured-file discovery is implemented for Apache, PHP, MariaDB, Catalina and
 localhost JULI streams, Mailpit, Mercury, FileZilla 0.9 and Toolbox sessions.
 Discovery is bounded and read-only, reports partial or unresolved sources, and
-requires exact-file session approval for external log files. These are library
-capabilities included in the locally gated 3.2.1 build. The desktop exposes Logs from
-Servers, each server row and its failure excerpt; the CLI supports `logs list`
-and `logs show` (the 3.1 installers do not). Windows VM qualification remains open.
+requires exact-file session approval for external log files. The desktop
+exposes Logs from Servers, each server row and its failure excerpt; the CLI
+supports `logs list` and `logs show`. Windows VM qualification remains open.
 Bounded snapshots, header parsing, shared filtering/counts and paging are implemented.
 The library's multi-file follow dataset handles appends, rotation and truncation
 under shared input, handle, pending-state and retention limits. The desktop host
@@ -119,8 +118,7 @@ is outside the configured-destination claim; unproven Apache global defaults and
 custom MariaDB service groups are qualified unresolved cases. Pre-build runtime
 and trust qualification is complete; see [evidence](LOG_VIEWER_3_2_QUALIFICATION.md).
 Refresh sources performs a new bounded capture and requires fresh file approvals.
-See [GUI usage](GUI.md#logs-32).
-Older 3.1 builds provide session files and bounded failure excerpts instead.
+See [GUI usage](GUI.md#logs).
 See [progress and supported layouts](LOG_VIEWER_3_2_PLAN.md).
 
 ### CLI

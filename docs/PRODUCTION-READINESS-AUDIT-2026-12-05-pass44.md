@@ -14,7 +14,7 @@
   - the UI/UX fixes and Install as services (3.5.0)
 - **Use case applied:** one person, administrator of their own machine, updating part or all of their own XAMPP stack. In scope: losing data, acting on the wrong install, recovery that doesn't work, and failures the person can't understand. Out of scope: hostile local users and multi-user permission models.
 - **Excluded:**
-  - everything in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md) (AR-1 to AR-7, including CI being manual-only);
+  - everything in [ACCEPTED-RISKS.md](ACCEPTED-RISKS.md) (AR-1 to AR-7; AR-3 is closed, so CI does run on pushes to `main` and on pull requests);
   - unsigned releases, decided by the owner and published with SHA-256 hashes;
   - Windows VM qualification, which the owner already knows is outstanding.
 - No writes were made to `D:\xampp`, no services were started or stopped, and no source files were changed.
@@ -96,7 +96,7 @@ The record of which services Toolbox created lives in the work folder. If the pe
 
 ## L4. The release source still isn't on `main` (LOW, carried over from pass 43 M3)
 
-The branch `ui/desktop-shell` is pushed, so the source of 3.4.x and 3.5.0 is backed up. But it is 165 commits ahead of `main`, whose last commit is from 2026-11-29. Anyone who clones `main` gets a 3.2-era app. CI running only by hand is accepted (AR-3); this finding is only about the branch. Pass 43 rated this MEDIUM before the branch was pushed. Pushing removed the risk of losing the source, so it is now LOW.
+The branch `ui/desktop-shell` is pushed, so the source of 3.4.x and 3.5.0 is backed up. But it is 165 commits ahead of `main`, whose last commit is from 2026-11-29. Anyone who clones `main` gets a 3.2-era app. CI runs on pushes to `main` and on pull requests, so none of the 3.3–3.5 commits on this branch have run in CI unless a pull request is open; merging also gets them tested there. Pass 43 rated this MEDIUM before the branch was pushed. Pushing removed the risk of losing the source, so it is now LOW.
 
 **Fix:** merge `ui/desktop-shell` into `main` before the next public release, and tag each release commit (e.g. `v3.5.0` on `19154a7`).
 

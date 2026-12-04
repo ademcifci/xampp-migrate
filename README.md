@@ -18,31 +18,16 @@ The desktop app also has a **Settings** screen: every field of the shared settin
 
 Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). Every finding from the audits so far is fixed or recorded in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md); the latest audit is listed in [docs/README.md](docs/README.md).
 
-The locally gated **3.2.1** build includes configured log-source discovery, bounded
-snapshots, shared queries, `logs list`/`logs show` and bounded multi-file follow are
-implemented in the library. The Logs page adds filters, counts,
-timeline, paging, copy and visibility-aware follow from Servers. Follow discovers
-new log files about every five seconds without replacing the view's dataset.
-External files support exact-file approval for the current viewer session.
-Copy filtered and UTF-8 text/JSON export include all matching retained entries
-with filters and coverage. Exports use the native Save dialog and protect source
-logs from replacement. Supported registered configurations select MariaDB option
-files, Apache service arguments and Tomcat procrun/JVM JULI paths. Pre-build runtime
-and trust checks are qualified; active-process settings remain explicitly outside
-the configured-destination claim. The canonical 3.2.1 build passed; VM checks remain open. The 3.1 installers
-do not contain this work. See [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
+Current version: **3.5.1**. Highlights since 3.2:
 
-The 3.2.1 UI groups v3 maintenance in **Components**, with
-separate Tomcat, Mailpit, FTP and Mercury screens and shared **Home / Servers /
-Logs / Components** navigation. The canonical 3.2.1 build includes these UX
-changes; Windows VM qualification remains pending.
+- **Logs**: configured log-source discovery, bounded snapshots, filters, counts, timeline, paging, copy, export and follow in the desktop app, plus `logs list` and `logs show` in the CLI. Sources are the configured destinations; a running process's own settings are not verified. See [docs/GUI.md](docs/GUI.md#logs) and [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
+- **Components**: separate PHP, MariaDB, phpMyAdmin, Tomcat, Mailpit (test mail), FileZilla (FTP) and Mercury (legacy mail) screens. PHP settings, Xdebug and kept PHP versions are under PHP; on Servers, **Manage PHP** on the Apache row opens that page.
+- **Install as services** (3.5.0): on Home, or `services install`, for an XAMPP whose Apache and MariaDB aren't Windows services (see [Requirements](#requirements)).
+- **Patch notices** (3.4.4, off by default): Settings, App, **Check online for new PHP and MariaDB patch releases**. Once per start, the Current stack card names a newer patch on your installed line. Text only; nothing is downloaded.
+- **Folders**: **XAMPP folder**, **Work folder** and **Rollback folder** everywhere. The rollback folder must be a full path (a relative one is refused before any change); left empty, a folder next to the XAMPP folder is suggested.
+- **Layout**: a sidebar with Home, **Upgrade XAMPP**, Servers, Logs, Components, Local HTTPS, Local domains and Settings; below 700 px wide it becomes a top bar with a **Menu** button.
 
-The rebuilt 3.2.1 replaces the extra-component tabs with separate Tomcat,
-Mailpit, FileZilla and Mercury screens opened from Components. Labels identify
-updates, test-mail setup, FTP migration and legacy-server disable/restore. These
-corrections are included in the current 3.2.1 artifacts. The owner requested
-keeping the version number; use the current hashes in `release-hashes.json` to
-identify this rebuild. The earlier tabbed build is archived.
+Windows VM qualification of the current build is still open; see [the launch gate](docs/PRODUCTION-LAUNCH-GATE.md).
 
 ## Requirements
 
@@ -50,7 +35,7 @@ identify this rebuild. The earlier tabbed build is archived.
 - Windows 10/11
 - The XAMPP folder, its MariaDB data folder and the work folder must have plain-ASCII paths for now (no accented or non-Latin characters). The app refuses other paths before changing anything. The default work folder is `%LOCALAPPDATA%\xampp-toolbox-work`; when your Windows user name makes that path non-ASCII, the app uses `%ProgramData%\xampp-toolbox-work\<your account's SID>` instead, created so only you, SYSTEM and Administrators can open it.
 - [Rust](https://rustup.rs/) 1.90 or later (to build; Tauri's minimum, and the `rust-version` in `Cargo.toml`)
-- A **standard Windows XAMPP** install (`apache`, `mysql`, `php`, `htdocs`) with **Apache and MariaDB registered as Windows services** for that folder (stock or renamed service names are fine). The XAMPP installer doesn't register them: either let XAMPP Toolbox do it (Home, **Install as services**, or `services install`, as administrator, with Apache and MariaDB stopped), or open the XAMPP Control Panel as administrator and tick the **Service** box next to Apache and MySQL. The PHP-only update needs only the Apache service. **Portable XAMPP is not supported.**
+- A **standard Windows XAMPP** install (`apache`, `mysql`, `php`, `htdocs`) with **Apache and MariaDB registered as Windows services** for that folder (stock or renamed service names are fine). The XAMPP installer doesn't register them: either let XAMPP Toolbox do it (Home, **Install as services**, or `services install`, as administrator, with Apache and MariaDB stopped), or open the XAMPP Control Panel as administrator and tick the **Service** box next to Apache and MySQL. The PHP-only update needs only the Apache service. An unpacked (.zip/.7z) XAMPP on a fixed NTFS drive is supported only through **Install as services**; XAMPP run from a USB stick (true portable use) is not supported.
 - For the **full upgrade**: XAMPP's standard ports (Apache 80 and 443, MariaDB 3306). Pre-flight refuses other ports before anything is prepared. The PHP, MariaDB and phpMyAdmin updates keep whatever ports you use; if your Apache uses 8080 or your MariaDB uses 3307, their test servers move to the next free port.
 - For database listing/backup: MariaDB/MySQL running and credentials via the `XAMPP_TOOLBOX_DB_PASSWORD` env var (no `--db-password` CLI flag, so the password never sits in plaintext in this process's own command line)
 - Network access for `stage` download (or supply `--archive-path`)
@@ -242,6 +227,7 @@ xampp-toolbox stage --work-root $work --archive-path 'D:\Downloads\xampp-windows
 | `mailpit switch-back --approve --confirm-root <install>` / `mailpit remove --approve --confirm-root <install>` | Stop Mailpit, remove its task and turn Mercury back on (Mailpit and its messages are kept); or delete Mailpit's files and the two `.bat` files it wrote |
 | `mailpit recover --approve --confirm-root <install>` | Finish an interrupted set up or update (rolled back), switch back or remove (carried through) |
 | `servers [--json]` / `servers start <module>` / `servers stop <module>` / `servers restart <module>` | Inspect and control supported servers in the selected XAMPP folder; service and task actions need administrator rights (see [operator notes](docs/OPERATOR.md#servers)) |
+| `logs list` / `logs show <source>` | Read-only log viewer: list the configured log sources and their paths (no log contents), or show a bounded, redacted snapshot filtered by severity, time and text; see [DIAGNOSTICS.md](docs/DIAGNOSTICS.md#cli) |
 | `mariadb check` / `release` / `download` / `prepare` / `switch` / `rollback [--dump-first]` / `finalize` / `status` | MariaDB-only update: rehearse on a `mariabackup` copy, then swap with a cold data copy; rollback loses writes made since the switch ([OPERATOR.md](docs/OPERATOR.md)) |
 | `mariadb repair-tablespaces` | Repair InnoDB files that share a tablespace ID (they stop preparing); copies every file to the work folder first |
 | `https status` / `apply` / `trust` / `remove` | Local HTTPS: certificate, HTTPS virtual hosts and Windows trust ([plan](docs/LOCAL_HTTPS_PLAN.md)) |
@@ -344,7 +330,7 @@ The desktop app footer (**Work folder locked?**) and CLI `cutover wizard lock-st
 
 ## Roadmap
 
-The upgrade, component, Servers and local configuration modes are implemented in the CLI and desktop app. The 3.2.1 canonical release build passed its local gate. A separate isolated Tomcat start, restart and stop also passed. The PHP-only patch update has also run on a Windows VM; broader VM qualification remains open.
+The upgrade, component, Servers and local configuration modes are implemented in the CLI and desktop app. Release builds pass a local gate before they ship. A separate isolated Tomcat start, restart and stop also passed. The PHP-only patch update has also run on a Windows VM; broader VM qualification remains open.
 
 Before production qualification:
 
@@ -360,7 +346,7 @@ Details: [feature matrix](docs/FEATURE_MATRIX.md), [component progress](docs/arc
 - **Config package** writes under `reports/`; it does not install files into production.
 - **Cutover wizard** defaults to dry-run on production; enable reads/writes only with explicit opt-in (see CUTOVER_WIZARD.md).
 - **One-shot `cutover execute`** remains blocked; use the wizard or automatic upgrade mode.
-- **Rollback path** defaults to a sibling folder next to your XAMPP install (e.g. `C:\xampp-original`), not a fixed drive letter. Override with `--rollback-root` or the GUI field (saved when you save settings).
+- **Rollback folder** defaults to a sibling folder next to your XAMPP install (e.g. `C:\xampp-original`), not a fixed drive letter. Override with `--rollback-root` or the GUI field (saved when you save settings). It must be a full path: a relative one is refused before any change.
 - **Excluding a corrupt database from a backup never excludes it from the upgrade.** (The automatic upgrade offers the same repair-or-leave-out choice where its preparation stops; the rule is the same there.) The wizard's "Handle corrupt databases" step can mark a database's backup export as a confirmed, deliberate exclusion so the backup still counts as full for the gate/Promote — but the live upgrade still touches that database's files. If the upgrade damages it further, there is no backup to recover it from.
 
 ### Production access (CLI vs GUI)
@@ -375,7 +361,7 @@ Reads and writes use different rules on purpose: writes always need an extra exp
 
 ### Operator tuning (desktop app)
 
-In **Paths & settings** (saved per work folder in `xampp-toolbox-ui-settings.json`) or the **Settings** mode card, you can adjust promote safety limits and related checks without user-level environment variables:
+In **Paths & settings** (saved per work folder in `xampp-toolbox-ui-settings.json`) or the **Settings** screen, you can adjust promote safety limits and related checks without user-level environment variables:
 
 | Setting | Default | CLI / env override |
 |---------|---------|-------------------|

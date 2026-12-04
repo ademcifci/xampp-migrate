@@ -96,9 +96,9 @@ Open **Servers** to inspect the selected XAMPP folder and control supported serv
 
 Windows service and scheduled-task actions require administrator rights. The app offers a restart as administrator. Apache runs through its service and its configuration is checked before starting. A non-service Apache started from the XAMPP Control Panel must be stopped there. MariaDB uses its service when registered; a Control Panel instance can be stopped cleanly with `mysqladmin`, using the temporary root password field if needed. Tomcat uses its service or a detached start with clean shutdown; a manually started Tomcat whose identity cannot be proven must be stopped in its own controls; Mailpit uses its registered task or a detached process. Mercury and FileZilla are shown but cannot be started here; use Components for their disable/restore controls and the FileZilla guide. The tool does not force-stop unidentified processes.
 
-The CLI offers `servers [--json]` and `servers start|stop|restart <module>`. Use `XAMPP_TOOLBOX_DB_PASSWORD` when a clean MariaDB shutdown needs a password; no password is passed on the command line. Servers started independently continue running after the app closes. The 3.1 screen does not include the planned log viewer or PHP settings.
+Each row has Start, Stop, Restart, Logs and one **Manage <name>** button (**Manage PHP** on the Apache row opens the PHP page, which has PHP settings and PHP versions). Ports read like `80, 443 · httpd.exe (PID 15216)`. The CLI offers `servers [--json]` and `servers start|stop|restart <module>`. Use `XAMPP_TOOLBOX_DB_PASSWORD` when a clean MariaDB shutdown needs a password; no password is passed on the command line. Servers started independently continue running after the app closes.
 
-The 3.2.0 build adds **Logs** from Servers, each server row and its
+**Logs** opens from Servers, each server row and its
 failure excerpt. Filter by source, level/Problems, time and text; inspect counts,
 the UTC timeline and source coverage. Follow pauses when hidden and holds new
 rows until **Show latest**, preserving the view you are reading. Paging pauses
@@ -132,14 +132,18 @@ errors, conflicting views and ambiguous services remain unresolved. No service
 or registry changes are made. Active-process/start-time overrides and inherited
 environment remain unverified; configured-only fallback is explicit.
 Pre-build service/runtime and trust checks are complete; see the
-[qualification report](LOG_VIEWER_3_2_QUALIFICATION.md). The canonical 3.2.0
-gate/build passed; installed VM checks remain pending.
-See [GUI usage](GUI.md#logs-32),
+[qualification report](LOG_VIEWER_3_2_QUALIFICATION.md). Installed VM
+checks remain pending.
+See [GUI usage](GUI.md#logs),
 [progress and limits](LOG_VIEWER_3_2_PLAN.md) and [CLI usage](DIAGNOSTICS.md#cli).
 
 ## Supported installs
 
-**Standard Windows XAMPP only** — Apache and MariaDB must be registered as Windows services whose binaries live under your production folder (service names may differ from `Apache2.4` / `mysql`). The XAMPP installer doesn't register these services by itself. XAMPP Toolbox can add them: on Home, **Install as services** (or `xampp-toolbox services install --approve --confirm-root <install>`), as administrator. It refuses while Apache or MariaDB runs from the folder (stop them in the Control Panel first), while an update is open, if another program already owns the name `Apache2.4` or `mysql`, or if `httpd -t` fails. It creates `Apache2.4` and `mysql` with automatic start, starts both (a failed start deletes what that run created and shows the server's log tail) and records them in `service-setup.json` in the work folder; Settings, Danger zone, **Remove the services XAMPP Toolbox created** (or `services remove`) removes only those. Alternatively open the XAMPP Control Panel as administrator (right-click › Run as administrator), stop Apache and MySQL, tick the box in the **Service** column next to each, and start them again. The PHP-only update needs only the Apache service. **Portable XAMPP is not supported** (on a USB stick, or unpacked from the `.zip` or `.7z`); there is no manual service workaround in this tool.
+**Standard Windows XAMPP only** — Apache and MariaDB must be registered as Windows services whose binaries live under your production folder (service names may differ from `Apache2.4` / `mysql`). The XAMPP installer doesn't register these services by itself. XAMPP Toolbox can add them: on Home, **Install as services** (or `xampp-toolbox services install --approve --confirm-root <install>`), as administrator. It refuses while Apache or MariaDB runs from the folder (stop them in the Control Panel first), while an update is open, if another program already owns the name `Apache2.4` or `mysql`, or if `httpd -t` fails. It creates `Apache2.4` and `mysql` with automatic start, starts both (a failed start deletes what that run created and shows the server's log tail) and records them in `service-setup.json` in the work folder; Settings, Danger zone, **Remove the services XAMPP Toolbox created** (or `services remove`) removes only those. Alternatively open the XAMPP Control Panel as administrator (right-click › Run as administrator), stop Apache and MySQL, tick the box in the **Service** column next to each, and start them again. The PHP-only update needs only the Apache service. An unpacked (`.zip` or `.7z`) XAMPP on a fixed NTFS drive is supported only by registering it with **Install as services**; XAMPP run from a USB stick (true portable use) is not supported.
+
+**Rollback folder.** It must be a full path (for example `C:\xampp-original`); a relative one is refused before any change. Left empty, the app suggests a folder next to the XAMPP folder. Automatic upgrade's Folders page has a **Browse** button for it.
+
+**Patch notices.** Settings, App, **Check online for new PHP and MariaDB patch releases** is off by default. When on, the app asks windows.php.net and mariadb.org once each time it starts, and the Current stack card on Home names a newer patch on your installed line. It is text only; nothing is downloaded or installed.
 
 **Ports.** The full upgrade needs XAMPP's standard ports (Apache 80 and 443, MariaDB 3306), because the new version's configs use them; its pre-flight refuses other ports before anything is prepared. The PHP, MariaDB and phpMyAdmin updates keep your ports. If your Apache uses 8080, the PHP update's test web server uses the next free port; if your MariaDB uses 3307, the MariaDB update's rehearsal does the same.
 
@@ -186,7 +190,7 @@ Recovery state (component update journals, an unfinished full upgrade, local dom
 
 ## Other components and test mail
 
-In the rebuilt 3.2.1, open **Components**, then choose **Update Tomcat**, **Set up / open Mailpit**, **Migrate FileZilla**, or **Disable / restore Mercury**. Each opens its own screen, like PHP, without component tabs. These changes are in the current 3.2.1 installers, rebuilt at the owner?s request without changing the version. Use the current release hashes to distinguish them from the earlier tabbed build. **Disable or restore this server** changes startup settings; use **Stop** on Servers for a temporary stop. Tomcat updates require administrator rights, keep a previous copy for rollback, and repoint an existing service in place. Test your own web apps explicitly: they can connect to real databases. FileZilla's guide saves its settings and explains the manual move to 1.x. Mercury can be turned off and restored; Mailpit provides local test mail in its place.
+Open **Components**, then choose **Update Tomcat**, **Set up / open Mailpit**, **Migrate FileZilla**, or **Disable / restore Mercury**. Each opens its own screen, like PHP, without component tabs. **Disable or restore this server** changes startup settings; use **Stop** on Servers for a temporary stop. Tomcat updates require administrator rights, keep a previous copy for rollback, and repoint an existing service in place. Test your own web apps explicitly: they can connect to real databases. FileZilla's guide saves its settings and explains the manual move to 1.x. Mercury can be turned off and restored; Mailpit provides local test mail in its place.
 
 For a full upgrade, **Carry Mailpit's messages** is off at the start of each session. Stop Mailpit before applying it. The program and scripts carry automatically, while logs stay with the old install. If Start with Windows is configured, the upgrade reapplies Local Service access; a failure is reported as a warning. Backup's separate message option is also off by default and requires Mailpit stopped.
 

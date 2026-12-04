@@ -1,6 +1,6 @@
 # MariaDB-only update mode — plan
 
-**Status:** M0 research done (2026-10-31), results in §0.1; no code yet. Decisions taken (§10). The groundwork shared with the phpMyAdmin mode is in [PHPMYADMIN_UPDATE_MODE_PLAN.md](PHPMYADMIN_UPDATE_MODE_PLAN.md) §8.
+**Status:** Implemented (CLI `mariadb ...` and the Update MariaDB screen); this plan's body is the original design. M0 research done (2026-10-31), results in §0.1. Decisions taken (§10). The groundwork shared with the phpMyAdmin mode is in [PHPMYADMIN_UPDATE_MODE_PLAN.md](PHPMYADMIN_UPDATE_MODE_PLAN.md) §8.
 
 ## 0. What's known already (2026-10-31)
 

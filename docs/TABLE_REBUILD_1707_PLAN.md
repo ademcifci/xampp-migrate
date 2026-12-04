@@ -1,6 +1,6 @@
 # Plan: "Table rebuild required" (1707) export failures, and the stopped full upgrade
 
-Status: implemented in source on 2026-11-22. Not built or released yet. See [Implementation notes](#implementation-notes)
+Status: implemented in source on 2026-11-22; included in later releases. See [Implementation notes](#implementation-notes)
 for where it differs from the plan below.
 
 ## What happened

@@ -2,22 +2,24 @@
 
 ## Current capabilities
 
-The gated 3.4.0 candidate adds kept PHP versions to the existing desktop shell,
-carry review, PHP settings, extension controls and verified Xdebug installation.
-Its canonical gate and artifact verification passed; Windows VM qualification
-remains separate. The 3.3.1 full-upgrade kit remains staged for its own VM run.
+Current version: 3.5.1. Kept PHP versions (3.4), PHP settings, extension controls
+and verified Xdebug installation (3.3) are part of the desktop shell. 3.5.0 added
+Install as services and opt-in patch notices. Windows VM qualification remains
+separate and open.
 
 | Capability | Status |
 |---|---|
 | Full upgrade, PHP, MariaDB and phpMyAdmin updates; local HTTPS and domains | Implemented in GUI and CLI; Windows VM qualification remains open |
 | Tomcat update, FileZilla migration guide, Mercury power controls and Mailpit test mail | Implemented; service, task and migration paths still need Windows VM qualification |
 | Servers inventory and supported Start, Stop and Restart; ordered Start all / Stop all | Implemented in GUI and CLI; isolated detached Tomcat lifecycle passed locally, full Windows VM qualification pending |
-| Unified log viewer | Included in the locally gated 3.2.1 build: CLI queries and desktop filters/counts/timeline/paging/copy/follow, bounded automatic discovery and exact-file session approval implemented. Full filtered clipboard copy and UTF-8 text/JSON export include filters and coverage; export uses a native Save dialog and protects source logs. Supported registered MariaDB/Apache/Tomcat configuration selection is implemented; pre-build runtime/trust qualification is complete ([evidence](LOG_VIEWER_3_2_QUALIFICATION.md)); the canonical 3.2.1 gate/build passed; Windows VM qualification remains pending. Not included in the 3.1 installers. See [progress and limits](LOG_VIEWER_3_2_PLAN.md). |
+| Unified log viewer | Built (3.2): CLI queries and desktop filters/counts/timeline/paging/copy/follow, bounded automatic discovery and exact-file session approval implemented. Full filtered clipboard copy and UTF-8 text/JSON export include filters and coverage; export uses a native Save dialog and protects source logs. Supported registered MariaDB/Apache/Tomcat configuration selection is implemented; pre-build runtime/trust qualification is complete ([evidence](LOG_VIEWER_3_2_QUALIFICATION.md)); Windows VM qualification remains pending. See [progress and limits](LOG_VIEWER_3_2_PLAN.md). |
 | PHP settings, extension on/off controls and Xdebug | Built and verified as 3.3.0 in GUI and CLI; Windows VM qualification pending |
 | Side-by-side PHP versions | Built and verified locally as 3.4.0: GUI/CLI install, switch, rollback, Keep installed, removal, backup/carry settings and explicit end-of-life installs. Real isolated switching, rollback and removal passed with two PHP patch versions; cross-line, installer and full-upgrade/restore VM combinations remain pending. |
+| Install as services: Home button and `services status\|install\|remove`; registers `Apache2.4` and `mysql`, records them in `service-setup.json`, and removes only those | Built (3.5.0); Windows VM qualification pending |
+| Opt-in patch notices (Settings, App; setting `check_patch_releases`): the Current stack card names a newer PHP or MariaDB patch on the installed line, text only | Built (3.4.4; moved to the App card in 3.5.0), off by default |
 | Windows CI | Runs on pushes to main/master, pull requests and manual dispatch ([workflow](../.github/workflows/ci.yml)) |
 
-The 3.2.1 canonical release build passed its local gate; see [the current handoff](../NEXT_SESSION.md). The tables below preserve earlier feature and qualification history.
+See [the current handoff](../NEXT_SESSION.md) for build status. The tables below preserve earlier feature and qualification history.
 
 ## Historical component-update feature branch (2026-10-31)
 
@@ -41,7 +43,7 @@ See the [phpMyAdmin guide](PHPMYADMIN_UPDATE_GUIDE.md) and
 | Capability | Status |
 |------------|--------|
 | Standard Windows XAMPP (Apache + MariaDB as Windows services for the install folder) | Supported |
-| Portable XAMPP | **Not supported** |
+| Portable XAMPP | Unpacked (.zip/.7z) XAMPP on a fixed NTFS drive is supported only by registering it with Install as services (3.5.0); true portable use (USB stick) is **not supported** |
 | CLI: discover, audit, plan, backup, verify, stage, prepare, config-package | Done |
 | CLI: `release list` / `release pin` (live SourceForge discovery, SHA256 trust pinning beyond 8.2.12; `--without-feed-md5` when feed omits MD5) | Done |
 | CLI: test stack (isolate, validate, db-*, apache-smoke) | Done |

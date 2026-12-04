@@ -2,9 +2,10 @@
 
 ## Kept PHP versions (3.4)
 
-Open **Components → PHP → PHP versions**, or **PHP versions** on Servers.
+Open **Components → PHP → PHP versions**, or **Manage PHP** on the Apache row of Servers (it opens the PHP page, which has PHP settings and PHP versions).
 The page shows the active PHP, kept versions, their sizes, end-of-life status
-and Xdebug compatibility. Each kept version has its own settings.
+and Xdebug compatibility. Each kept version has its own settings. Stray entries
+in `php-versions` that aren't kept PHP versions are ignored, and the page names them.
 
 **Install another version** downloads and verifies an official PHP 8 x64
 thread-safe build, carries settings and extensions through normal preparation,
@@ -28,8 +29,8 @@ and reviewing the full-upgrade preview.
 
 ## PHP settings and Xdebug (3.3)
 
-Open **Components → PHP → PHP settings**, or **PHP settings** on the Servers
-screen. Settings, Extensions, Xdebug and Review and apply share one batch.
+Open **Components → PHP → PHP settings**, or **Manage PHP** on the Apache row of
+Servers. Settings, Extensions, Xdebug and Review and apply share one batch.
 The settings page shows the last active INI value, with PHP's built-in defaults
 as a reference. Error reporting has four presets; an existing custom expression
 is identified as custom. Time zones come from the installed PHP itself.
@@ -60,13 +61,26 @@ On the test pause, **Skip testing** explicitly records that testing was skipped.
 
 ## Navigation and component maintenance
 
-The 3.2.1 UI groups maintenance under **Components**.
-Its hub offers PHP, MariaDB, phpMyAdmin, Tomcat, Mailpit test mail, FileZilla FTP
-and legacy Mercury mail. Home also exposes **Servers** and **View logs** directly.
-The v3 screens share **Home / Servers / Logs / Components** navigation; changing
-tasks is refused while a mutation operation runs.
+The sidebar lists Home, **Upgrade XAMPP**, Servers, Logs, Components, Local HTTPS,
+Local domains and Settings. Below 700 px wide it becomes a top bar with a **Menu**
+button. Breadcrumbs appear only on sub-pages. Changing tasks is refused while a
+mutation operation runs.
 
-In the rebuilt 3.2.1, Tomcat, Mailpit, FileZilla and Mercury each have a
+Maintenance is grouped under **Components**. Its hub offers PHP, MariaDB,
+phpMyAdmin, Tomcat, Mailpit (test mail), FileZilla (FTP) and Mercury (legacy
+mail). Home also exposes **Servers** and **View logs** directly.
+
+The folders are called **XAMPP folder**, **Work folder** and **Rollback folder**
+on every screen. **Rollback folder** must be a full path such as
+`C:\xampp-original`: a relative one is refused before anything changes. Left
+empty, it suggests a folder next to the XAMPP folder, and Automatic upgrade's
+Folders page has a **Browse** button for it.
+
+Home puts warnings at the top: recovery of an interrupted change, first run,
+services and PHP security. On first run Home shows **Choose your XAMPP folder**
+(Detect or Browse). The primary button is **Start automatic upgrade**.
+
+Tomcat, Mailpit, FileZilla and Mercury each have a
 separate screen opened directly from Components, matching PHP and the other
 component flows. There is no component picker or tab row. Each screen has its
 own title, selected XAMPP folder, status/error state, and Back to components
@@ -78,36 +92,30 @@ requirements are not met. A slow Tomcat version lookup does not block navigation
 to another component. Mailpit checkbox rows retain usable label widths in narrow
 windows.
 
-The separate screens and corrected task labels are included in the rebuilt
-3.2.1 installers. The owner explicitly requested retaining 3.2.1; identify this
-build by its source commit `e71f9b1` and current `release-hashes.json` hashes.
-The previous tabbed 3.2.1 build is archived. Windows VM qualification remains pending.
-
 Task labels describe the action: **Update PHP**, **Update MariaDB**, **Update
 phpMyAdmin**, **Update Tomcat**, **Set up / open Mailpit**, **Migrate FileZilla**,
-and **Disable / restore Mercury**. ?Update? is reserved for components Toolbox
+and **Disable / restore Mercury**. "Update" is reserved for components Toolbox
 can update; FTP migration and legacy mail are not presented as updates.
 
 ## Servers
 
 Choose **Servers** from the mode chooser or a component page. It shows the selected XAMPP folder, each server's version, status, run method, PIDs and configured ports with an owner when available. It refreshes on entry, on focus and every three seconds while visible. Start, Stop and Restart are enabled only when supported and allowed by the current elevation; Start all and Stop all continue through individual failures. Errors and bounded log tails appear as text. Actions use the shared job progress and cancellation controls. Closing the app does not stop servers started independently by it.
 
-Service and scheduled-task actions require administrator rights; the screen offers **Restart as administrator** when needed. A Control Panel MariaDB can be stopped cleanly with its root password when required; the password is held only for the action and is not saved. Control Panel Apache must be stopped there if it is not a service. A manually started Tomcat that cannot be verified must also be stopped in its own controls. Mercury and FileZilla have no Start action here; use the other-components page for their existing controls and FileZilla guide. Update links open the relevant component page. Logs is included from 3.2; PHP settings remain planned. See [operator notes](OPERATOR.md#servers).
+Service and scheduled-task actions require administrator rights; the screen offers **Restart as administrator** when needed. A Control Panel MariaDB can be stopped cleanly with its root password when required; the password is held only for the action and is not saved. Control Panel Apache must be stopped there if it is not a service. A manually started Tomcat that cannot be verified must also be stopped in its own controls. Mercury and FileZilla have no Start action here; use the other-components page for their existing controls and FileZilla guide. Each row has Start, Stop, Restart, Logs and one **Manage <name>** button that opens the relevant component page (**Manage PHP** on the Apache row opens the PHP page, with PHP settings and PHP versions). Ports are shown grouped by the process holding them, such as `80, 443 · httpd.exe (PID 15216)`. The Tomcat status reads a stock `server.xml`. See [operator notes](OPERATOR.md#servers).
 
-## Logs (3.2)
+## Logs
 
 Choose **Logs** on Servers, a server row, or beside a server's failure excerpt.
 The server link selects that server's streams: Apache includes PHP; Tomcat includes
 Catalina and localhost. **All sources** excludes Apache access, which is available
-as an explicit source. This screen is included in the locally gated 3.2.1 build.
-Windows VM qualification remains pending; older 3.1 installers do not include it.
+as an explicit source. Entry times show in your local time, with the UTC time beside them.
 
 Select a source, severity (including **Problems**), time window and literal text,
 then **Apply filters**. A specified starting time requires an RFC3339 date with
 `Z` or an explicit offset. Counts use source/text filters and their own 24-hour
 and seven-day windows; entries and the UTC hourly timeline use all entry filters.
 
-The 3.2.1 UI shows recent counts as cards, keeps **Watch for new entries** with
+The page shows recent counts as cards, keeps **Watch for new entries** with
 the filters, and groups clipboard actions separately from saved filtered results
 below the entries. A source-attention button opens source details with keyboard
 focus when logging is missing or unresolved. **How this view works** explains
@@ -259,7 +267,7 @@ See [the implementation plan](LOG_VIEWER_3_2_PLAN.md) for remaining work and lim
 ## Prerequisites
 
 - Windows 10/11
-- Standard Windows XAMPP with Apache/MariaDB registered as Windows services (**not** portable XAMPP). The XAMPP installer doesn't register them; tick the **Service** box next to Apache and MySQL in the XAMPP Control Panel, run as administrator.
+- Standard Windows XAMPP with Apache/MariaDB registered as Windows services. The XAMPP installer doesn't register them: use **Install as services** on Home (see below), or tick the **Service** box next to Apache and MySQL in the XAMPP Control Panel, run as administrator. An unpacked (.zip/.7z) XAMPP is supported only through Install as services; XAMPP on a USB stick is still not supported.
 - [Rust](https://rustup.rs/)
 - [Node.js](https://nodejs.org/) 20+ (you have npm)
 - [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (usually preinstalled on Windows 11)
@@ -296,11 +304,15 @@ installs include **Carry Mailpit's messages** in the personal-decision group.
 
 **Local domains** (`ui/src/sites.ts`) serves a folder at a name of its own (`http://mysite.test/`): Local domains → Ready to add the site → Site added. The first page lists the sites set up (with Open and Remove) and the add form: a folder (from `htdocs`, typed, or Browse), a domain (suggested as `<folder>.test` until you type your own), and **Also over HTTPS** (uses Local HTTPS's certificate, re-issued to include the name). It checks as you type: what stops it (a name Apache already has, a missing folder) and warnings (a name that could be a real site's, `.local`, WordPress keeping its old address, a `RewriteBase`). The confirmation needs administrator rights (the hosts file) and the XAMPP folder typed exactly. See [LOCAL_DOMAINS_PLAN.md](LOCAL_DOMAINS_PLAN.md).
 
-**Advanced** is the **guided step-by-step flow** (paths → discover → backup → stage → test → optional WordPress → cutover readiness → cutover wizard). Use **Continue** / **Back** to move through steps; progress is remembered in browser storage. On the final step, **Continue** is hidden (use the steps list to go back). Advanced backup/staging options live under **Backup & staging options** on step 1.
+**Advanced** is the **guided step-by-step flow** (**Paths & settings** → **Discover & audit** → **Migration plan** → **Backup & verify** → **Stage & prepare** → **Isolated test stack** → optional **WordPress rollout** → **Upgrade readiness** → **Upgrade**). Use **Continue** / **Back** to move through steps; progress is remembered in browser storage. On the final step, **Continue** is hidden (use the steps list to go back). Advanced backup/staging options live under **Backup & staging options** on step 1.
 
-**Settings** (from 1.0.0) is a mode card on the picker: every field of the shared `AppSettings` struct on one screen, instead of split between Advanced's "Paths & settings" step and its cutover-wizard step. It's an additional view, not a replacement — editing a field here or in its Advanced-flow counterpart keeps both in sync live (`mirrorField` in `ui/src/main.ts`), and **Save settings** on either screen saves the same thing. It also has an **Apply environment overrides on restart** section for `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS`, the two `HTDOCS_RECONCILE_*` limits, and the database password — each relaunches the app with that value applied (never by resetting the app's own already-running environment). `ALLOW_PRODUCTION_WRITES`/`_READS` are deliberately not offered there: see [Production access](../README.md#production-access-cli-vs-gui).
+**Settings** (from 1.0.0, now a sidebar item titled **Settings**): every field of the shared `AppSettings` struct on one screen, instead of split between Advanced's "Paths & settings" step and its "Upgrade" step. It's an additional view, not a replacement — editing a field here or in its Advanced-flow counterpart keeps both in sync live (`mirrorField` in `ui/src/main.ts`), and **Save settings** on either screen saves the same thing. It also has an **Apply environment overrides on restart** section for `XAMPP_TOOLBOX_ALLOW_REMOTE_HEALTH_URLS`, the two `HTDOCS_RECONCILE_*` limits, and the database password — each relaunches the app with that value applied (never by resetting the app's own already-running environment). `ALLOW_PRODUCTION_WRITES`/`_READS` are deliberately not offered there: see [Production access](../README.md#production-access-cli-vs-gui).
 
-**Run a step out of sequence** (from 1.0.0) is another mode card, for a narrower purpose: Advanced mode's Cutover wizard step is fully self-contained for a normal start-to-finish cutover (unchanged — session setup, authorization, steps list, Run current step, Rollback, all in one place). This separate screen exists only for forcing one named step to run on a session that's ahead of (or behind) it — notably an Automatic upgrade session, whose own preparation phase calls the pre-flight gate directly without first running `HandleCorruptDatabases`/`ReviewServiceRegistrations`. It works against whatever cutover-wizard session already exists at the work root (same `cutover-wizard-session.json`) and never creates or resets one. See [CUTOVER_WIZARD.md § Why a step might need to run out of order](CUTOVER_WIZARD.md#why-a-step-might-need-to-run-out-of-order).
+Settings also has an **App** card with one switch, **Check online for new PHP and MariaDB patch releases** (setting `check_patch_releases`, off by default). When on, the app asks windows.php.net and mariadb.org once each time it starts, and the Current stack card on Home names a newer patch on the installed PHP or MariaDB line. It is text only: nothing is downloaded or installed.
+
+**Install as services** (3.5.0) appears on Home when Apache or MariaDB isn't a Windows service. It registers `Apache2.4` and `mysql` the way the XAMPP Control Panel's Service boxes do, with automatic start. It needs administrator rights (Home offers **Restart as administrator**) and refuses before changing anything while Apache or MariaDB runs from the Control Panel, if another program already owns either name, if `httpd -t` fails, or while an update or other work is open. A failed start deletes what that run created. The services it creates are recorded in `service-setup.json` in the work folder, and **Settings → Danger zone → Remove the services XAMPP Toolbox created** removes only those (Apache and MariaDB are left stopped). The CLI equivalent is `xampp-toolbox services status|install|remove`. Error boxes show the backend's failure text in full; only a frontend script error shows "Something went wrong in the app".
+
+**Run a step out of sequence** (from 1.0.0) is a button in Advanced mode, for a narrower purpose: Advanced mode's Upgrade step (the cutover wizard) is fully self-contained for a normal start-to-finish cutover (unchanged — session setup, authorization, steps list, Run current step, Rollback, all in one place). This separate screen exists only for forcing one named step to run on a session that's ahead of (or behind) it — notably an Automatic upgrade session, whose own preparation phase calls the pre-flight gate directly without first running `HandleCorruptDatabases`/`ReviewServiceRegistrations`. It works against whatever cutover-wizard session already exists at the work root (same `cutover-wizard-session.json`) and never creates or resets one. See [CUTOVER_WIZARD.md § Why a step might need to run out of order](CUTOVER_WIZARD.md#why-a-step-might-need-to-run-out-of-order).
 
 ## Production installer
 
@@ -338,7 +350,7 @@ These aren't code-signed, and antivirus products may flag them: ESET's machine-l
 
 The work folder is never emptied automatically, and both of its fields (Automatic mode and Settings) say so. From 2.0.16 each backup folder and the Cold DB snapshot can be opened only by SYSTEM, Administrators and the account that made them. What to keep and what to delete when space runs short is in [OPERATOR.md § Freeing space in the work folder](OPERATOR.md#freeing-space-in-the-work-folder).
 
-Settings persist to `{work-root}/xampp-toolbox-ui-settings.json` (MariaDB password is **not** saved). Backup DB filters, skip-file-copy, stage ZIP path, skip-backup-check, service names, promote/htdocs reconcile limits, full cold DB snapshot inventory, and allow-remote health URLs are saved with **Save settings**, and also before an Advanced action if you've edited the form. From 2.0.12, a form nobody has edited isn't saved back. Opening Advanced or Run-a-step reloads the form from the saved settings, so folders the automatic upgrade saved aren't undone by an older copy of the form. Matching `XAMPP_TOOLBOX_*` environment variables override saved values when set at launch. All of the same fields are also reachable from the **Settings** mode card (see above).
+Settings persist to `{work-root}/xampp-toolbox-ui-settings.json` (MariaDB password is **not** saved). Backup DB filters, skip-file-copy, stage ZIP path, skip-backup-check, service names, promote/htdocs reconcile limits, full cold DB snapshot inventory, and allow-remote health URLs are saved with **Save settings**, and also before an Advanced action if you've edited the form. From 2.0.12, a form nobody has edited isn't saved back. Opening Advanced or Run-a-step reloads the form from the saved settings, so folders the automatic upgrade saved aren't undone by an older copy of the form. Matching `XAMPP_TOOLBOX_*` environment variables override saved values when set at launch. All of the same fields are also reachable from **Settings** (see above).
 
 IPC commands (Rust → UI):
 
@@ -352,6 +364,7 @@ IPC commands (Rust → UI):
 | Test stack | `run_isolate_cmd`, `run_validate_cmd`, `run_db_init_cmd`, `run_db_start_cmd`, `run_db_stop_cmd`, `run_db_import_cmd`, `run_apache_smoke_cmd` |
 | WordPress | `run_wordpress_scan`, `run_wordpress_init_catalog`, `run_wordpress_readiness`, `run_wordpress_configure_db`, `run_wordpress_prepare_http` |
 | Cutover | `run_rehearsal_cmd`, `run_cutover_gates`, `run_cutover_plan`, `cutover_automation_policy_cmd` (why one-shot cutover is not offered) |
+| Services setup | `service_setup_status`, `service_setup_install`, `service_setup_remove` |
 | Cutover wizard | `cutover_wizard_start`, `cutover_wizard_get_session`, `cutover_wizard_list_steps`, `cutover_wizard_run_current`, `cutover_wizard_run_step_forced` (runs a named step regardless of `current_step` — the "View/run a step out of sequence" tool), `cutover_wizard_rollback_production`, `cutover_wizard_write_profile`, `cutover_wizard_authorize`, `cutover_wizard_revoke_authorization`, `cutover_wizard_authorization_status`, `cutover_wizard_repair_candidates`, `cutover_wizard_stage_corrupt_db_actions`, `cutover_wizard_list_service_registrations`, `cutover_wizard_confirm_service_registrations`, `cutover_wizard_check_repair_target`, `cutover_wizard_get_health_probe_urls`, `cutover_wizard_set_health_probe_urls`, `cutover_wizard_acknowledge_weak_baseline`, `cutover_wizard_carry_apply`, `suggest_rollback_path` — see [CUTOVER_WIZARD.md](CUTOVER_WIZARD.md). CLI: `cutover wizard …` |
 | PHP-only update | `php_check` (read-only check; writes `reports/php-check.json`), `php_security_note` (one-line warning for the mode chooser), `php_update_status` (open switch journal, test instance or not, builds ready to switch), `php_list_versions` (online current builds plus pinned ones), `php_pin_release` (job), `php_prepare` (job, cancellable; writes `reports/php-prepare.json`), `php_switch` (job; typed XAMPP folder, auto-rollback flag; cancellable until Apache is stopped), `php_rollback` (job; typed folder), `php_finalize` (job; optional delete), `php_extension_reconcile`, `php_extension_apply`, `php_extension_repair` (the **Check PHP extensions** panel) (`src-tauri/src/php_update_commands.rs`). See [PHP_ONLY_MODE_PLAN.md](PHP_ONLY_MODE_PLAN.md). |
 | MariaDB-only update | `mariadb_check`, `mariadb_status`, `mariadb_list_releases`, `mariadb_pin_release`, `mariadb_prepare`, `mariadb_prepared`, `mariadb_switch`, `mariadb_failed_exports`, `mariadb_check_repair_target`, `mariadb_resolve_failed_exports`, `mariadb_tablespace_plan`, `mariadb_tablespace_repair`, `mariadb_tablespace_recover`, `mariadb_rollback`, `mariadb_finalize` (`src-tauri/src/mariadb_update_commands.rs`). See [MARIADB_ONLY_MODE_PLAN.md](MARIADB_ONLY_MODE_PLAN.md). |
