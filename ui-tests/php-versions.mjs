@@ -22,10 +22,8 @@ export async function testPhpVersions(browser, baseUrl, withMockedTauri, check) 
   }, { kept: ["8.3.36", "8.1.34", "8.4.27"], blocked: false, forceRollback: false, allowEol: false });
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.click("#mode-servers");
-  await page.locator('summary[aria-label="More actions (Apache)"]').click();
-  await page.getByRole("button", { name: "PHP versions (Apache)" }).waitFor();
-  check("Servers shows the kept PHP count", (await page.getByRole("button", { name: "PHP versions (Apache)" }).textContent()).includes("3 kept"));
-  await page.getByRole("button", { name: "PHP versions (Apache)" }).click();
+  await page.getByRole("button", { name: "Manage PHP" }).click();
+  await page.click("#php-open-versions");
   await page.waitForSelector('[aria-label="Switch PHP 8.3.36"]');
   check("active version, size and end-of-life status are visible", (await page.textContent("#pv-content")).includes("Active: PHP 8.2.12") && (await page.textContent("#pv-content")).includes("12.0 MB") && (await page.textContent("#pv-content")).includes("No security fixes"));
   check("stray entries are listed as ignored", (await page.textContent("#pv-content")).includes("Not kept versions, ignored: 8.2.12-old, desktop.ini"));

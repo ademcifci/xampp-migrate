@@ -1548,7 +1548,10 @@ pub fn snapshot(root: &Path, work: &Path) -> Result<Snapshot> {
             reason = Some("Starting requires this installation's Windows service.".into());
         }
         if ["mercury", "filezilla"].contains(&module.id) && reason.is_none() {
-            reason = Some("Use the component page to turn this server off or back on; start it in the XAMPP Control Panel.".into());
+            reason = Some(format!(
+                "Start it in the XAMPP Control Panel. To turn it off for good, use Manage {}.",
+                module.name
+            ));
         }
         rows.push(Row {
             id: module.id.into(),

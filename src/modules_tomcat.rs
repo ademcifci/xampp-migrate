@@ -13,7 +13,24 @@ fn refuse(message: &str) -> MigrateError {
 }
 
 fn validate_xml(text: &str) -> Result<()> {
-    use quick_xml::{events::Event, Reader};
+    use quick_xml::{
+        events::{BytesStart, Event},
+        Reader,
+    };
+    // Only Server and Connector attributes are read (by the raw `attr` helper), so only
+    // those must be free of entities; other elements (e.g. AccessLogValve's &quot;) are fine.
+    let check = |node: &BytesStart| -> Result<()> {
+        let read = matches!(node.name().as_ref(), "Server" | "Connector");
+        for attr in node.attributes() {
+            let attr = attr.map_err(|_| refuse("Tomcat server.xml has invalid attributes."))?;
+            if read && attr.value.contains(['>', '&']) {
+                return Err(refuse(
+                    "Tomcat server.xml uses unsupported attribute syntax.",
+                ));
+            }
+        }
+        Ok(())
+    };
     let mut reader = Reader::from_str(text);
     let mut depth = 0usize;
     let mut roots = 0usize;
@@ -27,41 +44,15 @@ fn validate_xml(text: &str) -> Result<()> {
                 if roots != 1 || node.name().as_ref() != "Server" {
                     return Err(refuse("Tomcat server.xml must have one Server root."));
                 }
-                for attr in node.attributes() {
-                    let attr =
-                        attr.map_err(|_| refuse("Tomcat server.xml has invalid attributes."))?;
-                    if attr.value.contains(['>', '&']) {
-                        return Err(refuse(
-                            "Tomcat server.xml uses unsupported attribute syntax.",
-                        ));
-                    }
-                }
+                check(&node)?;
                 // Server must contain at least one connector; an empty root cannot.
                 depth += 1;
             }
             Event::Start(node) => {
-                for attr in node.attributes() {
-                    let attr =
-                        attr.map_err(|_| refuse("Tomcat server.xml has invalid attributes."))?;
-                    if attr.value.contains(['>', '&']) {
-                        return Err(refuse(
-                            "Tomcat server.xml uses unsupported attribute syntax.",
-                        ));
-                    }
-                }
+                check(&node)?;
                 depth += 1;
             }
-            Event::Empty(node) => {
-                for attr in node.attributes() {
-                    let attr =
-                        attr.map_err(|_| refuse("Tomcat server.xml has invalid attributes."))?;
-                    if attr.value.contains(['>', '&']) {
-                        return Err(refuse(
-                            "Tomcat server.xml uses unsupported attribute syntax.",
-                        ));
-                    }
-                }
-            }
+            Event::Empty(node) => check(&node)?,
             Event::End(_) => {
                 depth = depth
                     .checked_sub(1)
@@ -213,6 +204,24 @@ mod tests {
             .unwrap()
             .shutdown
             .is_none());
+    }
+    #[test]
+    fn stock_server_xml_with_escaped_valve_pattern_is_verifiable() {
+        let stock = crate::tomcat_update::server_xml::STOCK_9;
+        assert!(stock.contains("&quot;"));
+        assert_eq!(parse_config(stock).unwrap().ports, [8005, 8080]);
+        // Entities in an attribute that is actually read stay refused.
+        assert!(
+            parse_config(&stock.replace("port=\"8080\"", "port=\"8080\" x=\"a&amp;b\"")).is_err()
+        );
+        assert!(
+            parse_config(&stock.replace("redirectPort=\"8443\"", "redirectPort=\"8&gt;3\""))
+                .is_err()
+        );
+        assert!(parse_config(
+            &stock.replace("shutdown=\"SHUTDOWN\"", "shutdown=\"SHUT&amp;DOWN\"")
+        )
+        .is_err());
     }
     #[test]
     fn java_path_removes_windows_verbatim_prefix_without_changing_identity() {

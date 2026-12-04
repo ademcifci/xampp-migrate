@@ -5,12 +5,12 @@ import { tryBeginOperation, endOperation, reportAppError } from "./operation-loc
 
 type Action = "start" | "stop" | "restart";
 type Row = { id: string; name: string; version: string | null; status: string; how: string; pids: number[]; ports: { port: number; holder: string | null }[]; can_start: boolean; can_stop: boolean; can_restart: boolean; needs_admin_start: boolean; needs_admin_stop: boolean; needs_admin_restart: boolean; stop_needs_password: boolean; reason: string | null };
-type Snapshot = { root: string; elevated: boolean; rows: Row[]; kept_php_versions?: number | null };
+type Snapshot = { root: string; elevated: boolean; rows: Row[] };
 type Outcome = { id: string; action: string; success: boolean; message: string };
 const $ = (id: string) => document.getElementById(id)!;
 const btn = (id: string) => $(id) as HTMLButtonElement;
 
-export function initServers(host: { openUpdate(id: string): void; openLogs(id?: string): void; openPhpSettings(): void; openPhpVersions(): void }) {
+export function initServers(host: { openUpdate(id: string): void; openLogs(id?: string): void }) {
   let active = false, busy = false, pending = false, valid = false, generation = 0;
   let snapshot: Snapshot | null = null;
   let resultMessage = "";
@@ -32,21 +32,11 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
       const b = name(label, el("button", "secondary", label)); b.type = "button"; b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; actions.append(b);
     }
     const logs = name("Logs", el("button", "secondary servers-logs", "Logs")); logs.type = "button"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
-    const more = el("details", "row-more"), moreSummary = el("summary", "button-like", "More"), moreList = el("div", "row-actions");
-    moreSummary.setAttribute("aria-label", `More actions (${row.name})`); more.append(moreSummary, moreList);
     if (["apache", "mariadb", "tomcat", "mailpit", "mercury", "filezilla"].includes(row.id)) {
-      const text = row.id === "filezilla" ? "FileZilla guide" : row.id === "mercury" ? "Other components" : row.id === "apache" ? "Update PHP" : `Update ${row.name}`;
-      const update = name(text, el("button", "secondary servers-update", text)); update.type = "button";
-      update.addEventListener("click", () => host.openUpdate(row.id)); moreList.append(update);
+      const text = `Manage ${row.id === "apache" ? "PHP" : row.name}`;
+      const manage = name(text, el("button", "secondary servers-update", text)); manage.type = "button";
+      manage.addEventListener("click", () => host.openUpdate(row.id)); actions.append(manage);
     }
-    if (row.id === "apache") {
-      const settings = name("PHP settings", el("button", "secondary servers-update", "PHP settings"));
-      settings.type = "button"; settings.addEventListener("click", () => host.openPhpSettings()); moreList.append(settings);
-      const versions = name("PHP versions", el("button", "secondary servers-update", "PHP versions"));
-      versions.dataset.phpVersions = "true";
-      versions.type = "button"; versions.addEventListener("click", () => host.openPhpVersions()); moreList.append(versions);
-    }
-    if (moreList.children.length) actions.append(more);
     const act = el("td"); act.append(actions); main.append(act);
     const detail = el("tr", "servers-detail"), cell = el("td"), reason = el("p", "muted"), error = el("pre", "servers-error");
     cell.colSpan = 6; error.setAttribute("role", "alert");
@@ -71,9 +61,10 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
     for (const [id, node] of nodes) if (!ids.has(id)) { node.section.remove(); nodes.delete(id); }
     for (const row of data.rows) {
       const node = nodes.get(row.id) ?? rowNode(row);
-      const phpVersions = node.section.querySelector<HTMLButtonElement>("[data-php-versions]");
-      if (phpVersions) phpVersions.textContent = data.kept_php_versions == null ? "PHP versions" : `PHP versions (${data.kept_php_versions} kept)`;
-      const ports = row.ports.map(p => `${p.port}${p.holder ? ` (${p.holder})` : ""}`).join(", ") || "—";
+      // Group ports by the process holding them: "80, 443 · httpd.exe (PID 15216)".
+      const groups = new Map<string, number[]>();
+      for (const p of row.ports) { const h = p.holder?.replace(/^PID (\d+) \((.*)\)$/, "$2 (PID $1)") ?? ""; groups.set(h, [...(groups.get(h) ?? []), p.port]); }
+      const ports = [...groups].map(([h, list]) => h ? `${list.join(", ")} · ${h}` : list.join(", ")).join("; ") || "—";
       const status = node.cells.status.firstElementChild as HTMLElement;
       // Running is good, Stopped is neutral, anything else needs a look; the text stays the real cue.
       status.textContent = row.status || "Unknown"; status.dataset.status = row.status === "Running" ? "running" : row.status === "Stopped" ? "stopped" : "other";

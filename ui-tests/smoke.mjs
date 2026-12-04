@@ -3433,8 +3433,8 @@ async function testPhpSettings(browser) {
   }, { journal: null, outcome: "verified" });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-servers"); await page.waitForSelector(".servers-row");
-  await page.locator('summary[aria-label="More actions (Apache)"]').click();
-  await page.getByRole("button", { name: "PHP settings (Apache)" }).click();
+  await page.getByRole("button", { name: "Manage PHP" }).click();
+  await page.click("#php-open-settings");
   await page.waitForSelector("#ps-memory_limit");
   check("Servers opens PHP settings", await page.isVisible("#php-settings-app"));
   check("settings controls have labels", await page.locator('label[for="ps-memory_limit"]').count() === 1 && await page.locator('label[for="ps-date.timezone"]').count() === 1);
@@ -3581,7 +3581,7 @@ async function testServers(browser) {
       state.concurrent--;
       return { root: "D:\\fixture", elevated: false, rows: [
         { id: "apache", name: "Apache", version: null, status: "Unknown", how: "Windows service", pids: [], ports: [{port: 80, holder: "Other PID 7"}], can_start: true, can_stop: false, can_restart: false, needs_admin_start: true, needs_admin_stop: true, needs_admin_restart: true, stop_needs_password: false, reason: "Not available" },
-        { id: "mariadb", name: "MariaDB", version: "11.4", status: "Running", how: "Control Panel", pids: [42], ports: [{port: 3306, holder: null}], can_start: false, can_stop: true, can_restart: false, needs_admin_start: true, needs_admin_stop: false, needs_admin_restart: true, stop_needs_password: true, reason: null },
+        { id: "mariadb", name: "MariaDB", version: "11.4", status: "Running", how: "Control Panel", pids: [42], ports: [{port: 3306, holder: "PID 42 (mysqld.exe)"}, {port: 3307, holder: "PID 42 (mysqld.exe)"}, {port: 3308, holder: null}], can_start: false, can_stop: true, can_restart: false, needs_admin_start: true, needs_admin_stop: false, needs_admin_restart: true, stop_needs_password: true, reason: null },
         { id: "mercury", name: "Mercury", version: null, status: "Stopped", how: "Not running", pids: [], ports: [], can_start: false, can_stop: false, can_restart: false, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null }
       ] };
     }
@@ -3595,6 +3595,8 @@ async function testServers(browser) {
   check("a backend reason without a full stop gets one before the admin note", (await rows.nth(0).innerText()).includes("Not available. Administrator rights required: start."));
   check("unknown version and status, PID and port owner render", (await rows.nth(0).innerText()).includes("Unknown") && (await rows.nth(0).innerText()).includes("Other PID 7") && (await rows.nth(1).innerText()).includes("42"));
   check("one compact table row per server, PID and ports in the mono font", await page.locator("#servers-list th[scope=col]").count() === 6 && await rows.count() === 3 && await rows.nth(1).locator("td.mono").first().evaluate(el => getComputedStyle(el).fontFamily.includes("Consolas")) && (await rows.nth(1).locator("td.mono").first().innerText()) === "42");
+  check("no More disclosure; each row has exactly one Manage button, Mercury's named plainly", await page.locator("details.row-more").count() === 0 && await page.locator('#servers-list button[aria-label^="Manage"]').count() === 3 && await rows.nth(0).getByRole("button", { name: /^Manage/ }).count() === 1 && await rows.nth(0).getByRole("button", { name: "Manage PHP", exact: false }).count() === 1 && (await rows.nth(2).getByRole("button", { name: /^Manage/ }).first().textContent()) === "Manage Mercury");
+  check("ports group by process, separated by semicolons", (await rows.nth(1).locator("td.mono").nth(1).innerText()) === "3306, 3307 · mysqld.exe (PID 42); 3308" && (await rows.nth(0).locator("td.mono").nth(1).innerText()) === "80 · Other PID 7");
   check("a server that is not installed is dimmed but still has its actions", await page.locator(".servers-row.is-absent").count() === 1 && await rows.nth(2).getByRole("button", { name: "Logs (Mercury)", exact: true }).isVisible());
   check("the administrator note is one callout above the list, with its action", await page.isVisible("#servers-elevation-note") && await page.isVisible("#servers-relaunch") && await page.locator("#servers-back").count() === 0);
   check("status gets an icon state besides its text", (await rows.nth(0).locator('[data-status="other"]').innerText()) === "Unknown" && (await rows.nth(1).locator('[data-status="running"]').innerText()) === "Running");

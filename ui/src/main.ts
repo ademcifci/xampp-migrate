@@ -1725,8 +1725,6 @@ function showMode(mode: Mode, moveFocus = true) {
 }
 
 const servers = initServers({
-  openPhpVersions,
-  openPhpSettings,
   openLogs(id) { showMode("logs"); logs.enter(id); },
   openUpdate(id) {
     if (id === "mariadb") { showMode("mariadb"); void mariaDbUpdate.enter(); }

@@ -2373,16 +2373,6 @@ input[type="checkbox"].switch:disabled {
 .difference-group > summary > h3 { display: inline; margin: 0; font: inherit; }
 
 /* Servers: maintenance actions behind a native "More" disclosure, styled like the row's buttons. */
-.row-more { display: inline-block; }
-.row-more[open] { flex-basis: 100%; }
-.row-more > .row-actions { margin-top: 0.4rem; }
-summary.button-like { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2rem; padding: 0.2rem 0.65rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-muted); color: var(--text); font-weight: 600; cursor: pointer; list-style: none; }
-summary.button-like::-webkit-details-marker { display: none; }
-summary.button-like::after { content: "▾"; }
-details[open] > summary.button-like::after { content: "▴"; }
-summary.button-like:hover { background: var(--surface-hover); border-color: var(--input-border); }
-summary.button-like:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: var(--focus-offset); }
-@media (forced-colors: active) { summary.button-like:focus-visible { outline-color: Highlight; } }
 
 /* Narrow windows (reflow): one column, the sidebar becomes a top bar with a Menu button. */
 .sidebar-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
