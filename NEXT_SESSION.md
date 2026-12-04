@@ -43,7 +43,14 @@ Fix: `require_full_rollback_path` refuses non-empty relative paths in
 `resolve_rollback_root` and autopilot `validate_inputs`, before any change;
 saved runs/journals with a relative path still load and roll back. The UI hint
 asks for a full path. Owner should not uninstall/repair Toolbox on the VM
-while that copy is wanted. Needs a 3.4.5 build to ship.
+while that copy is wanted.
+
+**3.4.5 built from clean `aab61d6`** (patch notices + rollback path fix), all gates
+on, first run: 1,718 library tests, full UI smoke and carry review passed. Log
+`.local-work/release-3.4.5-candidate.log`. GUI/CLI exes equal `target/release`;
+MSI `2ED7B6C0…D278`, `msi_payload_matches_exe: true`; all five hashes rechecked.
+3.4.4 set preserved in `release archive/candidate-3.4.4-before-3.4.5`.
+Not staged on the VM (staging needs an elevated host shell).
 
 ### 2026-12-03: 3.4.3 verified and staged — filtered/global bulk fix
 
