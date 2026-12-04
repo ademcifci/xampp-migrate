@@ -229,8 +229,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     }
     return true;
   }
-  function error(raw: string) {
-    const message = scriptError(raw);
+  function error(raw: unknown, prefix = "") {
+    const message = scriptError(raw, prefix);
     $("phpmyadmin-error").textContent = message;
     $("phpmyadmin-error").hidden = false;
     reveal($("phpmyadmin-error"));
@@ -337,7 +337,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       const report = await invoke<{ pinned?: boolean; extracted_dir?: string }>(pinned ? "phpmyadmin_download" : "phpmyadmin_pin_release", { version });
       if (current !== generation) return false;
       try { await releases(false, current); }
-      catch (e) { error(`The release operation finished, but the list could not be refreshed. ${String(e)}`); }
+      catch (e) { error(e, `The release operation finished, but the list could not be refreshed. `); }
       $("phpmyadmin-status").textContent = pinned
         ? `Verified phpMyAdmin ${version} files extracted to ${report.extracted_dir}. XAMPP has not been changed.`
         : report.pinned ? `phpMyAdmin ${version} verified and pinned. XAMPP has not been changed.` : "The archive was verified but was not pinned.";
@@ -345,7 +345,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     } catch (e) {
       if (current === generation) {
         $("phpmyadmin-status").textContent = "The download or verification did not finish. XAMPP has not been changed.";
-        error(String(e));
+        error(e);
       }
       return false;
     } finally {
@@ -442,14 +442,14 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       renderPreparation(report);
       if (preparationEligible && schemaReviewRequired) {
         try { await loadSchemaReview(version); }
-        catch (e) { error(`Files were prepared, but the storage SQL comparison could not be loaded: ${String(e)}`); }
+        catch (e) { error(e, `Files were prepared, but the storage SQL comparison could not be loaded: `); }
       }
       await refreshLifecycle();
       $("phpmyadmin-status").textContent = preparationEligible
         ? "Files prepared for review. Continue with runtime validation."
         : "Files prepared with unresolved findings. Review Needs attention before continuing.";
     } catch (e) {
-      if (current === generation) { $("phpmyadmin-status").textContent = "File preparation did not finish. XAMPP has not been changed."; error(String(e)); }
+      if (current === generation) { $("phpmyadmin-status").textContent = "File preparation did not finish. XAMPP has not been changed."; error(e); }
     } finally { if (current === generation) { working = false; setBusy(false); } }
   }
   async function check() {
@@ -485,7 +485,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     } catch (e) {
       if (current === generation) {
         $("phpmyadmin-status").textContent = "The check could not finish.";
-        error(String(e));
+        error(e);
       }
     } finally { if (current === generation) setBusy(false); }
   }
@@ -509,7 +509,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     } catch (e) {
       if (current === generation) {
         $("phpmyadmin-status").textContent = "Release page check did not finish. Switching remains blocked.";
-        error(String(e));
+        error(e);
       }
     } finally { if (current === generation) { working = false; setBusy(false); } }
   });
@@ -594,9 +594,9 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     if (!setBusy(true)) return;
     $("phpmyadmin-error").hidden = true; $("phpmyadmin-status").textContent = label;
     try { await action(); }
-    catch (e) { error(String(e)); $("phpmyadmin-status").textContent = "The operation did not finish. Review the result and recovery state."; }
+    catch (e) { error(e); $("phpmyadmin-status").textContent = "The operation did not finish. Review the result and recovery state."; }
     finally {
-      try { await refreshLifecycle(); } catch (e) { error(`Could not refresh recovery state: ${String(e)}`); }
+      try { await refreshLifecycle(); } catch (e) { error(e, `Could not refresh recovery state: `); }
       if (["confirm", "result", "attention"].includes(pages.page)) completionTarget = $("phpmyadmin-lifecycle-title");
       working = false; uncancellable = false; setBusy(false);
     }
@@ -664,7 +664,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
   });
   $("phpmyadmin-relaunch").addEventListener("click", async () => {
     if (busy || working) return;
-    try { await invoke("relaunch_elevated"); } catch (e) { error(String(e)); }
+    try { await invoke("relaunch_elevated"); } catch (e) { error(e); }
   });
   $("phpmyadmin-storage-check").addEventListener("click", async () => {
     if (busy || !preparedVersion) return;
@@ -728,7 +728,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       if (current === generation) {
         storagePassed = false;
         $("phpmyadmin-status").textContent = "Storage check did not finish. Switching remains blocked.";
-        error(String(e));
+        error(e);
       }
     } finally { if (current === generation) { working = false; setBusy(false); } }
   });
@@ -752,7 +752,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
       repairPreviewReady = !!plan.database && !!plan.control_user && plan.control_user.toLowerCase() !== "root"
         && !["mysql", "sys", "information_schema", "performance_schema"].includes(plan.database.toLowerCase());
       ($("phpmyadmin-repair-run") as HTMLButtonElement).disabled = busy || !repairPreviewReady;
-    } catch (e) { if (current === generation) error(String(e)); }
+    } catch (e) { if (current === generation) error(e); }
   }
   $("phpmyadmin-repair-run").addEventListener("click", () => {
     if (busy || !repairVersion || !repairPreviewReady) return;
@@ -780,7 +780,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
           try { await loadSchemaReview(version); }
           catch (e) {
             schemaReviewRequired = null;
-            error(`Storage repair passed, but the storage SQL comparison could not be loaded. Retry validation to check it: ${String(e)}`);
+            error(e, `Storage repair passed, but the storage SQL comparison could not be loaded. Retry validation to check it: `);
           }
         }
       }
@@ -850,7 +850,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
         cancelBtn.disabled = false;
       }
     } catch (e) {
-      error(String(e));
+      error(e);
       if (busy) {
         cancelBtn.disabled = false;
       }
@@ -863,7 +863,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     $("phpmyadmin-status").textContent = "Refreshing available releases…";
     $("phpmyadmin-error").hidden = true;
     try { await releases(true, current); }
-    catch (e) { if (current === generation) error(`Could not refresh releases. The recorded list is still available. ${String(e)}`); }
+    catch (e) { if (current === generation) error(e, `Could not refresh releases. The recorded list is still available. `); }
     finally { if (current === generation) setBusy(false); }
   });
   $("phpmyadmin-review-blockers").addEventListener("click", () => { go("review"); reveal($("phpmyadmin-prepare-findings-title")); });
@@ -877,7 +877,7 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     async enter() {
       document.title = "Check phpMyAdmin — XAMPP Toolbox";
       $("phpmyadmin-title").focus();
-      try { await refreshLifecycle(); } catch (e) { error(String(e)); }
+      try { await refreshLifecycle(); } catch (e) { error(e); }
       if (repairPending) { setBusy(false); reveal($("phpmyadmin-repair-result")); return; }
       if (lifecycle?.journal || lifecycle?.error) { $("phpmyadmin-lifecycle-title").focus(); setBusy(false); return; }
       if (switchVersion || lifecycle?.not_ready?.length) { setBusy(false); return; }

@@ -2504,8 +2504,10 @@ async function testPhpCheck(browser) {
         case "php_check":
           state.checks = (state.checks ?? 0) + 1;
           if (state.failNext) {
+            const how = state.failNext;
             state.failNext = false;
-            throw "php.exe not found";
+            if (how === "script") throw new TypeError("x is undefined");
+            throw how === true ? "php.exe not found" : how;
           }
           return report(state.checks > 1);
         case "cutover_wizard_list_steps":
@@ -2520,7 +2522,7 @@ async function testPhpCheck(browser) {
   await page.waitForTimeout(300);
 
   check("mode chooser offers Update part of XAMPP", await page.isVisible("#mode-parts"));
-  check("security note shown under the choices", await page.isVisible("#mode-php-note"));
+  check("security note shown at the top of Home", await page.isVisible("#mode-php-note"));
   check("note says what's wrong", (await page.textContent("#mode-php-note-text")).includes("below 8.2.35"));
 
   await page.click("#mode-php-note-check");
@@ -2550,6 +2552,16 @@ async function testPhpCheck(browser) {
   check("focus moves to the error summary", (await focusedId(page)) === "php-error");
   check("stale results hidden after an error", await page.isHidden("#php-results"));
   check("check again usable after an error", await page.isEnabled("#php-recheck"));
+
+  const logged = "PHP Fatal error:  Uncaught TypeError: count(): Argument #1 must be of type Countable";
+  await page.evaluate((text) => (window.__mockState.failNext = text), logged);
+  await openComponentTask(page, "#php-recheck"); await page.click("#php-recheck");
+  await page.waitForTimeout(300);
+  check("a backend message quoting a PHP TypeError is shown in full", (await page.textContent("#php-error-text")).includes(logged));
+  await page.evaluate(() => (window.__mockState.failNext = "script"));
+  await openComponentTask(page, "#php-recheck"); await page.click("#php-recheck");
+  await page.waitForTimeout(300);
+  check("a thrown script TypeError still shows the generic sentence", (await page.textContent("#php-error-text")) === "Something went wrong in the app. The details are in the session log.");
 
   await openComponentTask(page, "#php-change-mode"); await page.click("#php-change-mode");
   await page.waitForTimeout(200);
@@ -3495,7 +3507,7 @@ async function testServiceSetup(browser) {
         case "servers_snapshot": return { root: "D:\\fixture", elevated: state.elevated, rows: [row("apache"), row("mariadb")] };
         case "get_elevation_status": return state.elevated;
         case "plugin:dialog|ask": return true;
-        case "service_setup_status": return { created: state.created };
+        case "service_setup_status": return { created: state.created, apache: state.installed ? state.foreign ?? "Apache2.4" : null, mariadb: null };
         case "service_setup_install":
           state.installs++;
           if (state.refuse) throw "A Windows service named mysql already exists and runs C:\\other\mysqld.exe";
@@ -3539,6 +3551,13 @@ async function testServiceSetup(browser) {
   await page.click("#mode-settings");
   await page.waitForSelector("#services-remove");
   check("Remove is disabled while the record lists no services", await page.isDisabled("#services-remove"));
+  check("a hint says the services weren't created from this work folder", (await page.textContent("#services-remove-why")).includes("weren't created by XAMPP Toolbox from this work folder") && (await page.getAttribute("#services-remove", "aria-describedby")).includes("services-remove-why"));
+  await page.close();
+
+  page = await open({ elevated: true });
+  await page.click("#mode-settings");
+  await page.waitForSelector("#services-remove");
+  check("with no services the hint says so", (await page.textContent("#services-remove-why")).includes("No Windows services for this install."));
   await page.close();
 
   page = await open({ elevated: true, installed: true, created: ["Apache2.4", "mysql"] });

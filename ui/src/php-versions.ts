@@ -3,7 +3,7 @@ import { invoke, scriptError } from "./diagnostics";
 import { endOperation, tryBeginOperation } from "./operation-lock";
 
 type Kept = { version: string; size_bytes: number; end_of_life: string | null; xdebug: { enabled: boolean; compatible: boolean; reason: string | null } };
-type Versions = { root: string; active: string | null; blocked: boolean; kept: Kept[] };
+type Versions = { root: string; active: string | null; blocked: boolean; kept: Kept[]; ignored: string[] };
 type Choice = { version: string; end_of_life: string | null };
 const $ = (id: string) => document.getElementById(id)!;
 const button = (id: string) => $(id) as HTMLButtonElement;
@@ -14,7 +14,7 @@ export function initPhpVersions(host: { back(): void }) {
   let busy = false;
   let versions: Versions | null = null;
   let choices: Choice[] = [];
-  function error(e: unknown) { $("pv-error").textContent = scriptError(String(e)); $("pv-error").hidden = false; }
+  function error(e: unknown) { $("pv-error").textContent = scriptError(e); $("pv-error").hidden = false; }
   function render() {
     const content = $("pv-content"); content.replaceChildren();
     if (!versions) return;
@@ -24,6 +24,7 @@ export function initPhpVersions(host: { back(): void }) {
     button("pv-choose").disabled = versions.blocked || busy;
     button("pv-install-go").disabled = versions.blocked || busy;
     if (versions.blocked) content.append(node("p", "A change is still open. Review, finalize or recover it before managing versions."));
+    if (versions.ignored.length) content.append(node("p", `Not kept versions, ignored: ${versions.ignored.join(", ")}`));
     const newestFirst = (a: Kept, b: Kept) => { const [x, y] = [a, b].map(k => k.version.split(".").map(Number)); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0); return 0; };
     for (const kept of [...versions.kept].sort(newestFirst)) {
       const section = node("div"); section.className = "field";

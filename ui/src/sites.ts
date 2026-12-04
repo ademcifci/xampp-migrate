@@ -134,8 +134,8 @@ export function initSites(_host: SitesHost): Sites {
     app.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
   }
 
-  function showError(raw: string) {
-    $("sites-error-text").textContent = scriptError(raw);
+  function showError(raw: unknown, prefix = "") {
+    $("sites-error-text").textContent = scriptError(raw, prefix);
     $("sites-error").hidden = false;
     $("sites-error").focus();
   }
@@ -223,9 +223,9 @@ export function initSites(_host: SitesHost): Sites {
         return b;
       };
       row.append(
-        action("Open", "Open", () => void openHttpUrl(address).catch((e) => showError(String(e)))),
+        action("Open", "Open", () => void openHttpUrl(address).catch((e) => showError(e))),
         action("Edit", "Edit", () => startEdit(site)),
-        action("Remove", "Remove", () => void openConfirmRemove(site).catch((e) => showError(String(e)))),
+        action("Remove", "Remove", () => void openConfirmRemove(site).catch((e) => showError(e))),
       );
       actions.append(row);
       tr.append(domain, folder, access, actions);
@@ -334,7 +334,7 @@ export function initSites(_host: SitesHost): Sites {
       button("sites-add").hidden = true;
       $("sites-current").hidden = true;
       $("sites-empty").hidden = true;
-      showError(`Couldn't read the settings: ${String(e)}`);
+      showError(e, `Couldn't read the settings: `);
     }
   }
 
@@ -559,7 +559,7 @@ export function initSites(_host: SitesHost): Sites {
     try {
       await invoke("relaunch_elevated");
     } catch (e) {
-      showError(`Couldn't restart as administrator: ${String(e)}`);
+      showError(e, `Couldn't restart as administrator: `);
     }
   }
 
@@ -588,7 +588,7 @@ export function initSites(_host: SitesHost): Sites {
         setBusy(false);
         showPage("overview", "Your local domains");
         await load();
-      } catch (e) { setBusy(false); showError(`Couldn't restore the saved settings: ${String(e)}`); }
+      } catch (e) { setBusy(false); showError(e, `Couldn't restore the saved settings: `); }
     }
   }
 
@@ -612,7 +612,7 @@ export function initSites(_host: SitesHost): Sites {
       });
     } catch (e) {
       setBusy(false);
-      showError(`The site wasn't ${pending.original ? "updated" : "added"}: ${String(e)}`);
+      showError(e, `The site wasn't ${pending.original ? "updated" : "added"}: `);
       return;
     }
     setBusy(false);
@@ -645,7 +645,7 @@ export function initSites(_host: SitesHost): Sites {
       await invoke("sites_remove", { domain: site.domain, typedPath });
     } catch (e) {
       setBusy(false);
-      showError(`The site wasn't removed: ${String(e)}`);
+      showError(e, `The site wasn't removed: `);
       return;
     }
     setBusy(false);
@@ -660,7 +660,7 @@ export function initSites(_host: SitesHost): Sites {
   // ---- wiring ----------------------------------------------------------------
 
   const guard = (f: () => Promise<void> | void) => () => {
-    Promise.resolve(f()).catch((e) => showError(String(e)));
+    Promise.resolve(f()).catch((e) => showError(e));
   };
 
   button("sites-recheck").addEventListener("click", guard(load));

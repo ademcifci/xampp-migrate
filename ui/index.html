@@ -56,6 +56,10 @@
       </header>
       <main id="mode-main" class="mode-main">
         <h2 id="mode-title" class="page-title" tabindex="-1">What do you want to do?</h2>
+        <div id="mode-recovery-note" class="mode-note" hidden>
+          <p id="mode-recovery-note-text"></p>
+          <button type="button" id="mode-recovery" class="secondary">Get data back after a rollback</button>
+        </div>
         <div id="first-run-note" class="callout warning-notice" role="note" hidden>
           <p><strong>Choose your XAMPP folder</strong></p>
           <p>The app needs to know where XAMPP is installed before it can do anything else.</p>
@@ -80,6 +84,10 @@
           </div>
         </div>
         <p id="services-setup-status" class="status" role="status" aria-live="polite" tabindex="-1"></p>
+        <div id="mode-php-note" class="mode-note" hidden>
+          <p id="mode-php-note-text"></p>
+          <button type="button" id="mode-php-note-check" class="secondary">Check components</button>
+        </div>
         <ul class="mode-choices">
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>Automatic upgrade</h3>
@@ -137,14 +145,6 @@
             <button type="button" id="mode-settings" class="secondary">Settings</button>
           </li>
         </ul>
-        <div id="mode-recovery-note" class="mode-note" hidden>
-          <p id="mode-recovery-note-text"></p>
-          <button type="button" id="mode-recovery" class="secondary">Get data back after a rollback</button>
-        </div>
-        <div id="mode-php-note" class="mode-note" hidden>
-          <p id="mode-php-note-text"></p>
-          <button type="button" id="mode-php-note-check" class="secondary">Check components</button>
-        </div>
       </main>
     </div>
 
@@ -1840,9 +1840,9 @@
 
           <!-- Page 11 -->
           <div class="auto-page" data-auto-page="finish" hidden>
+            <p id="ap-finish-support" class="callout warning-notice" role="note" hidden></p>
             <p id="ap-finish-lead" class="lead"></p>
             <dl id="ap-finish-summary" class="summary-list"></dl>
-            <p id="ap-finish-support" class="callout warning-notice" role="note" hidden></p>
             <div id="ap-finish-extensions" class="extension-panel"></div>
             <div id="ap-finalize-form">
               <h3 class="block-title">Finalize</h3>
@@ -2093,9 +2093,10 @@
           </div>
           <p class="field-hint checkbox-hint">Requires <em>both</em> this checkbox and <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code> set before launch — deliberately not settable from here either; see below.</p>
           <div class="action-row">
-            <button type="button" id="services-remove" class="danger-outline" aria-describedby="services-remove-hint" disabled>Remove the services XAMPP Toolbox created</button>
+            <button type="button" id="services-remove" class="danger-outline" aria-describedby="services-remove-hint services-remove-why" disabled>Remove the services XAMPP Toolbox created</button>
           </div>
           <p id="services-remove-hint" class="field-hint">Only enabled when XAMPP Toolbox installed Apache or MariaDB as services for this XAMPP folder. Services you or the XAMPP Control Panel created are never removed.</p>
+          <p id="services-remove-why" class="field-hint" hidden></p>
           <p id="services-remove-status" class="status" role="status" aria-live="polite" tabindex="-1"></p>
         </section>
 

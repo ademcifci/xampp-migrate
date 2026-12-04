@@ -256,8 +256,8 @@ export function initMariaDbUpdate(options: {
       return li;
     }));
   }
-  function showError(raw: string) {
-    $("mariadb-error").textContent = scriptError(raw);
+  function showError(raw: unknown, prefix = "") {
+    $("mariadb-error").textContent = scriptError(raw, prefix);
     $("mariadb-error").hidden = false;
     reveal($("mariadb-error"));
   }
@@ -470,7 +470,7 @@ export function initMariaDbUpdate(options: {
       const report = await job("Downloading and verifying the selected MariaDB…", true, () => invoke<{version: string}>("mariadb_pin_release", { version: release?.latest ?? releaseLine }));
       await loadReleases(false);
       choose(report.version);
-    } catch (e) { showError(`Could not download the selected MariaDB: ${String(e)}`); }
+    } catch (e) { showError(e, `Could not download the selected MariaDB: `); }
   });
 
   function renderSkipNotes() {
@@ -564,7 +564,7 @@ export function initMariaDbUpdate(options: {
           password: input("mariadb-export-password").value || null,
         }),
         restartAsAdministrator: () => {
-          void invoke("relaunch_elevated").catch((e) => showError(`Couldn't restart as administrator: ${String(e)}`));
+          void invoke("relaunch_elevated").catch((e) => showError(e, `Couldn't restart as administrator: `));
         },
         apply: async (actions, typedPath) => {
           const password = input("mariadb-export-password").value;
@@ -580,7 +580,7 @@ export function initMariaDbUpdate(options: {
             go("exports");
             reveal(result);
           } catch (e) {
-            showError(`Couldn't apply the failed-export choices: ${String(e)}`);
+            showError(e, `Couldn't apply the failed-export choices: `);
             await loadFailedExports();
           }
         },
@@ -588,7 +588,7 @@ export function initMariaDbUpdate(options: {
       host.hidden = false;
       go("exports");
     } catch (e) {
-      showError(`Couldn't read the failed exports: ${String(e)}`);
+      showError(e, `Couldn't read the failed exports: `);
     }
   }
 
@@ -677,7 +677,7 @@ export function initMariaDbUpdate(options: {
     } catch (e) {
       // An update in progress may be behind this: say so rather than show
       // an empty page.
-      showError(`Couldn't read the MariaDB update status, so an update in progress may not be shown: ${String(e)}`);
+      showError(e, `Couldn't read the MariaDB update status, so an update in progress may not be shown: `);
       return null;
     }
   }
@@ -711,7 +711,7 @@ export function initMariaDbUpdate(options: {
       choices = await invoke<ReleaseChoices>("mariadb_list_releases", { online });
       renderTargets();
     } catch (e) {
-      if (online) showError(`Could not read mariadb.org's releases: ${String(e)}`);
+      if (online) showError(e, `Could not read mariadb.org's releases: `);
     }
   }
 
@@ -745,7 +745,7 @@ export function initMariaDbUpdate(options: {
       $("mariadb-status").textContent = `MariaDB ${report.version} downloaded, verified against both published SHA-256 values and pinned. Nothing was installed.`;
       reveal($("mariadb-status"));
     } catch (err) {
-      showError(`Could not download MariaDB ${version}: ${String(err)}`);
+      showError(err, `Could not download MariaDB ${version}: `);
     }
   });
 
@@ -769,7 +769,7 @@ export function initMariaDbUpdate(options: {
       announce(m.ready ? "Preparation passed." : "Preparation finished with items that need attention.");
       if (pages.page === "review") reveal($("mariadb-review-title"));
     } catch (err) {
-      showError(`Could not prepare MariaDB ${version}: ${String(err)}`);
+      showError(err, `Could not prepare MariaDB ${version}: `);
     }
   });
 
@@ -825,7 +825,7 @@ export function initMariaDbUpdate(options: {
       reveal($("mariadb-lifecycle-title"));
     } catch (err) {
       renderTasks(currentTask);
-      showError(`The switch didn't start or stopped: ${String(err)}`);
+      showError(err, `The switch didn't start or stopped: `);
       const s = await refreshStatus();
       if (s && !s.journal && !s.rolled_back && !s.tablespace_repair && !s.error) {
         $("mariadb-ready").hidden = false;
@@ -859,7 +859,7 @@ export function initMariaDbUpdate(options: {
       go("result");
       reveal($("mariadb-lifecycle-title"));
     } catch (err) {
-      showError(`Could not put the old MariaDB back: ${String(err)}`);
+      showError(err, `Could not put the old MariaDB back: `);
     }
   });
 
@@ -906,7 +906,7 @@ export function initMariaDbUpdate(options: {
       go("result");
       reveal($("mariadb-lifecycle-title"));
     } catch (err) {
-      showError(`Could not finalize: ${String(err)}`);
+      showError(err, `Could not finalize: `);
     }
   });
 
@@ -920,7 +920,7 @@ export function initMariaDbUpdate(options: {
       announce(`${plan.files.length} files share an ID.`);
       reveal($("mariadb-tablespaces-plan-title"));
     } catch (err) {
-      showError(`Could not look at the files: ${String(err)}`);
+      showError(err, `Could not look at the files: `);
     }
   });
 
@@ -939,7 +939,7 @@ export function initMariaDbUpdate(options: {
       $("mariadb-tablespace-recovery-result").hidden = false;
       go("recovery");
     } catch (e) {
-      if (String(e) !== "Error: busy") showError(String(e));
+      if (String(e) !== "Error: busy") showError(e);
     } finally {
       await refreshStatus();
     }
@@ -961,7 +961,7 @@ export function initMariaDbUpdate(options: {
       announce(failed || report.remaining.length ? "The repair finished, but not every file was repaired." : "The repair finished.");
       reveal($("mariadb-tablespaces-result-title"));
     } catch (err) {
-      showError(`The repair didn't run or stopped: ${String(err)}`);
+      showError(err, `The repair didn't run or stopped: `);
     }
   });
 
@@ -1045,7 +1045,7 @@ export function initMariaDbUpdate(options: {
             await loadFailedExports();
           }
         } catch (e) {
-          showError(`Could not load preparation for MariaDB ${ready}: ${String(e)}`);
+          showError(e, `Could not load preparation for MariaDB ${ready}: `);
         }
       }
     },

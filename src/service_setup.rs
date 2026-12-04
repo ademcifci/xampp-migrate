@@ -452,7 +452,7 @@ fn remove_with(env: &dyn Env, root: &Path, work: &Path) -> Result<Report> {
     let left: Vec<String> = gone.into_iter().map(|c| c.name).collect();
     Ok(Report {
         message: format!(
-            "Removed {}. Left alone: {}.",
+            "Removed {}. Left alone: {}. Apache and MariaDB are stopped. Start them from the XAMPP Control Panel, or use Install as services again; upgrades and switches need them as services.",
             if removed.is_empty() {
                 "nothing".into()
             } else {
@@ -717,6 +717,13 @@ mod tests {
         fake.calls.borrow_mut().clear();
         let report = remove_with(&fake, &d.root, &d.work).unwrap();
         assert_eq!(report.changed, ["XtbApache", "XtbMysql"]);
+        assert!(
+            report.message.contains("Apache and MariaDB are stopped")
+                && report.message.contains("XAMPP Control Panel")
+                && report.message.contains("Install as services again"),
+            "{}",
+            report.message
+        );
         assert_eq!(
             fake.calls(),
             [

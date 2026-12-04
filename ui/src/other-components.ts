@@ -338,8 +338,8 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     $("other-error").hidden = true;
   }
 
-  function showError(raw: string) {
-    $("other-error-text").textContent = scriptError(raw);
+  function showError(raw: unknown, prefix = "") {
+    $("other-error-text").textContent = scriptError(raw, prefix);
     $("other-error").hidden = false;
     $("other-error").focus();
   }
@@ -993,7 +993,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
       save.className = "secondary";
       save.textContent = "Save a copy";
       save.disabled = !view.check.installed;
-      save.addEventListener("click", () => void saveCopy(host).catch((e) => showError(String(e))));
+      save.addEventListener("click", () => void saveCopy(host).catch((e) => showError(e)));
       li.append(save);
     }
     if (step.id === "off" && step.done === false) {
@@ -1013,7 +1013,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
       link.textContent = "Open the FileZilla Server download page (opens in your browser)";
       link.addEventListener("click", (event) => {
         event.preventDefault();
-        void openHttpUrl(url).catch((e) => showError(String(e)));
+        void openHttpUrl(url).catch((e) => showError(e));
       });
       const p = document.createElement("p");
       p.append(link);
@@ -1029,7 +1029,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
       verify.type = "button";
       verify.id = "fz-verify";
       verify.textContent = "Check the result";
-      verify.addEventListener("click", () => void verifyResult(result).catch((e) => showError(String(e))));
+      verify.addEventListener("click", () => void verifyResult(result).catch((e) => showError(e)));
       li.append(verify, result);
     }
     return li;
@@ -1142,19 +1142,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     heading.textContent = c.component.name;
     section.append(heading);
 
-    const dl = document.createElement("dl");
-    dl.className = "summary-list";
-    summaryRow(dl, "Version", c.component.version ?? "Couldn't be read");
-    summaryRow(dl, "Support", `${SUPPORT_TEXT[c.component.status]}. ${c.component.note}`);
-    // Mailpit isn't a Windows service and the Control Panel doesn't start it.
-    if (id !== "mailpit") {
-      summaryRow(dl, "Windows services", servicesText(c));
-      summaryRow(dl, "Starts with the Control Panel", autostartText(c.autostart));
-    }
-    const record = stateText(c.power_journal_state);
-    if (record) summaryRow(dl, "Turn off record", record);
-    section.append(dl);
-
+    // Warnings come first, above the summary.
     if (c.support_warning) {
       const warn = document.createElement("p");
       warn.className = "callout warning-notice";
@@ -1169,6 +1157,19 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
         "Stop it there first, then turn it off; XAMPP Toolbox doesn't end programs it didn't start.";
       section.append(note);
     }
+
+    const dl = document.createElement("dl");
+    dl.className = "summary-list";
+    summaryRow(dl, "Version", c.component.version ?? "Couldn't be read");
+    summaryRow(dl, "Support", `${SUPPORT_TEXT[c.component.status]}. ${c.component.note}`);
+    // Mailpit isn't a Windows service and the Control Panel doesn't start it.
+    if (id !== "mailpit") {
+      summaryRow(dl, "Windows services", servicesText(c));
+      summaryRow(dl, "Starts with the Control Panel", autostartText(c.autostart));
+    }
+    const record = stateText(c.power_journal_state);
+    if (record) summaryRow(dl, "Turn off record", record);
+    section.append(dl);
 
     const state = c.power_journal_state;
     const canTurnOff = state !== "off" && state !== "turning_on";
@@ -1277,8 +1278,8 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
       announce(report?.message ?? "Done.");
       result.focus();
     };
-    off.addEventListener("click", () => void run("extra_components_turn_off", "Turn off")().catch((e) => showError(String(e))));
-    on.addEventListener("click", () => void run("extra_components_turn_on", "Turn back on")().catch((e) => showError(String(e))));
+    off.addEventListener("click", () => void run("extra_components_turn_off", "Turn off")().catch((e) => showError(e)));
+    on.addEventListener("click", () => void run("extra_components_turn_on", "Turn back on")().catch((e) => showError(e)));
 
     const power = document.createElement("details");
     power.className = "component-disable";
@@ -1352,7 +1353,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     } catch (e) {
       $("other-list").replaceChildren();
       status.textContent = "";
-      showError(`Could not read the components: ${String(e)}`);
+      showError(e, `Could not read the components: `);
     }
   }
 
@@ -1366,7 +1367,7 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     try {
       await invoke("relaunch_elevated");
     } catch (e) {
-      showError(`Couldn't restart as administrator: ${String(e)}`);
+      showError(e, `Couldn't restart as administrator: `);
     }
   }
 

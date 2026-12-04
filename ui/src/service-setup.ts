@@ -11,7 +11,7 @@ const INSTALL_TEXT =
   "XAMPP Toolbox will register Apache as Apache2.4 and MariaDB as mysql, the same Windows services the XAMPP Control Panel creates. " +
   "Both will start now and with Windows. Stop them in the XAMPP Control Panel first if they're running.";
 const REMOVE_TEXT =
-  "Remove the Windows services XAMPP Toolbox created for this XAMPP folder? Apache and MariaDB are stopped first. Services you or the XAMPP Control Panel created stay.";
+  "Remove the Windows services XAMPP Toolbox created for this XAMPP folder? Apache and MariaDB are stopped first, and stay stopped: start them from the XAMPP Control Panel, or use Install as services again. Upgrades and switches need them as services. Services you or the XAMPP Control Panel created stay.";
 
 /** Install needs administrator rights: offer Restart as administrator instead when the app isn't elevated. */
 export async function refreshServiceSetupButtons() {
@@ -20,10 +20,17 @@ export async function refreshServiceSetupButtons() {
   button("services-relaunch").hidden = elevated;
 }
 
-/** Remove is enabled only when the record lists services that still run from this folder. */
+/** Remove is enabled only when the record lists services that still run from this folder; otherwise a hint says why. */
 export async function refreshServiceRemove() {
-  const recorded = await invoke<{ created: string[] }>("service_setup_status").then((s) => s.created.length > 0, () => false);
+  const status = await invoke<{ created: string[]; apache: string | null; mariadb: string | null }>("service_setup_status").catch(() => null);
+  const recorded = !!status?.created.length;
   button("services-remove").disabled = !recorded;
+  const why = $("services-remove-why");
+  const foreign = [status?.apache, status?.mariadb].some((name) => name && !status?.created.includes(name));
+  why.textContent = foreign
+    ? "These services weren't created by XAMPP Toolbox from this work folder; remove them in the XAMPP Control Panel or switch back to the work folder used to create them."
+    : "No Windows services for this install.";
+  why.hidden = recorded || !status;
 }
 
 export function initServiceSetup() {

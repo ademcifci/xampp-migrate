@@ -72,10 +72,11 @@ async function event(event: string, operation: string, message = "", secrets: st
   try { await rawInvoke("diagnostic_event", { event, operation, message, secrets }); } catch { /* status shows logging failure */ }
 }
 
-/** A script error (a bug in this app, not a backend message) reads as a plain sentence; the detail goes to the session log. */
-export function scriptError(message: string): string {
-  if (!/(?:Type|Reference|Range|Syntax)Error: /.test(message)) return message;
-  void event("frontend_error", "ui", message);
+/** Decide at the catch site: a native script error (a bug in this app) reads as a plain sentence and its detail goes to the
+ * session log; anything else, such as a backend rejection string that quotes a PHP "TypeError:", is shown in full. */
+export function scriptError(value: unknown, prefix = ""): string {
+  if (!(value instanceof TypeError || value instanceof ReferenceError || value instanceof RangeError || value instanceof SyntaxError)) return prefix + String(value);
+  void event("frontend_error", "ui", String(value));
   return "Something went wrong in the app. The details are in the session log.";
 }
 

@@ -1208,7 +1208,7 @@ code {
   outline: none;
 }
 
-/* Shown under the mode choices when the installed PHP is behind on security
+/* Shown at the top of Home when the installed PHP is behind on security
    fixes. */
 .mode-note {
   display: flex;
@@ -1278,10 +1278,6 @@ code {
 
 .callout.ponr-notice {
   font-weight: 600;
-}
-
-.mode-note {
-  margin-top: 1rem;
 }
 
 .callout:is(.warning-notice, .safe-banner, .success-notice) p {

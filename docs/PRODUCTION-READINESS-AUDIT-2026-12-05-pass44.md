@@ -1,6 +1,6 @@
 # Production readiness audit, pass 44: 3.2.1 to 3.5.0
 
-**Status: 0 critical, 0 high, 1 medium, 4 low. Nothing has been changed in source yet.**
+**Status: 0 critical, 0 high, 1 medium, 4 low. M1 and L1–L3 fixed in source on 2026-12-05 (next commit); L4 (merge to `main` and tag) is the owner's step. Not yet in a release build.**
 
 - **Date:** 2026-12-05
 - **Application:** XAMPP Toolbox 3.5.0, branch `ui/desktop-shell`. HEAD is `e788ef2`; the release artifacts were built from `19154a7`.

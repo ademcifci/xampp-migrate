@@ -8,7 +8,7 @@ export async function testPhpVersions(browser, baseUrl, withMockedTauri, check) 
     if (cmd === "get_elevation_status") return true;
     if (cmd === "cutover_wizard_list_steps" || cmd === "list_known_releases") return [];
     if (cmd === "servers_snapshot") return { root: "D:\\fixture", elevated: true, kept_php_versions: state.kept.length, rows: [{ id: "apache", name: "Apache", version: "2.4", status: "Running", how: "service", pids: [], ports: [], can_start: false, can_stop: true, can_restart: true }] };
-    if (cmd === "php_versions_list") return { root: "D:\\fixture", active: "8.2.12", blocked: state.blocked, kept: state.kept.map(row) };
+    if (cmd === "php_versions_list") return { root: "D:\\fixture", active: "8.2.12", blocked: state.blocked, kept: state.kept.map(row), ignored: ["8.2.12-old", "desktop.ini"] };
     if (cmd === "php_list_versions") return { allow_end_of_life_installs: state.allowEol, online_error: null, choices: [{ version: "8.5.12", end_of_life: null }, { version: "8.0.30", end_of_life: "end of life since 2023-11-26" }] };
     if (cmd === "php_kept_install") { state.installArgs = args; state.kept.push(args.version); return "installed"; }
     if (cmd === "php_kept_remove") { state.removeArgs = args; state.kept = state.kept.filter(v => v !== args.version); return null; }
@@ -28,6 +28,7 @@ export async function testPhpVersions(browser, baseUrl, withMockedTauri, check) 
   await page.getByRole("button", { name: "PHP versions (Apache)" }).click();
   await page.waitForSelector('[aria-label="Switch PHP 8.3.36"]');
   check("active version, size and end-of-life status are visible", (await page.textContent("#pv-content")).includes("Active: PHP 8.2.12") && (await page.textContent("#pv-content")).includes("12.0 MB") && (await page.textContent("#pv-content")).includes("No security fixes"));
+  check("stray entries are listed as ignored", (await page.textContent("#pv-content")).includes("Not kept versions, ignored: 8.2.12-old, desktop.ini"));
   check("a mismatched enabled Xdebug blocks switching", await page.getByRole("button", { name: "Switch PHP 8.4.27", exact: true }).isDisabled());
   await page.click("#pv-choose");
   await page.waitForSelector("#pv-install:not([hidden])");

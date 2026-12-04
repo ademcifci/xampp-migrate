@@ -184,29 +184,7 @@ export function initMailpit(host: MailpitHost) {
         "mailpit-task-state",
       );
     }
-    body.append(live);
-    if (installed) body.append(dl);
-
-    const notes = [...check.warnings];
-    if (check.problem) notes.push(check.problem);
-    if (check.task_problem) notes.push(check.task_problem);
-    if (check.php_routing.warning && !notes.includes(check.php_routing.warning)) notes.push(check.php_routing.warning);
-    if (notes.length) {
-      const list = el("ul", { id: "mailpit-notes", className: "callout warning-notice" });
-      for (const n of notes) list.append(el("li", {}, `Warning: ${sentence(n)}`));
-      body.append(list);
-    }
-
-    const result = el("div", { id: "mailpit-result", className: "callout safe-banner" });
-    result.tabIndex = -1;
-    result.hidden = true;
-    const showResult = (r: Result) => {
-      result.className = r.warn ? "callout warning-notice" : "callout success-notice";
-      result.replaceChildren(...r.lines.map((l) => el("p", {}, l)));
-      result.hidden = false;
-    };
-
-    body.append(result);
+    // Warnings come first, above the status and summary.
     if (open) {
       const note = el(
         "p",
@@ -218,7 +196,29 @@ export function initMailpit(host: MailpitHost) {
       );
       body.append(note);
     }
+    const notes = [...check.warnings];
+    if (check.problem) notes.push(check.problem);
+    if (check.task_problem) notes.push(check.task_problem);
+    if (check.php_routing.warning && !notes.includes(check.php_routing.warning)) notes.push(check.php_routing.warning);
+    if (notes.length) {
+      const list = el("ul", { id: "mailpit-notes", className: "callout warning-notice" });
+      for (const n of notes) list.append(el("li", {}, `Warning: ${sentence(n)}`));
+      body.append(list);
+    }
 
+    body.append(live);
+    if (installed) body.append(dl);
+
+    const result = el("div", { id: "mailpit-result", className: "callout safe-banner" });
+    result.tabIndex = -1;
+    result.hidden = true;
+    const showResult = (r: Result) => {
+      result.className = r.warn ? "callout warning-notice" : "callout success-notice";
+      result.replaceChildren(...r.lines.map((l) => el("p", {}, l)));
+      result.hidden = false;
+    };
+
+    body.append(result);
     // The folder typed again: asked for every change, never saved.
     const confirmHint = el("p", { id: "mailpit-confirm-hint", className: "field-hint" }, "Type ");
     confirmHint.append(el("code", {}, root), " exactly. It's asked for every change and never saved. The buttons below that change things stay unavailable until it matches.");

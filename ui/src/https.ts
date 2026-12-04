@@ -172,8 +172,8 @@ export function initHttps(_host: HttpsHost): Https {
     app.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
   }
 
-  function showError(raw: string) {
-    $("https-error-text").textContent = scriptError(raw);
+  function showError(raw: unknown, prefix = "") {
+    $("https-error-text").textContent = scriptError(raw, prefix);
     $("https-error").hidden = false;
     $("https-error").focus();
   }
@@ -408,7 +408,7 @@ export function initHttps(_host: HttpsHost): Https {
       $("https-status").textContent = "";
       $("https-details").hidden = true;
       button("https-to-confirm").hidden = true;
-      showError(`Couldn't read the HTTPS settings: ${String(e)}`);
+      showError(e, `Couldn't read the HTTPS settings: `);
     } finally {
       button("https-recheck").disabled = false;
     }
@@ -549,7 +549,7 @@ export function initHttps(_host: HttpsHost): Https {
     try {
       await invoke("relaunch_elevated");
     } catch (e) {
-      showError(`Couldn't restart as administrator: ${String(e)}`);
+      showError(e, `Couldn't restart as administrator: `);
     }
   }
 
@@ -583,7 +583,7 @@ export function initHttps(_host: HttpsHost): Https {
         setBusy(false);
         showPage("overview");
         await load();
-      } catch (e) { setBusy(false); showError(`Couldn't restore the saved settings: ${String(e)}`); }
+      } catch (e) { setBusy(false); showError(e, `Couldn't restore the saved settings: `); }
     }
   }
 
@@ -594,7 +594,7 @@ export function initHttps(_host: HttpsHost): Https {
       report = await invoke<ApplyReport>("https_apply", { names: plan!.names, scope: scope(), typedPath });
     } catch (e) {
       setBusy(false);
-      showError(`HTTPS wasn't set up: ${String(e)}`);
+      showError(e, `HTTPS wasn't set up: `);
       return;
     }
     setBusy(false);
@@ -633,7 +633,7 @@ export function initHttps(_host: HttpsHost): Https {
       report = await invoke<RemoveReport>("https_remove", { typedPath });
     } catch (e) {
       setBusy(false);
-      showError(`The certificate wasn't removed: ${String(e)}`);
+      showError(e, `The certificate wasn't removed: `);
       return;
     }
     setBusy(false);
@@ -662,7 +662,7 @@ export function initHttps(_host: HttpsHost): Https {
       report = await invoke<TrustReport>("https_trust", { scope: s });
     } catch (e) {
       setBusy(false);
-      showError(`Windows doesn't trust it: ${String(e)}`);
+      showError(e, `Windows doesn't trust it: `);
       return;
     }
     setBusy(false);
@@ -684,7 +684,7 @@ export function initHttps(_host: HttpsHost): Https {
   // ---- wiring ----------------------------------------------------------------
 
   const guard = (f: () => Promise<void> | void) => () => {
-    Promise.resolve(f()).catch((e) => showError(String(e)));
+    Promise.resolve(f()).catch((e) => showError(e));
   };
 
   button("https-recheck").addEventListener("click", guard(load));

@@ -118,7 +118,7 @@ pub(crate) fn preflight(root: &Path, work: &Path, staged: &Path) -> Result<Optio
     version_path(root, "8.0.0")?;
     for entry in std::fs::read_dir(root.join(DIRECTORY))? {
         let name = entry?.file_name().to_string_lossy().into_owned();
-        let version = parse_version(&name)?;
+        let version = entry_version(&name)?;
         let path = version_path(root, &name)?;
         let cli = inventory::probe_php(&path.join("php.exe"), &["-n"], None)?;
         if !cli.thread_safe
@@ -251,6 +251,14 @@ pub(crate) fn parse_version(text: &str) -> Result<PhpVersion> {
     })
 }
 
+fn entry_version(name: &str) -> Result<PhpVersion> {
+    parse_version(name).map_err(|_| {
+        MigrateError::GateBlocked(format!(
+            "php-versions\\{name} isn't a kept PHP version; move it out of php-versions"
+        ))
+    })
+}
+
 /// Refuse junctions even when they point back into the install. Renames and
 /// deletion must always act on this install's own folders.
 pub(crate) fn version_path(root: &Path, version: &str) -> Result<PathBuf> {
@@ -307,10 +315,13 @@ pub struct Versions {
     pub blocked: bool,
     pub active: Option<String>,
     pub kept: Vec<KeptVersion>,
+    /// Entries in `php-versions` that aren't an exact PHP 8 version name.
+    pub ignored: Vec<String>,
 }
 
 pub fn list(root: &Path, work: &Path) -> Result<Versions> {
     let mut kept = Vec::new();
+    let mut ignored = Vec::new();
     let parent = root.join(DIRECTORY);
     if parent.exists() {
         // Check the collection itself before enumerating it.
@@ -318,6 +329,10 @@ pub fn list(root: &Path, work: &Path) -> Result<Versions> {
         for entry in std::fs::read_dir(&parent)? {
             let entry = entry?;
             let version = entry.file_name().to_string_lossy().into_owned();
+            if parse_version(&version).is_err() {
+                ignored.push(version);
+                continue;
+            }
             let path = version_path(root, &version)?;
             kept.push(KeptVersion {
                 xdebug: super::xdebug::status_for_php(&path, Some(&root.join("php")))?,
@@ -333,11 +348,13 @@ pub fn list(root: &Path, work: &Path) -> Result<Versions> {
         }
     }
     kept.sort_by_key(|v| std::cmp::Reverse(PhpVersion::parse(&v.version)));
+    ignored.sort();
     Ok(Versions {
         root: root.to_path_buf(),
         blocked: !crate::component_swap::open_records(work).is_empty(),
         active: inventory::installed_php_version(root).map(|v| v.to_string()),
         kept,
+        ignored,
     })
 }
 
@@ -558,6 +575,31 @@ mod tests {
         assert!(require_unused(base.as_path(), "8.3.36").is_err());
         std::fs::write(base.as_path().join(DIRECTORY).join("8.2.35"), "file").unwrap();
         assert!(version_path(base.as_path(), "8.2.35").is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn stray_entries_are_ignored_by_list_and_named_by_preflight() {
+        let base = std::env::temp_dir().join(format!(
+            "kept-php-stray-test-{:016x}",
+            rand::random::<u64>()
+        ));
+        let (root, work) = (base.join("root"), base.join("work"));
+        std::fs::create_dir_all(root.join(DIRECTORY).join("8.2.12-old")).unwrap();
+        std::fs::write(root.join(DIRECTORY).join("desktop.ini"), "x").unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let versions = list(&root, &work).unwrap();
+        assert!(versions.kept.is_empty());
+        assert_eq!(versions.ignored, ["8.2.12-old", "desktop.ini"]);
+        // A valid name that is a file is still refused.
+        std::fs::write(root.join(DIRECTORY).join("8.2.35"), "file").unwrap();
+        assert!(list(&root, &work).is_err());
+        std::fs::remove_file(root.join(DIRECTORY).join("8.2.35")).unwrap();
+        let err = entry_version("8.2.12-old").unwrap_err().to_string();
+        assert!(
+            err.contains("php-versions\\8.2.12-old isn't a kept PHP version"),
+            "{err}"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 

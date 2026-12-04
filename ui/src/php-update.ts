@@ -274,8 +274,8 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   }
 
   /** Error summary at the top of the page; focus moves to it. */
-  function showError(raw: string) {
-    $("php-error-text").textContent = scriptError(raw);
+  function showError(raw: unknown, prefix = "") {
+    $("php-error-text").textContent = scriptError(raw, prefix);
     $("php-error").hidden = false;
     $("php-error").focus();
   }
@@ -324,7 +324,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       status = await invoke<PhpUpdateStatus>("php_update_status");
       return status;
     } catch (e) {
-      showError(`Could not refresh status: ${String(e)}`);
+      showError(e, `Could not refresh status: `);
       return null;
     }
   }
@@ -474,7 +474,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       report = null;
       $("php-status").textContent = "";
       $("php-results").hidden = true;
-      showError(`The check couldn't run: ${String(e)}`);
+      showError(e, `The check couldn't run: `);
     } finally {
       checking = false;
       button("php-recheck").disabled = false;
@@ -830,7 +830,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     try {
       await invoke("relaunch_elevated");
     } catch (e) {
-      showError(`Couldn't restart as administrator: ${String(e)}`);
+      showError(e, `Couldn't restart as administrator: `);
     }
   }
 
@@ -1048,7 +1048,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       lastSwitch = null;
     } catch (e) {
       setBusy(false);
-      showError(`Couldn't restore the previous PHP: ${String(e)}`);
+      showError(e, `Couldn't restore the previous PHP: `);
       return;
     }
     setBusy(false);
@@ -1082,7 +1082,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       result = await invoke<FinalizeReport>("php_finalize", { deleteOld, keepInstalled, typedPath });
     } catch (e) {
       setBusy(false);
-      showError(`Couldn't finalize: ${String(e)}`);
+      showError(e, `Couldn't finalize: `);
       return;
     }
     setBusy(false);
@@ -1109,7 +1109,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   // ---- wiring ----------------------------------------------------------------
 
   const guard = (f: () => Promise<void>) => () => {
-    f().catch((e) => showError(String(e)));
+    f().catch((e) => showError(e));
   };
 
   button("php-recheck").addEventListener("click", () => void runCheck());
