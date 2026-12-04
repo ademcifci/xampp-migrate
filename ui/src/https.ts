@@ -3,7 +3,7 @@
 // src/local_https/, reached through the https_* commands in
 // src-tauri/src/https_commands.rs.
 import { plural, readableDate } from "./component-pages";
-import { invoke } from "./diagnostics";
+import { invoke, scriptError } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
@@ -134,7 +134,7 @@ function day(iso: string): string {
   return readableDate(iso); // shortcut: openssl-style dates ("Dec  1 2027") pass through unchanged, normalise if the backend ever sends them elsewhere.
 }
 
-export function initHttps(host: HttpsHost): Https {
+export function initHttps(_host: HttpsHost): Https {
   const app = $("https-app");
   let status: HttpsStatus | null = null;
   /** Names offered, in order, with whether each is ticked. */
@@ -172,8 +172,8 @@ export function initHttps(host: HttpsHost): Https {
     app.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
   }
 
-  function showError(message: string) {
-    $("https-error-text").textContent = message;
+  function showError(raw: string) {
+    $("https-error-text").textContent = scriptError(raw);
     $("https-error").hidden = false;
     $("https-error").focus();
   }
@@ -687,9 +687,6 @@ export function initHttps(host: HttpsHost): Https {
     Promise.resolve(f()).catch((e) => showError(String(e)));
   };
 
-  button("https-change-mode").addEventListener("click", () => {
-    if (!busy) host.changeMode();
-  });
   button("https-recheck").addEventListener("click", guard(load));
   button("https-add-name-go").addEventListener("click", guard(addName));
   field("https-add-name").addEventListener("keydown", (e) => {

@@ -72,6 +72,13 @@ async function event(event: string, operation: string, message = "", secrets: st
   try { await rawInvoke("diagnostic_event", { event, operation, message, secrets }); } catch { /* status shows logging failure */ }
 }
 
+/** A script error (a bug in this app, not a backend message) reads as a plain sentence; the detail goes to the session log. */
+export function scriptError(message: string): string {
+  if (!/(?:Type|Reference|Range|Syntax)Error: /.test(message)) return message;
+  void event("frontend_error", "ui", message);
+  return "Something went wrong in the app. The details are in the session log.";
+}
+
 export async function invoke<T>(command: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   const secrets = secretsIn(args);
   for (const input of document.querySelectorAll<HTMLInputElement>('input[type="password"]')) {
@@ -213,7 +220,7 @@ async function showAppVersion() {
 
 // The status bar mirrors the details panel, which holds the real elements.
 function initStatusBar() {
-  const text = (id: string) => document.getElementById(id)?.textContent ?? "";
+  const text = (id: string) => (document.getElementById(id)?.textContent ?? "").replace(/^Not detected$/, "not detected");
   const panel = document.getElementById("status-panel")!;
   const button = document.getElementById("status-bar-details")!;
   const sync = () => {

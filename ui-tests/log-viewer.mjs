@@ -96,7 +96,7 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   await page.screenshot({ path: ".local-work/log-viewer-ui.png", fullPage: true });
   check("per-server link captures Apache/PHP together", await page.evaluate(() => window.__mockState.scope.server === "apache") && await page.inputValue("#logs-source") === "server:apache");
   check("entry text is not interpreted as markup", (await page.textContent("#logs-entries")).includes("<img src=x") && await page.locator("#logs-app img").count() === 0);
-  check("UTC counts, explicit gaps and encoding assumptions render", (await page.textContent("#logs-counts")).includes("1 errors, 1 warnings") && (await page.textContent("#logs-sources")).includes("tail limit") && (await page.textContent("#logs-sources")).includes("Windows-1252") && (await page.textContent("#logs-coverage-summary")).includes("active process settings are not verified"));
+  check("UTC counts, explicit gaps and encoding assumptions render", (await page.textContent("#logs-counts")).includes("1 error, 1 warning") && (await page.textContent("#logs-sources")).includes("tail limit") && (await page.textContent("#logs-sources")).includes("Windows-1252") && (await page.textContent("#logs-coverage-summary")).includes("active process settings are not verified"));
   await page.click("#logs-timeline summary");
   await page.locator(".logs-timeline-scroll").focus();
   check("timeline has keyboard access and explicit empty-hour coverage", await page.locator(".logs-timeline-scroll").evaluate(el => el === document.activeElement) && (await page.textContent("#logs-hours")).includes("No verified coverage"));
@@ -157,7 +157,7 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   check("narrow view scrolls tables without overflowing the page", await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await page.setViewportSize({ width: 1100, height: 900 });
   check("requests never overlap", await page.evaluate(() => window.__mockState.maximum === 1));
-  await page.click("#logs-back"); await page.waitForSelector("#servers-app:not([hidden])");
+  await page.click('#app-sidebar [data-task-destination="servers"]'); await page.waitForSelector("#servers-app:not([hidden])");
   await page.locator(".servers-row").getByRole("button", { name: /^Stop \(/ }).click();
   await page.waitForSelector(".servers-error-logs:not([hidden])");
   await page.locator(".servers-error-logs").click(); await page.waitForSelector("#logs-app:not([hidden])");
@@ -168,7 +168,7 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   await withMockedTauri(race, logsMock, { opens: 0, polls: 0, queries: 0, revision: 1, closed: [], concurrent: 0, maximum: 0, holdOpen: true });
   await race.goto(url, { waitUntil: "networkidle" }); await race.click("#mode-servers"); await race.click("#servers-logs");
   await race.waitForFunction(() => !!window.__releaseLogOpen);
-  await race.click("#logs-back"); await race.click("#servers-logs");
+  await race.click('#app-sidebar [data-task-destination="servers"]'); await race.click("#servers-logs");
   await race.evaluate(() => { window.__mockState.holdOpen = false; window.__releaseLogOpen(); });
   await race.waitForSelector("#logs-entries tr");
   check("overall entry point excludes access until explicitly selected", await race.evaluate(() => window.__mockState.scope === "all"));
@@ -210,7 +210,7 @@ async function testExport(browser, url, withMockedTauri, check) {
   await page.evaluate(() => document.querySelector("#logs-export-text").click());
   await page.waitForTimeout(1100);
   check("export prevents duplicate requests and keeps follow paused", await page.evaluate(count => window.__mockState.exportRequests.length === count, before) && !await page.isChecked("#logs-follow"));
-  await page.click("#logs-back"); await page.click("#servers-logs");
+  await page.click('#app-sidebar [data-task-destination="servers"]'); await page.click("#servers-logs");
   await page.evaluate(() => { window.__mockState.holdExport = false; window.__releaseExport(); });
   await page.waitForFunction(() => window.__mockState.opens === 2);
   check("leaving during Save cannot write from the old session", await page.evaluate(() => window.__mockState.exports.length === 2 && window.__mockState.closed.includes("session-1")));
@@ -250,7 +250,7 @@ async function testFilteredCopy(browser, url, withMockedTauri, check) {
   await page.click("#logs-copy-filtered"); await page.waitForFunction(() => !!window.__releaseLogCopy);
   const before = await page.evaluate(() => window.__mockState.copyRequests.length);
   await page.evaluate(() => document.querySelector("#logs-copy-filtered").click());
-  await page.click("#logs-back"); await page.click("#servers-logs");
+  await page.click('#app-sidebar [data-task-destination="servers"]'); await page.click("#servers-logs");
   await page.evaluate(() => { window.__mockState.holdCopy = false; window.__releaseLogCopy(); });
   await page.waitForFunction(() => window.__mockState.opens === 2);
   check("duplicate clicks and results from a closed viewer cannot write the clipboard", await page.evaluate(count => window.__mockState.copyRequests.length === count && window.__copyWrites === 2, before));
@@ -307,7 +307,7 @@ async function testExternalApproval(browser, url, withMockedTauri, check) {
   check("replacement is rejected and never automatically reapproved", await page.locator("#logs-entries tr").count() === 0 && await page.evaluate(() => window.__mockState.approvalSuccesses === 1 && window.__mockState.approvalRequests.length === 2));
   await page.evaluate(() => { window.__mockState.holdApproval = true; });
   await page.locator(".logs-approve").click(); await page.waitForFunction(() => window.__mockState.dialogs.length === 4);
-  await page.click("#logs-back"); await page.click("#servers-logs");
+  await page.click('#app-sidebar [data-task-destination="servers"]'); await page.click("#servers-logs");
   await page.evaluate(() => { window.__mockState.holdApproval = false; window.__releaseApproval("Read file"); });
   await page.waitForFunction(() => window.__mockState.opens === 3);
   check("a confirmation from the old page cannot approve the replacement session", await page.evaluate(() => window.__mockState.approvalRequests.length === 2 && !window.__mockState.closed.includes("session-3")));

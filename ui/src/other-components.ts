@@ -1,7 +1,7 @@
 // Individual Tomcat, Mailpit, FileZilla and Mercury screens share the existing
 // checks, updates and disable/restore operations. Each screen has its own state.
 import { plural } from "./component-pages";
-import { invoke } from "./diagnostics";
+import { invoke, scriptError } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
@@ -338,8 +338,8 @@ export function initOtherComponents(component: ExtraComponentId, host: OtherComp
     $("other-error").hidden = true;
   }
 
-  function showError(message: string) {
-    $("other-error-text").textContent = message;
+  function showError(raw: string) {
+    $("other-error-text").textContent = scriptError(raw);
     $("other-error").hidden = false;
     $("other-error").focus();
   }

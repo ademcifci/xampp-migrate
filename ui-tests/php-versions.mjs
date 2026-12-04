@@ -22,6 +22,7 @@ export async function testPhpVersions(browser, baseUrl, withMockedTauri, check) 
   }, { kept: ["8.3.36", "8.1.34", "8.4.27"], blocked: false, forceRollback: false, allowEol: false });
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.click("#mode-servers");
+  await page.locator('summary[aria-label="More actions (Apache)"]').click();
   await page.getByRole("button", { name: "PHP versions (Apache)" }).waitFor();
   check("Servers shows the kept PHP count", (await page.getByRole("button", { name: "PHP versions (Apache)" }).textContent()).includes("3 kept"));
   await page.getByRole("button", { name: "PHP versions (Apache)" }).click();

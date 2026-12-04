@@ -1,4 +1,4 @@
-import { invoke } from "./diagnostics";
+import { invoke, scriptError } from "./diagnostics";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { ComponentPages, readableDate } from "./component-pages";
 
@@ -229,7 +229,8 @@ export function initPhpMyAdminUpdate(options: { changeMode(): void }) {
     }
     return true;
   }
-  function error(message: string) {
+  function error(raw: string) {
+    const message = scriptError(raw);
     $("phpmyadmin-error").textContent = message;
     $("phpmyadmin-error").hidden = false;
     reveal($("phpmyadmin-error"));

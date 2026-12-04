@@ -3,7 +3,7 @@
 // in src/local_sites/, reached through the sites_* commands in
 // src-tauri/src/sites_commands.rs.
 import { plural } from "./component-pages";
-import { invoke } from "./diagnostics";
+import { invoke, scriptError } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
 import { openHttpUrl } from "./safe-open";
@@ -100,7 +100,7 @@ export function suggestDomain(folder: string): string {
   return label ? `${label}.test` : "";
 }
 
-export function initSites(host: SitesHost): Sites {
+export function initSites(_host: SitesHost): Sites {
   const app = $("sites-app");
   let status: SitesStatus | null = null;
   let checked: SiteCheck | null = null;
@@ -134,8 +134,8 @@ export function initSites(host: SitesHost): Sites {
     app.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
   }
 
-  function showError(message: string) {
-    $("sites-error-text").textContent = message;
+  function showError(raw: string) {
+    $("sites-error-text").textContent = scriptError(raw);
     $("sites-error").hidden = false;
     $("sites-error").focus();
   }
@@ -663,9 +663,6 @@ export function initSites(host: SitesHost): Sites {
     Promise.resolve(f()).catch((e) => showError(String(e)));
   };
 
-  button("sites-change-mode").addEventListener("click", () => {
-    if (!busy) host.changeMode();
-  });
   button("sites-recheck").addEventListener("click", guard(load));
   const closeForm = guard(async () => {
     if (busy) return;

@@ -31,19 +31,22 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
       const label = action[0].toUpperCase() + action.slice(1);
       const b = name(label, el("button", "secondary", label)); b.type = "button"; b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; actions.append(b);
     }
-    const logs = name("Logs", el("button", "ghost servers-logs", "Logs")); logs.type = "button"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
+    const logs = name("Logs", el("button", "secondary servers-logs", "Logs")); logs.type = "button"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
+    const more = el("details", "row-more"), moreSummary = el("summary", "button-like", "More"), moreList = el("div", "row-actions");
+    moreSummary.setAttribute("aria-label", `More actions (${row.name})`); more.append(moreSummary, moreList);
     if (["apache", "mariadb", "tomcat", "mailpit", "mercury", "filezilla"].includes(row.id)) {
-      const text = row.id === "filezilla" ? "FileZilla guide" : row.id === "mercury" ? "Other components" : row.id === "apache" ? "Update PHP" : "Update";
+      const text = row.id === "filezilla" ? "FileZilla guide" : row.id === "mercury" ? "Other components" : row.id === "apache" ? "Update PHP" : `Update ${row.name}`;
       const update = name(text, el("button", "secondary servers-update", text)); update.type = "button";
-      update.addEventListener("click", () => host.openUpdate(row.id)); actions.append(update);
+      update.addEventListener("click", () => host.openUpdate(row.id)); moreList.append(update);
     }
     if (row.id === "apache") {
       const settings = name("PHP settings", el("button", "secondary servers-update", "PHP settings"));
-      settings.type = "button"; settings.addEventListener("click", () => host.openPhpSettings()); actions.append(settings);
+      settings.type = "button"; settings.addEventListener("click", () => host.openPhpSettings()); moreList.append(settings);
       const versions = name("PHP versions", el("button", "secondary servers-update", "PHP versions"));
       versions.dataset.phpVersions = "true";
-      versions.type = "button"; versions.addEventListener("click", () => host.openPhpVersions()); actions.append(versions);
+      versions.type = "button"; versions.addEventListener("click", () => host.openPhpVersions()); moreList.append(versions);
     }
+    if (moreList.children.length) actions.append(more);
     const act = el("td"); act.append(actions); main.append(act);
     const detail = el("tr", "servers-detail"), cell = el("td"), reason = el("p", "muted"), error = el("pre", "servers-error");
     cell.colSpan = 6; error.setAttribute("role", "alert");

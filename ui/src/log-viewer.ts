@@ -19,12 +19,14 @@ const select = (id: string) => $(id) as HTMLSelectElement;
 const names: Record<string, string> = { "apache-error": "Apache errors", "apache-access": "Apache access (opt-in)", "php-error": "PHP errors", "mariadb-error": "MariaDB", "tomcat-catalina": "Tomcat Catalina", "tomcat-localhost": "Tomcat localhost", mailpit: "Mailpit", mercury: "Mercury", filezilla: "FileZilla", toolbox: "Toolbox sessions" };
 const servers: Record<string, string> = { apache: "Apache and PHP", mariadb: "MariaDB", tomcat: "Tomcat", mailpit: "Mailpit", mercury: "Mercury", filezilla: "FileZilla" };
 const label = (value: string) => value.replace(/_/g, " ");
-const time = (entry: Entry) => entry.utc ? `${entry.utc} (UTC)` : entry.time_text ? `${entry.time_text} (unresolved local time)` : "Unknown time";
+const when = (utc: string) => { const d = new Date(utc); return isNaN(+d) ? `${utc} (UTC)` : `${d.toLocaleString()} (UTC ${d.toISOString().slice(11, 16)})`; };
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const time = (entry: Entry) => entry.utc ? when(entry.utc) : entry.time_text ? `${entry.time_text} (unresolved local time)` : "Unknown time";
 // Colour is never the only cue: the badge carries the level's name and an icon.
 const levelBadge = (severity: string) => { const badge = document.createElement("span"); badge.className = `badge ${({ error: "is-danger", warning: "is-warning", notice: "is-info", info: "is-info" } as Record<string, string>)[severity] ?? ""}`; badge.textContent = label(severity); return badge; };
 function cell(row: HTMLTableRowElement, text: string) { const td = document.createElement("td"); td.textContent = text; row.append(td); return td; }
 
-export function initLogViewer(host: { back(): void }) {
+export function initLogViewer(_host: { back(): void }) {
   let active = false, busy = false, generation = 0, revision = 0, offset = 0, needsPoll = false;
   let session: string | null = null, queued: Task | null = null;
   let capturedScope = "";
@@ -47,7 +49,7 @@ export function initLogViewer(host: { back(): void }) {
     displayed = null; waiting = null; selected.clear(); $("logs-empty").hidden = true; $("logs-table-wrap").hidden = false;
     for (const id of ["logs-entries", "logs-hours", "logs-sources", "logs-counts", "logs-page-status", "logs-coverage-summary", "logs-timeline-note"]) $(id).replaceChildren();
     for (const id of ["logs-copy-page", "logs-copy-selected", "logs-copy-filtered", "logs-export-text", "logs-export-json", "logs-prev", "logs-next", "logs-latest"]) button(id).disabled = true;
-    button("logs-latest").textContent = "Latest entries shown";
+    button("logs-latest").hidden = true;
   }
   function enqueue(task: Task) {
     const priority = { poll: 0, query: 1, approve: 2, copy: 3, export: 3, open: 4 };
@@ -92,7 +94,7 @@ export function initLogViewer(host: { back(): void }) {
         exportGeneration = generation;
         const entries = await invoke<number | null>("logs_export", { session: request.session, query: request.query, format: request.format });
         if (!current() || session !== request.session) return;
-        $("logs-status").textContent = entries === null ? "Export canceled. No file was written." : `${entries} matching retained entries exported with filters and coverage. Follow paused.`;
+        $("logs-status").textContent = entries === null ? "Export canceled. No file was written." : `${entries} matching retained entries exported with filters and coverage. Not watching for new entries.`;
         return;
       }
       if (task === "copy") {
@@ -102,7 +104,7 @@ export function initLogViewer(host: { back(): void }) {
         if (!current() || document.hidden || session !== request.session) return;
         try { await navigator.clipboard.writeText(copied.text); }
         catch { if (current()) $("logs-status").textContent = "Could not write to the clipboard. Try Copy filtered again."; return; }
-        if (current()) $("logs-status").textContent = `${copied.entries} matching retained entries copied with filters and coverage. Follow paused.`;
+        if (current()) $("logs-status").textContent = `${copied.entries} matching retained entries copied with filters and coverage. Not watching for new entries.`;
         return;
       }
       if (task === "approve") {
@@ -147,12 +149,12 @@ export function initLogViewer(host: { back(): void }) {
         const reading = selected.size > 0 || $("logs-sources").contains(document.activeElement) || !!(selection?.toString() && selection.anchorNode?.parentElement?.closest("#logs-table-wrap"));
         if (changes || reading || page.entries.length !== displayed.entries.length) {
           waiting = page;
-          button("logs-latest").disabled = false;
+          button("logs-latest").disabled = false; button("logs-latest").hidden = false;
           button("logs-latest").textContent = changes ? `${changes}${changes === page.entries.length && page.next_offset !== null ? "+" : ""} new or updated entries — Show latest` : "Updated view available — Show latest";
         } else { render(page, false); }
       } else { render(page, true); }
       if (task === "approve") $("logs-coverage").querySelector("summary")?.focus({ preventScroll: true });
-      const status = task === "approve" ? "File approved for this session. Read limits may defer its entries." : catchingUp ? "Catching up within the read limit. History may have gaps." : field("logs-follow").checked ? "Following. New entries wait until you choose Show latest." : "Follow paused.";
+      const status = task === "approve" ? "File approved for this session. Read limits may defer its entries." : catchingUp ? "Catching up within the read limit. History may have gaps." : field("logs-follow").checked ? "Following. New entries wait until you choose Show latest." : "Not watching for new entries.";
       if ($("logs-status").textContent !== status) $("logs-status").textContent = status;
     } catch (error) {
       if (!current()) return;
@@ -209,10 +211,10 @@ export function initLogViewer(host: { back(): void }) {
   }
   function render(page: Page, rows: boolean) {
     displayed = page; waiting = null;
-    button("logs-latest").disabled = true; button("logs-latest").textContent = "Latest entries shown";
+    button("logs-latest").disabled = true; button("logs-latest").hidden = true;
     const counts = page.counts;
     $("logs-counts").replaceChildren();
-    for (const [title, text] of [["Last 24 hours", `${counts.errors_24h} errors, ${counts.warnings_24h} warnings`], ["Last 7 days", `${counts.errors_7d} errors, ${counts.warnings_7d} warnings`], ["Unknown or unresolved times", String(counts.unknown_times)]]) {
+    for (const [title, text] of [["Last 24 hours", `${count(counts.errors_24h, "error")}, ${count(counts.warnings_24h, "warning")}`], ["Last 7 days", `${count(counts.errors_7d, "error")}, ${count(counts.warnings_7d, "warning")}`], ["Unknown or unresolved times", String(counts.unknown_times)]]) {
       const metric = document.createElement("div"), heading = document.createElement("span"), value = document.createElement("strong");
       heading.textContent = title; value.textContent = text; metric.append(heading, value); $("logs-counts").append(metric);
     }
@@ -227,7 +229,7 @@ export function initLogViewer(host: { back(): void }) {
         const row = document.createElement("tr"); row.dataset.entryId = entry.id; row.dataset.severity = entry.severity;
         const box = document.createElement("input"); box.type = "checkbox"; box.setAttribute("aria-label", `Select ${names[entry.source] || entry.source}, ${time(entry)}`);
         box.addEventListener("change", () => { if (box.checked) selected.add(entry.id); else selected.delete(entry.id); button("logs-copy-selected").disabled = selected.size === 0; });
-        cell(row, "").append(box); cell(row, time(entry)); cell(row, entry.aliases.map(alias => names[alias] || alias).join(" / ")); cell(row, "").append(levelBadge(entry.severity));
+        cell(row, "").append(box); if (entry.utc) { const t = document.createElement("time"); t.dateTime = entry.utc; t.textContent = time(entry); cell(row, "").append(t); } else cell(row, time(entry)); cell(row, entry.aliases.map(alias => names[alias] || alias).join(" / ")); cell(row, "").append(levelBadge(entry.severity));
         const message = document.createElement("pre"); message.textContent = entry.message; cell(row, "").append(message); $("logs-entries").append(row);
       }
       $("logs-table-wrap").scrollTop = scroll;
@@ -278,7 +280,6 @@ export function initLogViewer(host: { back(): void }) {
     ($("logs-coverage") as HTMLDetailsElement).open = true;
     $("logs-coverage").querySelector("summary")?.focus();
   });
-  button("logs-back").addEventListener("click", () => host.back());
   button("logs-latest").addEventListener("click", () => { if (waiting) { offset = 0; previous = []; render(waiting, true); $("logs-table-wrap").scrollTop = 0; $("logs-table-wrap").focus({ preventScroll: true }); } });
   button("logs-copy-page").addEventListener("click", () => void copy(false));
   button("logs-copy-selected").addEventListener("click", () => void copy(true));
@@ -295,7 +296,7 @@ export function initLogViewer(host: { back(): void }) {
   button("logs-export-json").addEventListener("click", () => output("json"));
   button("logs-next").addEventListener("click", () => { if (displayed?.next_offset !== null && displayed) { previous.push(displayed.filters.offset); offset = displayed.next_offset; field("logs-follow").checked = false; generation++; enqueue("query"); } });
   button("logs-prev").addEventListener("click", () => { const last = previous.pop(); if (last !== undefined) { offset = last; field("logs-follow").checked = false; generation++; enqueue("query"); } });
-  field("logs-follow").addEventListener("change", () => { if (field("logs-follow").checked) { offset = 0; previous = []; generation++; enqueue("query"); } else { if (queued === "poll") queued = null; $("logs-status").textContent = "Follow paused."; } });
+  field("logs-follow").addEventListener("change", () => { if (field("logs-follow").checked) { offset = 0; previous = []; generation++; enqueue("query"); } else { if (queued === "poll") queued = null; $("logs-status").textContent = "Not watching for new entries."; } });
   document.addEventListener("visibilitychange", () => { if (document.hidden) { if (queued === "poll") queued = null; } else if (active) { if (!session) enqueue("open"); else if (field("logs-follow").checked) enqueue("poll"); } });
   window.setInterval(() => { if (active && !document.hidden && !busy && !queued && session && field("logs-follow").checked) enqueue("poll"); }, 1000);
   return {

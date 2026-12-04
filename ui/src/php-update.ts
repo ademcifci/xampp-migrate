@@ -2,7 +2,7 @@
 // version, prepare, ready to switch, switching, finished. Thin on purpose:
 // the work is in src/php_update/, reached through the php_* commands in
 // src-tauri/src/php_update_commands.rs.
-import { invoke } from "./diagnostics";
+import { invoke, scriptError } from "./diagnostics";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { buildStepper, markStepper, plural, readableDate } from "./component-pages";
 import { endOperation, reportAppError, tryBeginOperation } from "./operation-lock";
@@ -274,8 +274,8 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
   }
 
   /** Error summary at the top of the page; focus moves to it. */
-  function showError(message: string) {
-    $("php-error-text").textContent = message;
+  function showError(raw: string) {
+    $("php-error-text").textContent = scriptError(raw);
     $("php-error").hidden = false;
     $("php-error").focus();
   }

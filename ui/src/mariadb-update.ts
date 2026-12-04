@@ -1,5 +1,5 @@
 import { ask } from "@tauri-apps/plugin-dialog";
-import { invoke } from "./diagnostics";
+import { invoke, scriptError } from "./diagnostics";
 import { endOperation, tryBeginOperation } from "./operation-lock";
 import { ComponentPages, readableDate } from "./component-pages";
 import { describeResolve, renderFailedExports, type FailedExportsView, type RepairTarget, type ResolveReport } from "./failed-exports";
@@ -256,8 +256,8 @@ export function initMariaDbUpdate(options: {
       return li;
     }));
   }
-  function showError(message: string) {
-    $("mariadb-error").textContent = message;
+  function showError(raw: string) {
+    $("mariadb-error").textContent = scriptError(raw);
     $("mariadb-error").hidden = false;
     reveal($("mariadb-error"));
   }

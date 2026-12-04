@@ -1412,7 +1412,7 @@ async function testAutopilotClickThrough(browser) {
   await page.click("#ap-open-wizard");
   await page.waitForTimeout(300);
   check("hand-off opens Advanced mode", await page.isVisible("#advanced-app"));
-  check("hand-off lands on the cutover wizard", (await page.textContent("#step-title")) === "Cutover wizard");
+  check("hand-off lands on the cutover wizard", (await page.textContent("#step-title")) === "Upgrade");
 
   await page.close();
 }
@@ -2238,7 +2238,7 @@ async function testUpgradeFailures(browser) {
   check("late failure doesn't offer to try again", await page.isHidden("#ap-cutover-back"));
   await page.click("#ap-cutover-wizard");
   await page.waitForTimeout(300);
-  check("rollback opens the cutover wizard", (await page.textContent("#step-title")) === "Cutover wizard");
+  check("rollback opens the cutover wizard", (await page.textContent("#step-title")) === "Upgrade");
   await page.close();
 }
 
@@ -2303,8 +2303,8 @@ async function testAdvancedLayoutAndResults(browser) {
   // otherwise make an unscoped getByLabel ambiguous.
   const nameOf = (label) =>
     page.locator("#advanced-app").getByLabel(label, { exact: true }).getAttribute("id");
-  check("Work root is labelled on its own", (await nameOf("Work root")) === "work-root");
-  check("Rollback path is labelled on its own", (await nameOf("Rollback path")) === "rollback-root");
+  check("Work folder is labelled on its own", (await nameOf("Work folder")) === "work-root");
+  check("Rollback folder is labelled on its own", (await nameOf("Rollback folder")) === "rollback-root");
   check("fields have hints", (await page.getAttribute("#work-root", "aria-describedby")) === "work-root-hint");
   check("no placeholder as instructions", (await page.getAttribute("#db-password", "placeholder")) === null);
 
@@ -3421,6 +3421,7 @@ async function testPhpSettings(browser) {
   }, { journal: null, outcome: "verified" });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-servers"); await page.waitForSelector(".servers-row");
+  await page.locator('summary[aria-label="More actions (Apache)"]').click();
   await page.getByRole("button", { name: "PHP settings (Apache)" }).click();
   await page.waitForSelector("#ps-memory_limit");
   check("Servers opens PHP settings", await page.isVisible("#php-settings-app"));
@@ -4396,7 +4397,7 @@ async function testComponentChooserAndPhpMyAdmin(browser) {
   check("failed check moves focus to its error", (await focusedId(page)) === "phpmyadmin-error");
   await openComponentTask(page, "#phpmyadmin-change-mode"); await page.click("#phpmyadmin-change-mode");
   check("phpMyAdmin returns to component chooser", await page.isVisible("#parts-app"));
-  await page.click("#parts-back");
+  await page.click('#app-sidebar [data-task-destination="choose"]');
   check("component Back returns to first chooser", await page.isVisible("#mode-app"));
   await page.close();
 }
@@ -5524,8 +5525,8 @@ async function testHttps(browser) {
   await page.click("#https-done-back");
   await page.waitForTimeout(300);
   check("overview no longer shows a setup", await page.isHidden("#https-current"));
-  await page.click("#https-change-mode");
-  check("Change mode returns to the chooser", await page.isVisible("#mode-app"));
+  await page.click('#app-sidebar [data-task-destination="choose"]');
+  check("Sidebar Home returns to the chooser", await page.isVisible("#mode-app"));
   await page.close();
 }
 
@@ -5752,7 +5753,7 @@ async function testCurrentStackFooter(browser) {
   check("status bar mirrors folder, versions and app version", (await page.textContent("#status-bar-info")).includes("D:\\xampp") && (await page.textContent("#status-bar-info")).includes("PHP 8.2.35 · MariaDB 10.11.19 · phpMyAdmin 5.2.3 · v2.0.0"));
   check("panel is beside app identity and shows actual component versions", (await page.textContent("#app-version-status")).includes("v2.0.0") && (await page.textContent("#current-stack-xampp")) === "8.2.0" && (await page.textContent("#current-stack-mariadb")) === "10.11.19" && (await page.textContent("#current-stack-phpmyadmin")) === "5.2.3");
   check("panel identifies the selected folder and distinguishes file versions from running services", (await page.textContent("#current-stack-root")) === "D:\\xampp" && (await page.textContent("#current-stack-note")).includes("running services may differ"));
-  for (const [open, back] of [["mode-sites", "sites-change-mode"], ["mode-https", "https-change-mode"], ["mode-settings", "app-sidebar-home"], ["mode-parts", "parts-back"]]) {
+  for (const [open, back] of [["mode-sites", "app-sidebar-home"], ["mode-https", "app-sidebar-home"], ["mode-settings", "app-sidebar-home"], ["mode-parts", "app-sidebar-home"]]) {
     await closeDetails(page);
     await page.click(`#${open}`);
     await openDetails(page);
@@ -6032,6 +6033,56 @@ async function testWorkRootLockFooter(browser) {
   await page.close();
 }
 
+async function testReflowAndHomeNotices(browser) {
+  console.log("Reflow menu, first-run callout, services notice");
+  const handler = (cmd, args, state) => {
+    if (cmd === "get_settings") return { work_root: "D:/w", xampp_root: state.noRoot ? null : "D:/xampp", staged_version: "8.2.12", rollback_root: "", backup_databases: [], backup_exclude_databases: [], service_backup_names: [] };
+    if (cmd === "servers_snapshot") return { root: "D:/xampp", elevated: true, rows: [
+      { id: "apache", name: "Apache", version: "2.4", status: "Running", how: state.manual ? "manual" : "service", pids: [], ports: [], can_start: false, can_stop: true, can_restart: true, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null },
+      { id: "mariadb", name: "MariaDB", version: "10.4", status: "Running", how: "service", pids: [], ports: [], can_start: false, can_stop: true, can_restart: true, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null }] };
+    return null;
+  };
+  const noScroll = (page) => page.evaluate(() => { const c = document.getElementById("app-scroll"); return document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth && c.scrollWidth <= c.clientWidth; });
+  let page = await browser.newPage({ viewport: { width: 400, height: 800 } });
+  await withMockedTauri(page, handler);
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  check("at 400px the menu is collapsed and its button says so", (await page.getAttribute("#menu-toggle", "aria-expanded")) === "false" && await page.isHidden("#sidebar-menu"));
+  await page.click("#menu-toggle");
+  check("Menu opens the destinations and the theme selector", (await page.getAttribute("#menu-toggle", "aria-expanded")) === "true" && await page.isVisible('#app-sidebar [data-task-destination="servers"]') && await page.isVisible("#theme-select"));
+  await page.keyboard.press("Escape");
+  check("Escape closes the menu and returns focus to the Menu button", (await page.getAttribute("#menu-toggle", "aria-expanded")) === "false" && (await page.evaluate(() => document.activeElement.id)) === "menu-toggle");
+  await page.click("#menu-toggle"); await page.click('#app-sidebar [data-task-destination="servers"]');
+  check("choosing a destination closes the menu", (await page.getAttribute("#menu-toggle", "aria-expanded")) === "false" && await page.isVisible("#servers-app"));
+  await page.close();
+  for (const width of [320, 400]) {
+    page = await browser.newPage({ viewport: { width, height: 800 } });
+    await withMockedTauri(page, handler);
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    for (const [name, open] of [["Home", null], ["Servers", "servers"], ["Settings", "settings"], ["Automatic upgrade", "auto"], ["Logs", "logs"]]) {
+      if (open) { await page.click("#menu-toggle"); await page.click(`#app-sidebar [data-task-destination="${open}"]`); await page.waitForTimeout(300); }
+      check(`no horizontal scrolling on ${name} at ${width}px`, await noScroll(page));
+    }
+    await page.close();
+  }
+  page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  await withMockedTauri(page, handler);
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  check("with a folder saved: no first-run callout, and no services notice when both are services", await page.isHidden("#first-run-note") && await page.isHidden("#services-notice"));
+  check("above 700px the Menu button is not shown", await page.isHidden("#menu-toggle"));
+  await page.close();
+  page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  await withMockedTauri(page, handler, { manual: true });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  await page.locator("#services-notice").waitFor({ state: "visible" });
+  check("the services notice shows when Apache isn't a service", (await page.textContent("#services-notice")).includes("MariaDB (MySQL)"));
+  await page.close();
+  page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  await withMockedTauri(page, handler, { noRoot: true });
+  await page.goto(BASE_URL, { waitUntil: "networkidle" });
+  check("with no folder: the callout is shown and the services notice is not", await page.isVisible("#first-run-note") && await page.isHidden("#services-notice"));
+  await page.close();
+}
+
 async function testAppShell(browser) {
   console.log("App shell: sidebar, theme, status bar, scrolling");
   const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
@@ -6044,6 +6095,8 @@ async function testAppShell(browser) {
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   const current =() => page.evaluate(() => [...document.querySelectorAll('#app-sidebar [aria-current="page"]')].map(b => b.dataset.taskDestination).join());
   check("sidebar marks Home on launch", (await current()) === "choose");
+  await page.locator("#first-run-note").waitFor({ state: "visible" });
+  check("first run: no XAMPP folder shows the Choose your XAMPP folder callout on Home", await page.isVisible("#first-run-note"));
   await page.locator("#mode-parts").locator("xpath=ancestor::li").click({ position: { x: 8, y: 8 } });
   check("a click anywhere on a Home card opens its screen", await page.isVisible("#parts-app"));
   await page.click('#app-sidebar [data-task-destination="choose"]');
@@ -6063,7 +6116,7 @@ async function testAppShell(browser) {
   check("a new screen opens at the top, not at the last screen's scroll position", await page.evaluate(() => document.getElementById("app-scroll").scrollTop === 0));
   await page.click('#app-sidebar [data-task-destination="choose"]');
   await page.click("#mode-advanced");
-  check("Advanced mode keeps Home marked", (await current()) === "choose");
+  check("Advanced mode marks Upgrade XAMPP", (await current()) === "auto");
   check("the skip link targets the visible screen's main", (await page.getAttribute("#skip-link", "href")) === "#guide-main");
   check("the window does not scroll; the main column does", await page.evaluate(() => {
     const doc = document.scrollingElement;
@@ -6072,6 +6125,9 @@ async function testAppShell(browser) {
   }));
   check("there is no horizontal page scroll at 900px", await page.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth));
 
+  await page.click('#app-sidebar [data-task-destination="auto"]');
+  check("sidebar Upgrade XAMPP opens the Automatic upgrade and marks it", await page.isVisible("#auto-app") && (await current()) === "auto");
+  await page.click('#app-sidebar [data-task-destination="choose"]');
   await page.selectOption("#theme-select", "dark");
   check("choosing Dark applies data-theme", (await page.getAttribute("html", "data-theme")) === "dark");
   await page.reload({ waitUntil: "networkidle" });
@@ -6237,6 +6293,7 @@ async function main() {
       await testWorkRootLockFooter(browser);
       await testUpdateCheck(browser);
       await testAppShell(browser);
+      await testReflowAndHomeNotices(browser);
       await testVersionPicker(browser);
       await testWizardConfirmDialog(browser);
       await testCompleteStepWarnsThatRollbackCloses(browser);

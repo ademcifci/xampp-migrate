@@ -181,12 +181,12 @@ const GUIDE_STEPS: GuideStepDef[] = [
   },
   {
     id: "readiness",
-    title: "Cutover readiness",
+    title: "Upgrade readiness",
     description: "A last read-only check before the maintenance window.",
   },
   {
     id: "cutover-wizard",
-    title: "Cutover wizard",
+    title: "Upgrade",
     description:
       "Run the cutover one step at a time. Steps that change production are dry runs until you authorize them.",
   },
@@ -1694,12 +1694,14 @@ function showMode(mode: Mode, moveFocus = true) {
     const destination = button.dataset.taskDestination;
     const selected = destination === mode
       || destination === "parts" && ["tomcat", "mailpit", "filezilla", "mercury", "php", "mariadb", "phpmyadmin"].includes(mode)
-      || destination === "choose" && ["auto", "advanced", "recovery", "wizardSteps"].includes(mode);
+      || destination === "auto" && ["advanced"].includes(mode)
+      || destination === "choose" && ["recovery", "wizardSteps"].includes(mode);
     if (selected) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
   });
   $("skip-link").setAttribute("href", `#${MODE_ROOTS[mode].main}`);
   if (mode === "choose") {
     void refreshOtherComponentsCard();
+    void refreshHomeNotices();
     document.title = `What do you want to do? — ${APP_TITLE}`;
     if (moveFocus) ($("mode-title") as HTMLHeadingElement).focus();
   } else if (mode === "parts") {
@@ -1786,6 +1788,7 @@ const mariaDbUpdate = initMariaDbUpdate({
 let partsGeneration = 0;
 function openParts() {
   showMode("parts");
+  $("parts-error-note").hidden = true;
   const current = ++partsGeneration;
   $("parts-status").textContent = "Reading installed versions…";
   for (const part of ["php", "mariadb", "phpmyadmin"]) $(`parts-${part}-version`).textContent = "Installed version not checked.";
@@ -1796,7 +1799,9 @@ function openParts() {
     }
     $("parts-status").textContent = "Choose a component to check.";
   }).catch(() => {
-    if (current === partsGeneration) $("parts-status").textContent = "Could not read installed versions. Check your XAMPP folder in settings, then choose a component.";
+    if (current !== partsGeneration) return;
+    $("parts-status").textContent = "";
+    $("parts-error-note").hidden = false;
   });
 }
 
@@ -1858,14 +1863,53 @@ async function showPhpSecurityNote() {
   }
 }
 
+/** Home: ask for the XAMPP folder on first run; warn about servers that aren't Windows services. */
+async function refreshHomeNotices() {
+  let root = "";
+  try { root = (await invoke<AppSettings | null>("get_settings"))?.xampp_root?.trim() ?? ""; } catch { /* keep the prompt */ }
+  $("first-run-note").hidden = !!root;
+  let notService = false;
+  if (root) {
+    try { notService = ((await invoke<{ rows: { id: string; how: string }[] } | null>("servers_snapshot"))?.rows ?? []).some(r => (r.id === "apache" || r.id === "mariadb") && !/^(?:windows )?service/i.test(r.how)); } catch { /* quiet: only a hint */ }
+  }
+  $("services-notice").hidden = !notService;
+}
+
+/** First-run Detect and Browse fill the XAMPP folder and save it, like Settings does. */
+async function chooseXamppRoot(pick: () => Promise<string | null | undefined>) {
+  if (operationInProgress()) { reportAppError("Wait for the current operation to finish or cancel it before changing the XAMPP folder."); return; }
+  try {
+    const root = await pick();
+    if (!root) return;
+    const field = input("xampp-root");
+    field.value = root;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    updateXamppRootWarning();
+    await saveSettings();
+    await refreshHomeNotices();
+  } catch (e) {
+    reportAppError(`Could not set the XAMPP folder: ${statusSummary(String(e))}`);
+  }
+}
+
 function initModes() {
+  $("first-run-detect").addEventListener("click", () => void chooseXamppRoot(async () => (await invoke<{ root: string } | null>("detect_install", { dbPassword: dbPassword() }))?.root));
+  $("first-run-browse").addEventListener("click", () => void chooseXamppRoot(() => invoke<string | null>("pick_folder")));
+  $("parts-open-settings").addEventListener("click", () => $("mode-settings").click());
+  window.addEventListener("toolbox:stack-refresh", () => { if (currentMode === "choose") void refreshHomeNotices(); });
   for (const id of ["servers", "logs", "parts", "tomcat", "mailpit", "filezilla", "mercury", "php", "mariadb", "phpmyadmin"]) {
     const app = $(`${id}-app`);
     app.querySelectorAll("main > .servers-link").forEach(link => { (link as HTMLElement).hidden = true; });
   }
   // The global sidebar reuses the home screen's own buttons, so each screen opens exactly as before.
+  // Narrow windows: the sidebar is a top bar whose Menu button shows the destinations and the theme choice.
+  const sidebar = $("app-sidebar"), menuToggle = $("menu-toggle");
+  const setMenu = (open: boolean) => { sidebar.classList.toggle("menu-open", open); menuToggle.setAttribute("aria-expanded", String(open)); };
+  menuToggle.addEventListener("click", () => setMenu(menuToggle.getAttribute("aria-expanded") !== "true"));
+  sidebar.addEventListener("keydown", (e) => { if (e.key === "Escape" && menuToggle.getAttribute("aria-expanded") === "true") { setMenu(false); menuToggle.focus(); } });
   const sidebarButtons = document.querySelectorAll<HTMLButtonElement>("#app-sidebar [data-task-destination]");
   sidebarButtons.forEach(button => button.addEventListener("click", () => {
+    setMenu(false);
     if (operationInProgress()) { reportAppError("Wait for the current operation to finish or cancel it before changing tasks."); return; }
     const destination = button.dataset.taskDestination!;
     if (destination === "choose") showMode("choose"); else $(`mode-${destination}`).click();
@@ -1906,7 +1950,6 @@ function initModes() {
   }));
   window.addEventListener("toolbox:operation-ended", () => { void refreshOtherComponentsCard(); });
   window.addEventListener("toolbox:stack-refresh", () => { void refreshOtherComponentsCard(); });
-  $("parts-back").addEventListener("click", () => showMode("choose"));
   $("mode-mariadb").addEventListener("click", () => {
     showMode("mariadb");
     void mariaDbUpdate.enter();

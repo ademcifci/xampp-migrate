@@ -11,9 +11,14 @@
     <a class="skip-link" id="skip-link" href="#mode-main">Skip to main content</a>
 
     <nav id="app-sidebar" class="sidebar" aria-label="Toolbox tasks">
-      <p class="sidebar-brand">XAMPP Toolbox</p>
+      <div class="sidebar-top">
+        <p class="sidebar-brand">XAMPP Toolbox</p>
+        <button type="button" id="menu-toggle" class="secondary menu-toggle" aria-expanded="false" aria-controls="sidebar-menu">Menu</button>
+      </div>
+      <div id="sidebar-menu" class="sidebar-menu">
       <ul class="sidebar-list">
         <li><button type="button" data-task-destination="choose"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</button></li>
+        <li><button type="button" data-task-destination="auto"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/></svg>Upgrade XAMPP</button></li>
         <li><button type="button" data-task-destination="servers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></svg>Servers</button></li>
         <li><button type="button" data-task-destination="logs"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>Logs</button></li>
         <li><button type="button" data-task-destination="parts"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.29 7 8.71 5 8.71-5"/><path d="m7.5 4.27 9 5.15"/></svg>Components</button></li>
@@ -28,6 +33,7 @@
           <option value="light">Light</option>
           <option value="dark">Dark</option>
         </select>
+      </div>
       </div>
     </nav>
 
@@ -50,13 +56,21 @@
       </header>
       <main id="mode-main" class="mode-main">
         <h2 id="mode-title" class="page-title" tabindex="-1">What do you want to do?</h2>
-        <div class="callout warning-notice portable-xampp-note" role="note">
-          <p><strong>Apache and MySQL must be installed as Windows services.</strong></p>
+        <div id="first-run-note" class="callout warning-notice" role="note" hidden>
+          <p><strong>Choose your XAMPP folder</strong></p>
+          <p>The app needs to know where XAMPP is installed before it can do anything else.</p>
+          <div class="action-row">
+            <button type="button" id="first-run-detect" class="secondary">Detect</button>
+            <button type="button" id="first-run-browse" class="secondary">Browse…</button>
+          </div>
+        </div>
+        <div id="services-notice" class="callout warning-notice portable-xampp-note" role="note" hidden>
+          <p><strong>Apache and MariaDB (MySQL) must be installed as Windows services.</strong></p>
           <details>
             <summary>Why?</summary>
             <p>
               The XAMPP installer doesn’t do this by itself: open the XAMPP Control Panel as administrator
-              and tick the box in the Service column next to Apache and MySQL. Portable XAMPP (on a USB
+              and tick the box in the Service column next to Apache and MySQL (MariaDB). Portable XAMPP (on a USB
               stick, or unpacked from the .zip or .7z) isn’t supported.
             </p>
           </details>
@@ -69,7 +83,8 @@
               new version, and tests it with your data. Your current XAMPP isn't changed during any
               of this.
             </p>
-            <button type="button" id="mode-auto" class="primary-action">Automatic upgrade (recommended)</button>
+            <p><strong>Recommended</strong></p>
+            <button type="button" id="mode-auto" class="primary-action">Start automatic upgrade</button>
           </li>
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg>Advanced</h3>
@@ -112,7 +127,7 @@
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>Settings</h3>
             <p>
-              Every migration/cutover setting on one screen, instead of spread across the Advanced flow's steps.
+              Upgrade folders and options, PHP versions, and app options, on one screen.
             </p>
             <button type="button" id="mode-settings" class="secondary">Settings</button>
           </li>
@@ -139,7 +154,7 @@
         </div>
         <p id="servers-status" role="status" aria-live="polite"></p>
         <div id="servers-job" role="status" hidden><span id="servers-progress"></span> <button type="button" id="servers-cancel">Cancel</button></div>
-        <div class="list-header"><h3>Start and stop</h3><div class="header-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all" class="secondary">Stop all</button><button type="button" id="servers-logs" class="ghost">Logs</button></div></div>
+        <div class="list-header"><h3>Start and stop</h3><div class="header-actions"><button type="button" id="servers-start-all">Start all</button><button type="button" id="servers-stop-all" class="secondary">Stop all</button><button type="button" id="servers-logs" class="secondary">Logs</button></div></div>
         <div class="table-wrap">
           <table id="servers-list" class="data-table">
             <thead><tr><th scope="col">Status</th><th scope="col">Server</th><th scope="col">Runs as</th><th scope="col">PID</th><th scope="col">Ports</th><th scope="col">Actions</th></tr></thead>
@@ -149,9 +164,9 @@
     </div>
 
     <div class="app" id="logs-app" hidden>
-      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="logs-back" class="ghost">Servers</button><span aria-hidden="true">›</span></nav><h1 class="brand-title">Logs</h1></div></header>
+      <header class="app-header"><div class="brand"><h1 class="brand-title">Logs</h1></div></header>
       <main id="logs-main" class="mode-main">
-        <h2 id="logs-title" class="page-title" tabindex="-1">Log viewer</h2>
+        <h2 id="logs-title" class="page-title" tabindex="-1">Find errors</h2>
         <p class="logs-intro">Find errors across your XAMPP servers. Choose a source, then narrow the results below.</p>
         <p id="logs-notice" role="status"></p><p id="logs-status" role="status" aria-live="polite"></p>
         <form id="logs-filters" class="card">
@@ -166,7 +181,7 @@
         </form>
         <div id="logs-counts" class="logs-counts" aria-label="Recent errors and warnings"></div>
         <div class="logs-result-heading"><h3>Entries</h3><button type="button" id="logs-source-health" class="secondary">View sources and coverage</button></div>
-        <div class="logs-live-actions"><button type="button" id="logs-latest" disabled>Latest entries shown</button><span class="muted">Recent entries only · history may be incomplete</span></div>
+        <div class="logs-live-actions"><button type="button" id="logs-latest" disabled hidden>Latest entries shown</button><span class="muted">Recent entries only · history may be incomplete</span></div>
         <p id="logs-page-status"></p>
         <p id="logs-empty" class="empty-state" hidden>No log entries to show. Try another source or severity, or open Sources and coverage below to see why a source is empty.</p>
         <div id="logs-table-wrap" class="logs-scroll" tabindex="0" role="region" aria-label="Log entries">
@@ -187,7 +202,7 @@
     <div class="app narrow-app" id="parts-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="parts-back" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
+          
           <h1 class="brand-title">Components</h1>
         </div>
       </header>
@@ -196,6 +211,10 @@
         <h2 id="parts-title" class="page-title" tabindex="-1">Choose a component</h2>
         <p>Choose what you want to maintain. Each component has its own checks and recovery options.</p>
         <p id="parts-status" role="status">Reading installed versions…</p>
+        <div id="parts-error-note" class="callout warning-notice" role="note" hidden>
+          <p>Could not read the installed versions. Check your XAMPP folder in Settings, then choose a component.</p>
+          <div class="action-row"><button type="button" id="parts-open-settings" class="secondary">Open Settings</button></div>
+        </div>
         <ul class="mode-choices">
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>PHP</h3>
@@ -221,17 +240,17 @@
             <button type="button" id="mode-other" class="secondary">Update Tomcat</button>
           </li>
           <li class="card mode-choice">
-            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>Test mail · Mailpit</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>Mailpit (test mail)</h3>
             <p>Catch mail from your local sites in a browser. Set up Mailpit or manage an existing setup.</p>
             <button type="button" class="secondary" data-manage-component="mailpit">Set up / open Mailpit</button>
           </li>
           <li class="card mode-choice">
-            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>FTP · FileZilla</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>FileZilla (FTP)</h3>
             <p>Follow the migration guide for FileZilla 1.x, or disable the old bundled server.</p>
             <button type="button" class="secondary" data-manage-component="filezilla">Migrate FileZilla</button>
           </li>
           <li class="card mode-choice">
-            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>Legacy mail · Mercury</h3>
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>Mercury (legacy mail)</h3>
             <p>Inspect or disable Mercury. For local test mail, choose Mailpit instead.</p>
             <button type="button" class="secondary" data-manage-component="mercury">Disable / restore Mercury</button>
           </li>
@@ -685,7 +704,7 @@
     <div class="app narrow-app" id="sites-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="sites-change-mode" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
+          
           <h1 class="brand-title">Local domains</h1>
         </div>
       </header>
@@ -860,7 +879,7 @@
     <div class="app narrow-app" id="https-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="https-change-mode" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
+          
           <h1 class="brand-title">Local HTTPS</h1>
         </div>
       </header>
@@ -1093,7 +1112,7 @@
     </template>
 
     <div class="app narrow-app" id="php-versions-app" hidden>
-      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="pv-back" class="ghost">PHP</button></nav><h1 class="brand-title">PHP versions</h1></div></header>
+      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="pv-back" class="ghost">PHP</button><span aria-hidden="true">›</span></nav><h1 class="brand-title">PHP versions</h1></div></header>
       <main id="php-versions-main" class="auto-main">
         <section class="card auto-card" aria-labelledby="pv-title">
           <h2 id="pv-title" class="page-title" tabindex="-1">Installed PHP versions</h2>
@@ -1116,7 +1135,7 @@
     </div>
 
     <div class="app narrow-app" id="php-settings-app" hidden>
-      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ps-back-to-php" class="ghost">PHP</button></nav><h1 class="brand-title">PHP settings</h1></div></header>
+      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ps-back-to-php" class="ghost">PHP</button><span aria-hidden="true">›</span></nav><h1 class="brand-title">PHP settings</h1></div></header>
       <main id="php-settings-main" class="auto-main">
         <section class="card auto-card" aria-labelledby="ps-title">
           <h2 id="ps-title" class="page-title" tabindex="-1">Settings</h2>
@@ -1437,7 +1456,7 @@
             <div class="field">
               <label for="ap-production-root">XAMPP folder</label>
               <p id="ap-production-root-hint" class="field-hint">
-                The install to upgrade. It was detected automatically; change it if it's wrong.
+                The install to upgrade. Change it if it's wrong.
               </p>
               <div class="path-row">
                 <input id="ap-production-root" type="text" spellcheck="false" autocomplete="off" required
@@ -1466,10 +1485,15 @@
               <label for="ap-rollback-root">Rollback folder</label>
               <p id="ap-rollback-root-hint" class="field-hint">
                 During the upgrade your current XAMPP is moved here, so you can go back to it. It
-                must be a new folder on the same drive as XAMPP.
+                must be a new folder on the same drive as XAMPP. The suggested folder is next to your XAMPP folder;
+                keep it unless you need another place.
               </p>
-              <input id="ap-rollback-root" type="text" spellcheck="false" autocomplete="off" required
-                aria-required="true" aria-describedby="ap-rollback-root-hint ap-rollback-resolved ap-rollback-root-error" />
+              <div class="path-row">
+                <input id="ap-rollback-root" type="text" spellcheck="false" autocomplete="off" required
+                  aria-required="true" aria-describedby="ap-rollback-root-hint ap-rollback-resolved ap-rollback-root-error" />
+                <button type="button" class="secondary ap-browse" data-target="ap-rollback-root"
+                  aria-label="Browse for the rollback folder">Browse…</button>
+              </div>
               <p id="ap-rollback-resolved" class="field-hint" role="status" hidden></p>
               <p id="ap-rollback-root-error" class="field-error" hidden></p>
             </div>
@@ -1905,13 +1929,13 @@
       <header class="app-header">
         <div class="brand">
           <h1 class="brand-title">Settings</h1>
-          <p class="subtitle">All migration/cutover settings, in one place.</p>
+          <p class="subtitle">Upgrade folders and options, PHP versions, and app options.</p>
         </div>
       </header>
       <main id="settings-main" class="auto-main">
-        <h2 id="settings-title" class="page-title" tabindex="-1">Migration settings</h2>
+        <h2 id="settings-title" class="page-title" tabindex="-1">Upgrade and app settings</h2>
         <p class="hint">
-          These are the same settings as the Advanced flow's "Paths &amp; settings" and "Cutover wizard" steps —
+          These are the same settings as the Advanced steps "Paths &amp; settings" and "Upgrade" —
           edit them here or there, either way they stay in sync and Save settings saves all of them.
         </p>
         <nav class="settings-nav" aria-label="Settings sections">
@@ -1919,22 +1943,23 @@
           <a href="#settings-backup">Backup &amp; staging</a>
           <a href="#settings-limits">Upgrade limits</a>
           <a href="#settings-diagnostics">Diagnostics</a>
+          <a href="#settings-app-options">App</a>
           <a href="#settings-danger">Danger zone</a>
         </nav>
         <section id="settings-paths" class="card settings-section" aria-labelledby="settings-paths-title">
           <h3 id="settings-paths-title">Paths &amp; version</h3>
           <div class="field">
-            <label for="settings-work-root">Work root</label>
+            <label for="settings-work-root">Work folder</label>
             <div class="path-row">
               <input id="settings-work-root" type="text" spellcheck="false" autocomplete="off" />
-              <button type="button" class="browse secondary" data-target="settings-work-root" aria-label="Browse for the work root folder">Browse…</button>
+              <button type="button" class="browse secondary" data-target="settings-work-root" aria-label="Browse for the work folder">Browse…</button>
             </div>
           </div>
           <div class="field">
-            <label for="settings-xampp-root">XAMPP root</label>
+            <label for="settings-xampp-root">XAMPP folder</label>
             <div class="path-row">
               <input id="settings-xampp-root" type="text" spellcheck="false" autocomplete="off" />
-              <button type="button" class="browse secondary" data-target="settings-xampp-root" aria-label="Browse for the XAMPP root folder">Browse…</button>
+              <button type="button" class="browse secondary" data-target="settings-xampp-root" aria-label="Browse for the XAMPP folder">Browse…</button>
             </div>
           </div>
           <div class="field">
@@ -1942,10 +1967,10 @@
             <select id="settings-staged-version"></select>
           </div>
           <div class="field">
-            <label for="settings-rollback-root">Rollback path</label>
+            <label for="settings-rollback-root">Rollback folder</label>
             <div class="path-row">
               <input id="settings-rollback-root" type="text" spellcheck="false" autocomplete="off" />
-              <button type="button" class="browse secondary" data-target="settings-rollback-root" aria-label="Browse for the rollback path folder">Browse…</button>
+              <button type="button" class="browse secondary" data-target="settings-rollback-root" aria-label="Browse for the rollback folder">Browse…</button>
             </div>
           </div>
         </section>
@@ -2031,8 +2056,6 @@
           <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-allow-end-of-life-php-installs" /><label for="settings-allow-end-of-life-php-installs">Allow installing PHP versions that no longer get security fixes</label></div>
           <p class="field-hint">Off by default. Applies only to kept PHP 8 versions. Each installation needs an extra confirmation.</p>
           <p id="settings-allow-end-of-life-php-installs-effective-hint" class="field-hint" role="status"></p>
-          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-check-patch-releases" aria-describedby="settings-check-patch-releases-hint" /><label for="settings-check-patch-releases">Check online for new PHP and MariaDB patch releases</label></div>
-          <p id="settings-check-patch-releases-hint" class="field-hint">Off by default. When on, the app asks windows.php.net and mariadb.org once each time it starts, and the Current stack card names a newer patch on your installed line. Nothing is downloaded or installed.</p>
         </section>
         <section id="settings-diagnostics" class="card settings-section" aria-labelledby="settings-diagnostics-title">
           <h3 id="settings-diagnostics-title">Diagnostics &amp; health</h3>
@@ -2046,6 +2069,11 @@
             <label for="settings-allow-remote-health-urls">Allow non-loopback health probe URLs</label>
           </div>
           <p id="settings-allow-remote-health-urls-effective-hint" class="field-hint" role="status"></p>
+        </section>
+        <section id="settings-app-options" class="card settings-section" aria-labelledby="settings-app-options-title">
+          <h3 id="settings-app-options-title">App</h3>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-check-patch-releases" aria-describedby="settings-check-patch-releases-hint" /><label for="settings-check-patch-releases">Check online for new PHP and MariaDB patch releases</label></div>
+          <p id="settings-check-patch-releases-hint" class="field-hint">Off by default. When on, the app asks windows.php.net and mariadb.org once each time it starts, and the Current stack card names a newer patch on your installed line. Nothing is downloaded or installed.</p>
         </section>
         <section id="settings-danger" class="card settings-section settings-danger" aria-labelledby="settings-danger-title">
           <h3 id="settings-danger-title">Danger zone</h3>
@@ -2229,7 +2257,7 @@
       <header class="app-header">
         <div class="brand">
           <h1 class="brand-title">Advanced mode</h1>
-          <p class="subtitle">Follow the steps below — production stays safe until you explicitly enable cutover.</p>
+          <p class="subtitle">Your current XAMPP isn't changed until the final upgrade step, which you start yourself.</p>
         </div>
         <div class="header-meta">
           <span id="step-badge" class="step-badge">Step 1 of 9</span>
@@ -2256,15 +2284,15 @@
           <!-- Step 1: Setup -->
           <section class="step-panel" data-guide-step="setup">
               <div class="field">
-                <label for="work-root">Work root</label>
+                <label for="work-root">Work folder</label>
                 <p id="work-root-hint" class="field-hint">Backups, reports, the downloaded version and the test copy go here. It must be outside the XAMPP folder. Nothing in it is deleted automatically; each backup is a few gigabytes. Use an NTFS drive if other people sign in to this computer.</p>
                 <div class="path-row">
                   <input id="work-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="work-root-hint" />
-                  <button type="button" class="browse secondary" data-target="work-root" aria-label="Browse for the work root folder">Browse…</button>
+                  <button type="button" class="browse secondary" data-target="work-root" aria-label="Browse for the work folder">Browse…</button>
                 </div>
               </div>
               <div class="field">
-                <label for="xampp-root">XAMPP root</label>
+                <label for="xampp-root">XAMPP folder</label>
                 <p id="xampp-root-hint" class="field-hint">
                   The install to upgrade. Use Detect or Browse, then Save settings. Live production changes require a saved folder here — auto-detect is not used for them.
                 </p>
@@ -2273,7 +2301,7 @@
                 </p>
                 <div class="path-row">
                   <input id="xampp-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="xampp-root-hint" />
-                  <button type="button" class="browse secondary" data-target="xampp-root" aria-label="Browse for the XAMPP root folder">Browse…</button>
+                  <button type="button" class="browse secondary" data-target="xampp-root" aria-label="Browse for the XAMPP folder">Browse…</button>
                 </div>
               </div>
               <div class="field">
@@ -2289,11 +2317,11 @@
                 <input id="expected-sha256" type="text" spellcheck="false" autocomplete="off" aria-describedby="expected-sha256-hint" />
               </div>
               <div class="field">
-                <label for="rollback-root">Rollback path</label>
+                <label for="rollback-root">Rollback folder</label>
                 <p id="rollback-root-hint" class="field-hint">Production is moved here during the cutover, so you can switch back. It must not exist yet, and must be on the same drive as XAMPP. Leave blank to suggest a folder next to your XAMPP install (saved when you click Save settings).</p>
                 <div class="path-row">
                   <input id="rollback-root" type="text" spellcheck="false" autocomplete="off" aria-describedby="rollback-root-hint" />
-                  <button type="button" class="browse secondary" data-target="rollback-root" aria-label="Browse for the rollback path folder">Browse…</button>
+                  <button type="button" class="browse secondary" data-target="rollback-root" aria-label="Browse for the rollback folder">Browse…</button>
                 </div>
               </div>
               <div class="field">

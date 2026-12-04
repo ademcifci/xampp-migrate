@@ -1,5 +1,5 @@
 import { ask } from "@tauri-apps/plugin-dialog";
-import { invoke } from "./diagnostics";
+import { invoke, scriptError } from "./diagnostics";
 import { endOperation, tryBeginOperation } from "./operation-lock";
 
 type Kept = { version: string; size_bytes: number; end_of_life: string | null; xdebug: { enabled: boolean; compatible: boolean; reason: string | null } };
@@ -14,7 +14,7 @@ export function initPhpVersions(host: { back(): void }) {
   let busy = false;
   let versions: Versions | null = null;
   let choices: Choice[] = [];
-  function error(e: unknown) { $("pv-error").textContent = String(e); $("pv-error").hidden = false; }
+  function error(e: unknown) { $("pv-error").textContent = scriptError(String(e)); $("pv-error").hidden = false; }
   function render() {
     const content = $("pv-content"); content.replaceChildren();
     if (!versions) return;
@@ -24,16 +24,18 @@ export function initPhpVersions(host: { back(): void }) {
     button("pv-choose").disabled = versions.blocked || busy;
     button("pv-install-go").disabled = versions.blocked || busy;
     if (versions.blocked) content.append(node("p", "A change is still open. Review, finalize or recover it before managing versions."));
-    for (const kept of versions.kept) {
+    const newestFirst = (a: Kept, b: Kept) => { const [x, y] = [a, b].map(k => k.version.split(".").map(Number)); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0); return 0; };
+    for (const kept of [...versions.kept].sort(newestFirst)) {
       const section = node("div"); section.className = "field";
-      section.append(node("strong", `PHP ${kept.version}`), node("p", `${(kept.size_bytes / 1048576).toFixed(1)} MB${kept.end_of_life ? ` · No security fixes: ${kept.end_of_life}` : ""}${kept.xdebug.enabled ? ` · Xdebug ${kept.xdebug.compatible ? "matches" : kept.xdebug.reason ?? "does not match"}` : " · Xdebug off"}`));
+      const actions = node("div"); actions.className = "action-row";
+      section.append(node("strong", `PHP ${kept.version}${kept.version === versions.active ? " (active)" : ""}`), node("p", `${(kept.size_bytes / 1048576).toFixed(1)} MB${kept.end_of_life ? ` · No security fixes: ${kept.end_of_life}` : ""}${kept.xdebug.enabled ? ` · Xdebug ${kept.xdebug.compatible ? "matches" : kept.xdebug.reason?.replace(/^Xdebug /i, "") ?? "does not match"}` : " · Xdebug off"}`));
       for (const action of ["Switch", "Remove"] as const) {
         const b = node("button", action); b.type = "button"; b.className = "secondary";
         b.disabled = busy || versions.blocked || (action === "Switch" && kept.xdebug.enabled && !kept.xdebug.compatible);
         b.setAttribute("aria-label", `${action} PHP ${kept.version}`);
-        b.addEventListener("click", () => void perform(action, kept)); section.append(b);
+        b.addEventListener("click", () => void perform(action, kept)); actions.append(b);
       }
-      content.append(section);
+      section.append(actions); content.append(section);
     }
   }
   async function refresh() {
