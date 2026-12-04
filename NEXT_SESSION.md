@@ -2,6 +2,19 @@
 
 ## Start here
 
+### 2026-12-05: 3.5.1 verified — audit pass 44 fixes, notices on top, Servers cleanup
+
+Built from clean `ecf1c46`, all gates on, first run: 1,727 library tests, full UI
+smoke and carry review passed. Log `.local-work/release-3.5.1-candidate.log`.
+GUI/CLI exes equal `target/release`; MSI `6BA11F1D…A3D6`,
+`msi_payload_matches_exe: true`; all five hashes rechecked. 3.5.0 set preserved
+in `release archive/candidate-3.5.0-before-3.5.1`. Not staged on the VM.
+Contents since 3.5.0: audit pass 44 M1 and L1–L3 (`bf98904`), warnings moved to the
+top of screens, Servers rows with one "Manage <name>" button and grouped ports,
+and the fix for Tomcat showing Unknown on stock XAMPP (`28df6cb`). Owner's 3.5.0
+VM install showed that Tomcat bug. VM to check: Tomcat Stopped/Running with Start
+enabled; Install as services end to end; warnings at the top of Home.
+
 ### 2026-12-04: UI/UX review fixed; Install-as-services built (unreleased)
 
 `8de600a` fixes all 12 findings of `docs/UI_UX_REVIEW_2026-12-04.md` (reflow menu
