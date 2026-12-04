@@ -92,7 +92,8 @@ fn is_safe_service_name(name: &str) -> bool {
 /// Finds the production Apache/MySQL service names by image path instead of
 /// assuming the stock `Apache2.4`/`mysql` SCM names. Renamed services are
 /// fine when they still run `httpd.exe` / `mysqld.exe` from this install.
-/// Portable XAMPP (no Windows services) is not supported. Silently
+/// Without Windows services (e.g. an unpacked zip) Install as services is the
+/// route; XAMPP run from a USB stick is not supported. Silently
 /// stopping/starting the wrong (or no) service is exactly the "cold snapshot
 /// or promote while still active" risk this guards against.
 /// Missing/ambiguous ownership fails closed; a stock name is never sufficient
@@ -189,7 +190,7 @@ fn not_registered_message(production_root: &Path, relative: &str, expected: &Pat
          installer doesn't do this by itself. Open the XAMPP Control Panel as administrator (right-click it, \
          Run as administrator), stop {component}, tick the box in the Service column next to {component}, \
          and start it again; do the same for the other one if it isn't ticked. Or let XAMPP Toolbox register them: Home, Install as services. Then run the checks again. \
-         Portable XAMPP (on a USB stick, or unpacked from the .zip or .7z) isn't supported",
+         Portable XAMPP run from a USB stick isn't supported.",
         root = production_root.display(),
         exe = expected.display(),
     )
