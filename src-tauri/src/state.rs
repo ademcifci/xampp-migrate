@@ -50,6 +50,9 @@ pub struct AppSettings {
     pub backup_kept_php_versions: bool,
     #[serde(default)]
     pub allow_end_of_life_php_installs: bool,
+    /// Opt-in: ask windows.php.net and mariadb.org for newer patches once per start.
+    #[serde(default)]
+    pub check_patch_releases: bool,
     pub work_root: String,
     pub xampp_root: Option<String>,
     pub staged_version: String,
@@ -137,6 +140,7 @@ impl Default for AppSettings {
             carry_kept_php_versions: false,
             backup_kept_php_versions: false,
             allow_end_of_life_php_installs: false,
+            check_patch_releases: false,
             allow_remote_health_urls: false,
             allow_production_cutover: false,
             allow_production_readonly_access: false,

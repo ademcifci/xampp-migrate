@@ -2031,6 +2031,8 @@
           <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-allow-end-of-life-php-installs" /><label for="settings-allow-end-of-life-php-installs">Allow installing PHP versions that no longer get security fixes</label></div>
           <p class="field-hint">Off by default. Applies only to kept PHP 8 versions. Each installation needs an extra confirmation.</p>
           <p id="settings-allow-end-of-life-php-installs-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-check-patch-releases" aria-describedby="settings-check-patch-releases-hint" /><label for="settings-check-patch-releases">Check online for new PHP and MariaDB patch releases</label></div>
+          <p id="settings-check-patch-releases-hint" class="field-hint">Off by default. When on, the app asks windows.php.net and mariadb.org once each time it starts, and the Current stack card names a newer patch on your installed line. Nothing is downloaded or installed.</p>
         </section>
         <section id="settings-diagnostics" class="card settings-section" aria-labelledby="settings-diagnostics-title">
           <h3 id="settings-diagnostics-title">Diagnostics &amp; health</h3>
@@ -2400,6 +2402,7 @@
               <input type="checkbox" id="carry-kept-php-versions" hidden />
               <input type="checkbox" id="backup-kept-php-versions" hidden />
               <input type="checkbox" id="allow-end-of-life-php-installs" hidden />
+              <input type="checkbox" id="check-patch-releases" hidden />
               <div class="checkbox-row">
                 <input id="full-snapshot-inventory" type="checkbox" aria-describedby="full-snapshot-inventory-hint" />
                 <label for="full-snapshot-inventory">Full MariaDB datadir inventory at cold snapshot</label>
@@ -2910,8 +2913,8 @@
         <p id="current-stack-root" class="field-hint" hidden></p>
         <ul aria-label="Installed stack versions">
           <li>XAMPP — Installed: <span id="current-stack-xampp">Not detected</span></li>
-          <li>PHP — Installed: <span id="current-stack-php">Not detected</span></li>
-          <li>MariaDB — Installed: <span id="current-stack-mariadb">Not detected</span></li>
+          <li>PHP — Installed: <span id="current-stack-php">Not detected</span><span id="current-stack-php-patch"></span></li>
+          <li>MariaDB — Installed: <span id="current-stack-mariadb">Not detected</span><span id="current-stack-mariadb-patch"></span></li>
           <li>phpMyAdmin — Installed: <span id="current-stack-phpmyadmin">Not detected</span></li>
         </ul>
         <ul id="current-stack-extras" aria-label="Other components in this XAMPP folder" hidden></ul>

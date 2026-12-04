@@ -67,6 +67,7 @@ type AppSettings = {
   carry_kept_php_versions: boolean;
   backup_kept_php_versions: boolean;
   allow_end_of_life_php_installs: boolean;
+  check_patch_releases: boolean;
   allow_remote_health_urls: boolean;
   allow_production_cutover: boolean;
   allow_production_readonly_access: boolean;
@@ -694,6 +695,7 @@ function readForm(): AppSettings {
     carry_kept_php_versions: (document.getElementById("carry-kept-php-versions") as HTMLInputElement).checked,
     backup_kept_php_versions: (document.getElementById("backup-kept-php-versions") as HTMLInputElement).checked,
     allow_end_of_life_php_installs: (document.getElementById("allow-end-of-life-php-installs") as HTMLInputElement).checked,
+    check_patch_releases: (document.getElementById("check-patch-releases") as HTMLInputElement).checked,
     allow_remote_health_urls: (document.getElementById("allow-remote-health-urls") as HTMLInputElement)
       .checked,
     allow_production_cutover: (document.getElementById("allow-production-cutover") as HTMLInputElement)
@@ -814,6 +816,7 @@ function writeForm(s: AppSettings) {
   (document.getElementById("carry-kept-php-versions") as HTMLInputElement).checked = s.carry_kept_php_versions ?? false;
   (document.getElementById("backup-kept-php-versions") as HTMLInputElement).checked = s.backup_kept_php_versions ?? false;
   (document.getElementById("allow-end-of-life-php-installs") as HTMLInputElement).checked = s.allow_end_of_life_php_installs ?? false;
+  (document.getElementById("check-patch-releases") as HTMLInputElement).checked = s.check_patch_releases ?? false;
   (document.getElementById("allow-remote-health-urls") as HTMLInputElement).checked =
     s.allow_remote_health_urls ?? false;
   (document.getElementById("allow-production-cutover") as HTMLInputElement).checked =
@@ -2029,6 +2032,7 @@ const SETTINGS_SCREEN_FIELD_PAIRS: [string, string, "value" | "checked"][] = [
   ["carry-kept-php-versions", "settings-carry-kept-php-versions", "checked"],
   ["backup-kept-php-versions", "settings-backup-kept-php-versions", "checked"],
   ["allow-end-of-life-php-installs", "settings-allow-end-of-life-php-installs", "checked"],
+  ["check-patch-releases", "settings-check-patch-releases", "checked"],
   ["allow-remote-health-urls", "settings-allow-remote-health-urls", "checked"],
   ["allow-production-readonly", "settings-allow-production-readonly", "checked"],
   ["allow-production-cutover", "settings-allow-production-cutover", "checked"],

@@ -2,6 +2,20 @@
 
 ## Start here
 
+### 2026-12-04: owner installed 3.4.3 on Windows11; bulk controls confirmed
+
+Owner reports the three global carry controls now work as intended.
+Remaining: finish the VM upgrade from Step 3 / Test copy and qualify the full
+upgrade/downtime. No agent action was taken on the VM.
+
+3.4.4 adds opt-in **patch notices** (owner approved 2026-12-04).
+Setting `check_patch_releases` (off by default, Settings → PHP versions). When on,
+once per session the Current stack card reuses `php_list_versions` /
+`mariadb_list_releases` online and names a newer patch on the installed line.
+Text only; never acts. The MariaDB online list also refreshes
+`mariadb-support.json` (existing behavior). Smoke scenario `current-stack` covers
+it. Versions bumped to 3.4.4; notices regenerated (unchanged).
+
 ### 2026-12-03: 3.4.3 verified and staged — filtered/global bulk fix
 
 Canonical release completed from clean source

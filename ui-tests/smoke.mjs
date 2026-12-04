@@ -5698,6 +5698,51 @@ async function testLocalConfigurationRecovery(browser) {
   await goneAll.close();
 }
 
+async function testPatchNotices(browser) {
+  console.log("Current stack: opt-in patch release notices");
+  const handler = async (cmd, args, state) => {
+    if (cmd === "get_settings") return { work_root: "D:\\work", xampp_root: "D:\\xampp", staged_version: "8.2.12", rollback_root: "", check_patch_releases: state.on };
+    if (cmd === "php_list_versions") {
+      if (state.fail) throw "offline";
+      if (state.slow) await new Promise(r => setTimeout(r, 800));
+      return { choices: [{ line: "8.2", version: state.php, current_build: true, end_of_life: null }, { line: "8.4", version: "8.4.99-1", current_build: true, end_of_life: null }], online_error: null };
+    }
+    if (cmd === "mariadb_list_releases") return { online: true, lines: [{ line: "10.11", latest: state.maria }, { line: "11.4", latest: "11.4.99" }] };
+    return null;
+  };
+  const run = async (state, wait = 400) => {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+    await withMockedTauri(page, handler, { ...state, stackSnapshot: { root: "D:\\xampp", xampp: "8.2.0", php: "8.2.35", mariadb: "10.11.19", phpmyadmin: "5.2.3", extras: [] } });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await openDetails(page);
+    await page.locator("#current-stack-php").filter({ hasText: "8.2.35" }).waitFor();
+    await page.waitForTimeout(wait);
+    const text = async (id) => await page.textContent(id);
+    const calls = await page.evaluate(() => window.__invokeLog.filter(c => c.cmd === "php_list_versions" || c.cmd === "mariadb_list_releases").length);
+    return { page, text, calls };
+  };
+  let r = await run({ on: false, php: "8.2.40-1", maria: "10.11.30" });
+  check("patch check off: neither online command is called", r.calls === 0 && (await r.text("#current-stack-php-patch")) === "");
+  await r.page.close();
+  r = await run({ on: true, php: "8.2.40-1", maria: "10.11.30" });
+  check("patch check on: PHP and MariaDB rows name the newer patch", (await r.text("#current-stack-php-patch")) === " — patch 8.2.40-1 available (use Update PHP)" && (await r.text("#current-stack-mariadb-patch")) === " — patch 10.11.30 available (use Update MariaDB)" && (await r.text("#current-stack-php")) === "8.2.35");
+  await r.page.evaluate(() => window.dispatchEvent(new Event("toolbox:stack-refresh")));
+  await r.page.waitForTimeout(500);
+  check("patch notice survives a refresh without asking again", (await r.text("#current-stack-php-patch")).includes("8.2.40-1") && await r.page.evaluate(() => window.__invokeLog.filter(c => c.cmd === "php_list_versions").length) === 1);
+  await r.page.close();
+  r = await run({ on: true, slow: true, php: "8.2.40-1", maria: "10.11.30" }, 0);
+  await r.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await r.page.locator("#current-stack-php-patch").filter({ hasText: "8.2.40-1" }).waitFor();
+  check("a refresh during the slow online check still ends with the notice", true);
+  await r.page.close();
+  r = await run({ on: true, php: "8.2.35-1", maria: "10.11.19" });
+  check("patch check on and up to date: no notice", (await r.text("#current-stack-php-patch")) === "" && (await r.text("#current-stack-mariadb-patch")) === "" && !(await r.text("#current-stack-note")).includes("Couldn't"));
+  await r.page.close();
+  r = await run({ on: true, fail: true });
+  check("patch check failing adds one plain sentence", (await r.text("#current-stack-note")).split("Couldn't check online for patch releases.").length === 2 && (await r.text("#current-stack-php-patch")) === "");
+  await r.page.close();
+}
+
 async function testCurrentStackFooter(browser) {
   console.log("Current stack: shared footer, installed versions and refresh after operations/settings");
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
@@ -6154,6 +6199,7 @@ async function main() {
         await testPhpUpdateStopsAndRecovery(browser);
       } else if (process.env.XM_TEST_SCENARIO === "current-stack") {
         await testCurrentStackFooter(browser);
+        await testPatchNotices(browser);
       } else if (process.env.XM_TEST_SCENARIO === "folders") {
         await testRollbackPathHint(browser);
         await testAutopilotClickThrough(browser);
@@ -6184,6 +6230,7 @@ async function main() {
       } else {
       await testPersistentDiagnostics(browser);
       await testCurrentStackFooter(browser);
+      await testPatchNotices(browser);
       await testFirstLaunchWithoutXamppRoot(browser);
       await testWizardRollbackRestartOnLaunch(browser);
       await testWizardStopRecoveryOnLaunch(browser);
