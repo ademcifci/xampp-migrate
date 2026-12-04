@@ -16,6 +16,20 @@ Text only; never acts. The MariaDB online list also refreshes
 `mariadb-support.json` (existing behavior). Smoke scenario `current-stack` covers
 it. Versions bumped to 3.4.4; notices regenerated (unchanged).
 
+**3.4.4 built from clean `0cb11d5`, all gates on.** First run failed once in
+the old "Automatic upgrade: click through pages 1-8" smoke (`#ap-stage` timeout);
+that scenario passed alone and the full rerun passed (1,715 library tests;
+all UI smoke and carry review). Log `.local-work/release-3.4.4-candidate-retry.log`.
+Watch that test for flakiness. GUI/CLI release exes equal `target/release`;
+MSI `86E6C910…EE84`, `msi_payload_matches_exe: true`; all five hashes rechecked.
+Verified 3.4.3 set preserved in `release archive/candidate-3.4.3-before-3.4.4`.
+Not staged on the VM.
+
+Owner reports a **full cutover completed on the VM** (version 3.4.3 assumed, unconfirmed).
+Result collector kit: `.local-work/cutover-collector-3.4.3/` (owner stages it
+with admin `stage-to-vm.ps1` or by hand; it writes a zip on the VM desktop).
+Results pending.
+
 ### 2026-12-03: 3.4.3 verified and staged — filtered/global bulk fix
 
 Canonical release completed from clean source
