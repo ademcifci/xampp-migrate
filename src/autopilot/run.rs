@@ -686,6 +686,22 @@ mod tests {
         std::fs::remove_dir_all(work).unwrap();
     }
 
+    /// A saved run with a relative rollback folder (from before it was refused)
+    /// still loads and settles; only new operations refuse that path.
+    #[test]
+    fn a_saved_run_with_a_relative_rollback_still_loads() {
+        let work = temp_work("relative-rollback");
+        let mut i = inputs(&work);
+        i.rollback_root = PathBuf::from("xampp-original");
+        let mut run = AutopilotRun::new(i);
+        run.state = RunState::ReadyForReview;
+        run.cutover = Some(CutoverRun::new(false, true, true));
+        save_run(&mut run).unwrap();
+        let loaded = load_run(&work).unwrap().unwrap();
+        assert_eq!(loaded.inputs.rollback_root, PathBuf::from("xampp-original"));
+        std::fs::remove_dir_all(work).unwrap();
+    }
+
     /// L11 (pass 13): a rehearsal after a rolled-back upgrade keeps the
     /// upgrade's record, with the folder its new version was moved to.
     #[test]

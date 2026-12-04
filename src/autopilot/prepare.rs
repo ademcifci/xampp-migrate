@@ -164,6 +164,7 @@ pub enum PrepareOutcome {
 /// Fails if the inputs are unsafe to run with at all.
 pub fn validate_inputs(inputs: &AutopilotInputs) -> Result<()> {
     validate_backup_selection(inputs)?;
+    crate::path_defaults::require_full_rollback_path(&inputs.rollback_root)?;
     let block = |m: String| Err(MigrateError::GateBlocked(m));
     crate::safety_io::require_supported_paths(&inputs.production_root, &inputs.work_root)?;
     if !crate::disk::same_drive(&inputs.rollback_root, &inputs.production_root) {
@@ -705,6 +706,19 @@ mod tests {
         assert_eq!(outcome, PrepareOutcome::PausedForTests);
         exec.calls.borrow_mut().clear();
         f
+    }
+
+    #[test]
+    fn a_relative_rollback_folder_is_refused_before_any_change() {
+        let exec = FakeExecutor::default();
+        let f = paused("relative-rollback", &exec);
+        let mut inputs = f.inputs.clone();
+        inputs.rollback_root = PathBuf::from("xampp-original");
+        inputs.work_root = f.root.join("work2");
+        let err = start_prepare_with(inputs.clone(), &Secrets::default(), &exec).unwrap_err();
+        assert!(err.to_string().contains("must be a full path"), "{err}");
+        assert!(!inputs.work_root.exists());
+        assert!(exec.calls.borrow().is_empty());
     }
 
     /// M7 (pass 13): Continue acts only on a run waiting at the test pause.

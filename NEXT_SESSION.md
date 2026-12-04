@@ -25,10 +25,25 @@ MSI `86E6C910…EE84`, `msi_payload_matches_exe: true`; all five hashes rechecke
 Verified 3.4.3 set preserved in `release archive/candidate-3.4.3-before-3.4.4`.
 Not staged on the VM.
 
-Owner reports a **full cutover completed on the VM** (version 3.4.3 assumed, unconfirmed).
-Result collector kit: `.local-work/cutover-collector-3.4.3/` (owner stages it
-with admin `stage-to-vm.ps1` or by hand; it writes a zip on the VM desktop).
-Results pending.
+**VM full upgrade with 3.4.3 succeeded** (run `20261203-091530`, live, completed,
+finalized 11:01 UTC with the old install kept). Collector report (owner copy,
+not committed: `vm-logs/xtb-cutover-result-20261204-221350/`):
+stop→restart window **1,843 s (30m 43s)** vs 3,735 s on 3.3.1;
+`promote_tree` 1,646 s (89% of it); whole cutover 2,081 s. Health: no
+regressions, 59/77 URLs (baseline 58), MariaDB responding; owner confirmed
+phpMyAdmin opens a database. New stack PHP 8.2.12 / Apache 2.4.58 / MariaDB
+10.4.32; services point at `C:\xampp`. The collector's mysqladmin/mysql probes
+timed out and its 127.0.0.1:8080 probes hit the stopped test copy: collector
+issues, not app ones. Kit: `.local-work/cutover-collector-3.4.3/`.
+
+**Bug found and fixed after 3.4.4:** rollback folder
+`xampp-original` (relative) was used as-is, so the old install went to
+`C:\Program Files\XAMPP Toolbox\xampp-original` (process current folder).
+Fix: `require_full_rollback_path` refuses non-empty relative paths in
+`resolve_rollback_root` and autopilot `validate_inputs`, before any change;
+saved runs/journals with a relative path still load and roll back. The UI hint
+asks for a full path. Owner should not uninstall/repair Toolbox on the VM
+while that copy is wanted. Needs a 3.4.5 build to ship.
 
 ### 2026-12-03: 3.4.3 verified and staged — filtered/global bulk fix
 

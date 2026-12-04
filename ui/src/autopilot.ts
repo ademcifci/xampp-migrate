@@ -497,6 +497,10 @@ export function initAutopilot(host: AutopilotHost): Autopilot {
     hint.hidden = !value;
     hint.textContent = "";
     if (!value) return;
+    if (!/^[A-Za-z]:[\\/]/.test(value)) {
+      hint.textContent = "Enter a full path, such as C:\\xampp-original. A short name would be placed relative to the app's current folder.";
+      return;
+    }
     try {
       const fullPath = await resolve(value);
       if (request !== rollbackHintRequest) return;
