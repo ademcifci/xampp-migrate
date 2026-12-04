@@ -31,9 +31,12 @@ and reviewing the full-upgrade preview.
 
 Open **Components → PHP → PHP settings**, or **Manage PHP** on the Apache row of
 Servers. Settings, Extensions, Xdebug and Review and apply share one batch.
-Use the section buttons to open Settings, Extensions or Xdebug directly.
-**Review changes** checks the whole batch from any section; Back returns to
-the section you were editing. Size and time fields include format examples.
+Settings, Extensions and Xdebug use APG tabs with associated tab panels.
+Left/Right Arrow selects the adjacent tab, Home/End selects the first/last,
+and Tab moves from the selected tab into its panel. Switching is immediate,
+keeps focus on the tab and preserves edits without validation. **Review changes**
+validates the whole batch and opens a separate confirmation screen. Back returns
+to the edited tab. Size and time fields include format examples.
 The settings page shows the last active INI value, with PHP's built-in defaults
 as a reference. Error reporting has four presets; an existing custom expression
 is identified as custom. Time zones come from the installed PHP itself.
@@ -66,7 +69,8 @@ On the test pause, **Skip testing** explicitly records that testing was skipped.
 
 The sidebar lists Home, **Upgrade XAMPP**, Servers, Logs, Components, Local HTTPS,
 Local domains and Settings. Below 700 px wide it becomes a top bar with a **Menu**
-button. Breadcrumbs appear only on sub-pages. Changing tasks is refused while a
+button. Sub-pages use explicit **Back to PHP**, **Back to Components** or
+**Back to Home** buttons. Changing tasks is refused while a
 mutation operation runs.
 
 Maintenance is grouped under **Components**. Its hub offers PHP, MariaDB,

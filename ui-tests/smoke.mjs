@@ -1307,7 +1307,7 @@ async function testAutopilotClickThrough(browser) {
   check("the stepper has four labelled phases", JSON.stringify(await page.locator("#auto-app .component-stages li").allTextContents()) === JSON.stringify(["Setup", "Checks", "Test copy", "Upgrade"]));
   check("Welcome marks Setup as the current phase", (await page.textContent("#ap-stage")) === "Step 1 of 4 · Setup" && (await page.locator("#auto-app .component-stages li[aria-current='step']").allTextContents()).join() === "Setup");
   check("the old step pill is gone", await page.locator("#ap-step-badge").count() === 0);
-  check("the breadcrumb link names where it goes", (await page.textContent("nav[aria-label='Breadcrumb'] #ap-change-mode")) === "Home");
+  check("the Back button names where it goes", (await page.textContent(".back-navigation #ap-change-mode")) === "Back to Home");
 
   await page.click("#ap-next");
   await page.waitForTimeout(200);
@@ -1916,7 +1916,7 @@ async function testUpgradeConfirmation(browser) {
   console.log("Automatic upgrade: confirm page, administrator rights, typed confirmation");
   let page = await openAutopilotPage(browser, { ...readyRun, elevated: false });
   check("a prepared run opens on Ready to upgrade", (await apTitle(page)) === "Ready to upgrade");
-  check("the breadcrumb link names Home", (await page.textContent("nav[aria-label='Breadcrumb'] #ap-change-mode")) === "Home");
+  check("the Back button names Home", (await page.textContent(".back-navigation #ap-change-mode")) === "Back to Home");
   check("Ready to upgrade is in the Upgrade phase", (await page.textContent("#ap-stage")) === "Step 4 of 4 · Upgrade");
   check("summary names the rollback folder", (await page.textContent("#ap-confirm-summary")).includes("D:\\xampp-before-upgrade"));
   const confirmSummary = await page.textContent("#ap-confirm-summary");
@@ -2409,7 +2409,7 @@ async function testComponentPageLayout(browser) {
     check(`${viewport.width}: confirmation is its own page`, await only('mariadb','confirm') && await page.isHidden('#mariadb-review'));
     check(`${viewport.width}: the confirm block holds the gating inputs and Switch stays disabled until they are met`, await page.evaluate(()=>{const b=document.querySelector('#mariadb-ready .confirm-block');return !!b && ['mariadb-reviewed','mariadb-switch-root','mariadb-switch-password'].every(id=>b.contains(document.getElementById(id))) && !b.contains(document.getElementById('mariadb-switch-run'));}) && await page.isDisabled('#mariadb-switch-run'));
     check(`${viewport.width}: MariaDB confirm footer is sticky with Switch in view`, await footerInView(page,'#mariadb-switch-run'));
-    check(`${viewport.width}: the breadcrumb link names Components`, (await page.textContent("nav[aria-label='Breadcrumb'] #mariadb-change-mode"))==='Components');
+    check(`${viewport.width}: the Back button names Components`, (await page.textContent(".back-navigation #mariadb-change-mode"))==='Back to Components');
     await page.check('#mariadb-reviewed'); await page.fill('#mariadb-switch-root','D:\\xampp');
     await page.evaluate(()=>window.__mockState.failBackupOnce=true);
     await page.click('#mariadb-switch-run');
@@ -3453,22 +3453,43 @@ async function testPhpSettings(browser) {
   }
   await page.emulateMedia({ colorScheme: "light", forcedColors: "none" });
 
-  await page.fill("#ps-memory_limit", "bad"); await page.click("#ps-next");
-  check("invalid setting is explained before continuing", (await page.textContent("#ps-error")).includes("memory_limit"));
-  await page.click("#ps-review");
-  check("direct review also validates changes", (await page.textContent("#ps-error")).includes("memory_limit") && await page.isVisible("#ps-memory_limit"));
-  await page.fill("#ps-memory_limit", "1G");
-  await page.click("#ps-review");
-  check("a single setting can go straight to guarded review", await page.isVisible("#ps-typed-root") && (await page.textContent("#ps-content")).includes("512M"));
+  const tabs = page.getByRole('tablist', { name: 'PHP settings', exact: true });
+  const originalViewport = page.viewportSize();
+  for (const width of [320, 900]) {
+    await page.setViewportSize({width, height:800});
+    check(`PHP settings has no horizontal overflow at ${width}px`, await page.evaluate(()=>document.scrollingElement.scrollWidth <= innerWidth && document.getElementById('app-scroll').scrollWidth <= document.getElementById('app-scroll').clientWidth));
+  }
+  await page.setViewportSize(originalViewport);
+  check('each tab and panel reference one another', await tabs.getByRole('tab').evaluateAll(elements=>elements.every(tab=>{const panel=document.getElementById(tab.getAttribute('aria-controls'));return panel?.getAttribute('role')==='tabpanel' && panel.getAttribute('aria-labelledby')===tab.id;})));
+  check('tabs name three stable panels with one selected tab stop', await tabs.getByRole('tab').count() === 3 && await tabs.locator('[aria-selected="true"][tabindex="0"]').count() === 1 && await page.locator('#php-settings-app [role="tabpanel"]').count() === 3 && await page.getByRole('tabpanel', {name:'Settings',exact:true}).isVisible());
+  await page.focus('#ps-tab-0'); await page.keyboard.press('ArrowLeft');
+  check('Left Arrow wraps to Xdebug and keeps focus on the active tab', await page.getByRole('tabpanel',{name:'Xdebug',exact:true}).isVisible() && await focusedId(page) === 'ps-tab-2' && await page.getAttribute('#ps-tab-2','aria-selected') === 'true');
+  await page.keyboard.press('ArrowRight');
+  check('Right Arrow wraps back to Settings', await focusedId(page) === 'ps-tab-0' && await page.getByRole('tabpanel',{name:'Settings',exact:true}).isVisible());
+  await page.keyboard.press('End');
+  check('End selects the last tab', await focusedId(page) === 'ps-tab-2');
+  await page.keyboard.press('Home'); await page.keyboard.press('ArrowRight');
+  check('Home and Right Arrow select Extensions', await focusedId(page) === 'ps-tab-1' && await page.isVisible('#ps-ext-gd'));
+  await page.keyboard.press('Tab');
+  check('Tab leaves the tablist for its active panel', await focusedId(page) === 'ps-panel-1');
+  await page.keyboard.press('Shift+Tab');
+  check('Shift Tab returns to the selected tab', await focusedId(page) === 'ps-tab-1');
+  check('switching tabs never asks the backend to validate', await page.evaluate(() => !window.__invokeLog.some(call=>call.cmd==='php_settings_review')));
+  await page.keyboard.press('Home');
+  await page.fill('#ps-memory_limit', 'bad');
+  await page.click('#ps-tab-1');
+  check('invalid input does not block another tab', await page.isVisible('#ps-ext-gd') && await page.evaluate(() => !window.__invokeLog.some(call=>call.cmd==='php_settings_review')));
+  await page.click('#ps-tab-0'); await page.click('#ps-review');
+  check('Review explains invalid settings and keeps the editor open', (await page.textContent('#ps-error')).includes('memory_limit') && await page.isVisible('#ps-memory_limit'));
+  await page.fill('#ps-memory_limit','1G'); await page.click('#ps-review');
+  check('review is separate from the tabbed editor', await tabs.isHidden() && await page.isVisible('#ps-typed-root') && await page.getByRole('tabpanel').count() === 0);
   await page.click('#ps-back');
-  check("Back from direct review returns to the edited section", await page.isVisible('#ps-memory_limit') && (await page.inputValue('#ps-memory_limit')) === '1G');
-  await page.click('[data-ps-section="1"]');
-  check("sections open directly and preserve the draft", await page.isVisible("#ps-ext-gd"));
-  await page.click('[data-ps-section="0"]');
-  check("returning to Settings keeps edits and shows format help", (await page.inputValue("#ps-memory_limit")) === "1G" && (await page.textContent("#ps-memory_limit-hint")).includes("512M"));
-  await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-next");
-  await page.check("#ps-ext-gd"); await page.click("#ps-next");
-  await page.selectOption("#ps-xdebug", "install"); await page.click("#ps-next");
+  check('Back from review restores the draft and focuses its tab', await page.inputValue('#ps-memory_limit') === '1G' && await focusedId(page) === 'ps-tab-0');
+  await page.click('#ps-tab-1'); await page.check('#ps-ext-gd');
+  await page.click('#ps-tab-2'); await page.selectOption('#ps-xdebug','install');
+  await page.click('#ps-tab-0');
+  check('tab changes preserve edits across all sections', await page.inputValue('#ps-memory_limit') === '1G');
+  await page.click('#ps-tab-2'); await page.click('#ps-review');
   check("review includes changes and warnings", (await page.textContent("#ps-content")).includes("512M") && (await page.textContent("#ps-content")).includes("Example warning"));
   await page.fill("#ps-typed-root", "wrong"); await page.click("#ps-next");
   check("wrong folder blocks apply", !(await mockState(page)).apply);
@@ -3487,14 +3508,14 @@ async function testPhpSettings(browser) {
   await page.click("#ps-back-to-php");
   await page.evaluate(() => { window.__mockState.outcome = "rolled_back"; });
   await page.click("#php-open-settings"); await page.waitForSelector("#ps-memory_limit");
-  await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-next"); await page.click("#ps-next"); await page.click("#ps-next");
+  await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-review");
   await page.fill("#ps-typed-root", "D:\\fixture"); await page.click("#ps-next");
   await page.getByText("Changes rolled back").waitFor();
   check("a failed health check reports the rollback", (await page.textContent("#ps-status")).includes("rolled back"));
   await page.click("#ps-back-to-php");
   await page.evaluate(() => { window.__mockState.notElevated = true; });
   await page.click("#php-open-settings"); await page.waitForSelector("#ps-memory_limit");
-  await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-next"); await page.click("#ps-next"); await page.click("#ps-next");
+  await page.fill("#ps-memory_limit", "1G"); await page.click("#ps-review");
   check("non-administrators are offered elevation and cannot apply", await page.isDisabled("#ps-next") && await page.getByRole("button", { name: "Restart as administrator" }).isVisible());
   await page.close();
   const launch = await browser.newPage();
@@ -6217,6 +6238,7 @@ async function testAppShell(browser) {
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   const current =() => page.evaluate(() => [...document.querySelectorAll('#app-sidebar [aria-current="page"]')].map(b => b.dataset.taskDestination).join());
   check("sidebar marks Home on launch", (await current()) === "choose");
+  check('return controls are explicit Back buttons rather than breadcrumbs', await page.locator('.back-navigation button').count() >= 7 && await page.locator('.back-navigation button').evaluateAll(buttons=>buttons.every(button=>/^Back to (PHP|Components|Home)$/.test(button.textContent))) && await page.locator('nav[aria-label="Breadcrumb"]').count() === 0);
   await page.locator("#first-run-note").waitFor({ state: "visible" });
   check("first run: no XAMPP folder shows the Choose your XAMPP folder callout on Home", await page.isVisible("#first-run-note"));
   await page.locator("#mode-parts").locator("xpath=ancestor::li").click({ position: { x: 8, y: 8 } });

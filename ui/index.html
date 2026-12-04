@@ -270,7 +270,7 @@
     <div class="app narrow-app" id="mariadb-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="mariadb-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="mariadb-change-mode" class="secondary">Back to Components</button></div>
           <h1 class="brand-title">Update MariaDB</h1>
         </div>
       </header>
@@ -466,7 +466,7 @@
     <div class="app narrow-app" id="phpmyadmin-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="phpmyadmin-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="phpmyadmin-change-mode" class="secondary">Back to Components</button></div>
           <h1 class="brand-title">Update phpMyAdmin</h1>
         </div>
       </header>
@@ -1082,7 +1082,7 @@
 <div class="app narrow-app extra-component-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="other-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="other-change-mode" class="secondary">Back to Components</button></div>
           <h1 class="brand-title" data-component-subtitle></h1>
         </div>
       </header>
@@ -1124,7 +1124,7 @@
     </template>
 
     <div class="app narrow-app" id="php-versions-app" hidden>
-      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="pv-back" class="ghost">PHP</button><span aria-hidden="true">›</span></nav><h1 class="brand-title">PHP versions</h1></div></header>
+      <header class="app-header"><div class="brand"><div class="back-navigation"><button type="button" id="pv-back" class="secondary">Back to PHP</button></div><h1 class="brand-title">PHP versions</h1></div></header>
       <main id="php-versions-main" class="auto-main">
         <section class="card auto-card" aria-labelledby="pv-title">
           <h2 id="pv-title" class="page-title" tabindex="-1">Installed PHP versions</h2>
@@ -1147,18 +1147,23 @@
     </div>
 
     <div class="app narrow-app" id="php-settings-app" hidden>
-      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ps-back-to-php" class="ghost">PHP</button><span aria-hidden="true">›</span></nav><h1 class="brand-title">PHP settings</h1></div></header>
+      <header class="app-header"><div class="brand"><div class="back-navigation"><button type="button" id="ps-back-to-php" class="secondary">Back to PHP</button></div><h1 class="brand-title">PHP settings</h1></div></header>
       <main id="php-settings-main" class="auto-main">
         <section class="card auto-card" aria-labelledby="ps-title">
           <h2 id="ps-title" class="page-title" tabindex="-1">Settings</h2>
-          <nav id="ps-sections" class="section-links" aria-label="PHP settings sections">
-            <button type="button" data-ps-section="0" class="ghost">Settings</button><button type="button" data-ps-section="1" class="ghost">Extensions</button><button type="button" data-ps-section="2" class="ghost">Xdebug</button>
-          </nav>
+          <div id="ps-sections" class="settings-tabs" role="tablist" aria-label="PHP settings">
+            <button type="button" id="ps-tab-0" data-ps-section="0" role="tab" aria-controls="ps-panel-0" aria-selected="true" tabindex="0">Settings</button>
+            <button type="button" id="ps-tab-1" data-ps-section="1" role="tab" aria-controls="ps-panel-1" aria-selected="false" tabindex="-1">Extensions</button>
+            <button type="button" id="ps-tab-2" data-ps-section="2" role="tab" aria-controls="ps-panel-2" aria-selected="false" tabindex="-1">Xdebug</button>
+          </div>
           <p id="ps-step" class="field-hint"></p>
           <div id="ps-error" class="error-summary" role="alert" tabindex="-1" hidden></div>
           <p id="ps-status" class="result-line" role="status"></p>
+          <div id="ps-panel-0" role="tabpanel" aria-labelledby="ps-tab-0" tabindex="0"></div>
+          <div id="ps-panel-1" role="tabpanel" aria-labelledby="ps-tab-1" tabindex="0" hidden></div>
+          <div id="ps-panel-2" role="tabpanel" aria-labelledby="ps-tab-2" tabindex="0" hidden></div>
           <div id="ps-content"></div>
-          <div class="wizard-footer"><button type="button" id="ps-back" class="secondary wizard-back">Back</button><button type="button" id="ps-next" class="secondary">Next section</button><button type="button" id="ps-review" class="primary-action">Review changes</button></div>
+          <div class="wizard-footer"><button type="button" id="ps-back" class="secondary wizard-back" hidden>Back to settings</button><button type="button" id="ps-next" class="primary-action" hidden>Apply changes</button><button type="button" id="ps-review" class="primary-action">Review changes</button></div>
         </section>
       </main>
     </div>
@@ -1167,7 +1172,7 @@
     <div class="app narrow-app" id="php-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="php-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="php-change-mode" class="secondary">Back to Components</button></div>
           <h1 class="brand-title">Update PHP</h1>
         </div>
       </header>
@@ -1430,7 +1435,7 @@
     <div class="app narrow-app" id="auto-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ap-change-mode" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="ap-change-mode" class="secondary">Back to Home</button></div>
           <h1 class="brand-title">Automatic upgrade</h1>
         </div>
       </header>

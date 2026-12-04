@@ -461,23 +461,12 @@ samp {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-/* "Components ›" before the page title; the link is the flow's old back button. */
-.brand:has(> .breadcrumb) {
+/* Return actions stay buttons, with their destination named explicitly. */
+.brand:has(> .back-navigation) {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.15rem;
-}
-
-.breadcrumb {
-  display: flex;
-  align-items: center;
-  color: var(--text-muted);
-}
-
-.breadcrumb button {
-  min-height: 0;
-  padding: 0.15rem 0.45rem;
-  text-decoration: underline;
+  gap: .5rem 1rem;
 }
 
 .brand .brand-title {
@@ -1993,8 +1982,12 @@ select[aria-invalid="true"] {
 #settings-app .settings-section { scroll-margin-top: calc(var(--settings-header-h, 5.5rem) + var(--settings-nav-h, 5rem) + 1rem); }
 .shell-scroll:has(#settings-app:not([hidden])) { scroll-padding-top: 0; }
 .settings-advanced > summary { font-weight: 600; }
-.section-links { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
-.section-links [aria-current] { background: var(--primary-soft); color: var(--primary-on-soft); }
+.settings-tabs { display: flex; gap: .25rem; margin: .75rem 0; border-bottom: 1px solid var(--border); }
+.settings-tabs [role="tab"] { border: 0; border-bottom: 3px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: transparent; color: var(--text-secondary); }
+.settings-tabs [aria-selected="true"] { border-bottom-color: var(--primary); background: var(--primary-soft); color: var(--primary-on-soft); }
+#php-settings-app [role="tabpanel"]:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+@media (forced-colors: active) { .settings-tabs [aria-selected="true"] { border-bottom-color: Highlight; } }
+@media (max-width: 480px) { .settings-tabs [role="tab"] { flex: 1; min-width: 0; padding-inline: .4rem; } }
 .settings-danger { border-color: var(--danger-border); background: var(--danger-tint); }
 .settings-danger > h3 { color: var(--danger-strong); }
 .settings-savebar { margin: 1rem -1.5rem 0; border-radius: 0; justify-content: space-between; }

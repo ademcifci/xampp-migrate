@@ -31,33 +31,37 @@ export function initPhpSettings(host: { back(): void }) {
   let step = 0, busy = false, values: Record<string, string> = {}, extensions: Record<string, boolean> = {}, action: Changes["xdebug"] = null;
   let review: Review | null = null;
   let completed = false, lastSection = 0;
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-ps-section]"));
   function syncNavigation() {
     const recovering = !!status?.journal || !!status?.error;
-    $("ps-sections").hidden = recovering || completed;
+    $("ps-sections").hidden = recovering || completed || step === 3;
     $("ps-sections").inert = busy;
-    button("ps-review").hidden = recovering || completed || step >= 2;
+    button("ps-review").hidden = recovering || completed || step === 3;
     button("ps-review").disabled = busy || !view;
-    document.querySelectorAll<HTMLButtonElement>("[data-ps-section]").forEach(button => {
+    tabs.forEach((button, index) => {
       button.disabled = busy || !view;
-      if (Number(button.dataset.psSection) === step) button.setAttribute("aria-current", "page");
-      else button.removeAttribute("aria-current");
+      const selected = index === (step === 3 ? lastSection : step);
+      button.setAttribute("aria-selected", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      $(`ps-panel-${index}`).hidden = recovering || completed || index !== step;
     });
+    $("ps-content").hidden = !recovering && !completed && step !== 3;
   }
   const error = (message: string) => { $("ps-error").textContent = message; $("ps-error").hidden = false; $("ps-error").focus(); };
   const changes = (): Changes => ({ settings: Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== (boolKeys.has(key) ? normalBool(view!.values[key] ?? "") : view!.values[key]))), extensions: Object.fromEntries(view!.extensions.filter(e => extensions[e.name] !== e.enabled).map(e => [e.name, extensions[e.name]])), xdebug: action });
   function line(label: string, text: string) { const p = node("p"); const strong = node("strong", `${label}: `); p.append(strong, document.createTextNode(text)); return p; }
   function render() {
-    const content = $("ps-content"); content.replaceChildren(); $("ps-error").hidden = true;
     const recovering = !!status?.journal || !!status?.error;
+    const content = $(recovering || step === 3 ? "ps-content" : `ps-panel-${step}`);
+    content.replaceChildren(); $("ps-error").hidden = true;
     const names = ["Settings", "Extensions", "Xdebug", "Review and apply"];
     $("ps-title").textContent = recovering ? "Recover PHP settings" : names[step];
-    $("ps-step").textContent = recovering ? "" : step === 3 ? "Review all selected changes before applying." : "Choose a section, then review your changes.";
+    $("ps-step").textContent = recovering ? "" : step === 3 ? "Review all selected changes before applying." : "Choose a tab, then review your changes.";
     syncNavigation();
-    button("ps-back").hidden = recovering || step === 0;
-    button("ps-next").hidden = recovering;
+    button("ps-back").hidden = recovering || step !== 3;
+    button("ps-back").textContent = `Back to ${names[lastSection]}`;
+    button("ps-next").hidden = recovering || step !== 3;
     button("ps-next").disabled = busy || !view;
-    button("ps-next").textContent = step === 3 ? "Apply changes" : step === 2 ? "Review changes" : "Next section";
-    button("ps-next").className = step >= 2 ? "primary-action" : "secondary";
     if (recovering) {
       content.append(node("p", status?.error ? `The recovery record could not be read: ${status.error}. Keep the work folder and resolve the record before changing PHP.` : `An interrupted change stopped at ${status?.journal?.step}. Recover restores the saved files and restarts Apache.`));
       if (status?.journal) confirmFields(content, true);
@@ -131,28 +135,39 @@ export function initPhpSettings(host: { back(): void }) {
   }
   async function showSection(next: number) {
     if (busy || !view || completed || status?.journal || status?.error) return;
-    if (next === 3 || (step === 0 && next === 1)) {
+    if (next === 3) {
+      const panel = $(`ps-panel-${step}`);
       busy = true; syncNavigation(); button("ps-next").disabled = true;
-      $("ps-content").inert = true; $("ps-status").textContent = "Checking your changes…";
+      panel.inert = true; $("ps-status").textContent = "Checking your changes…";
       try { review = await invoke<Review>("php_settings_review", { changes: changes(), expectedHash: view.ini_hash }); }
       catch (e) { error(String(e)); return; }
-      finally { busy = false; $("ps-content").inert = false; syncNavigation(); button("ps-next").disabled = false; $("ps-status").textContent = ""; }
+      finally { busy = false; panel.inert = false; syncNavigation(); button("ps-next").disabled = false; $("ps-status").textContent = ""; }
     }
     if (next === 3) lastSection = step;
-    step = next; render(); $("ps-title").focus();
+    step = next; render();
+    if (next === 3) $("ps-title").focus();
   }
-  document.querySelectorAll<HTMLButtonElement>("[data-ps-section]").forEach(button => {
-    button.addEventListener("click", () => void showSection(Number(button.dataset.psSection)));
+  tabs.forEach((button, index) => {
+    button.addEventListener("click", () => void showSection(index));
+    button.addEventListener("keydown", event => {
+      let next: number;
+      if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = tabs.length - 1;
+      else return;
+      event.preventDefault();
+      if (busy || !view) return;
+      tabs[next].focus();
+      void showSection(next);
+    });
   });
   button("ps-review").addEventListener("click", () => void showSection(3));
   button("ps-back-to-php").addEventListener("click", () => { if (!busy) host.back(); });
-  button("ps-back").addEventListener("click", () => { if (!busy && step > 0) { step = step === 3 ? lastSection : step - 1; render(); $("ps-title").focus(); } });
-  button("ps-next").addEventListener("click", () => { void (async () => {
-    if (busy || !view) return;
-    if (step === 3) { await run(false); return; }
-    await showSection(step + 1);
-  })(); });
+  button("ps-back").addEventListener("click", () => { if (!busy && step === 3) { step = lastSection; render(); tabs[step].focus(); } });
+  button("ps-next").addEventListener("click", () => { if (!busy && view && step === 3) void run(false); });
   async function enter() {
+    $("ps-content").replaceChildren();
     completed = false; status = null; step = 0; view = null; review = null; action = null; $("ps-status").textContent = "Reading PHP settings…"; render(); $("ps-title").focus();
     try {
       [status, elevated] = await Promise.all([invoke<Status>("php_settings_status"), invoke<boolean>("get_elevation_status").catch(() => false)]);
