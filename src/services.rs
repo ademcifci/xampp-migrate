@@ -121,8 +121,8 @@ pub fn resolve_production_apache_service(production_root: &Path) -> Result<Strin
     find_owned_service(&services, production_root, APACHE_EXE)
 }
 
-const APACHE_EXE: &str = "apache\\bin\\httpd.exe";
-const MYSQLD_EXE: &str = "mysql\\bin\\mysqld.exe";
+pub(crate) const APACHE_EXE: &str = "apache\\bin\\httpd.exe";
+pub(crate) const MYSQLD_EXE: &str = "mysql\\bin\\mysqld.exe";
 
 /// Pure matching logic split out from `resolve_production_services` so it's
 /// testable without a real `sc.exe` call.
@@ -135,21 +135,31 @@ pub(crate) fn resolve_services_from_list(
     Ok((apache, mysql))
 }
 
-/// The one service whose executable is `production_root/relative`.
-pub(crate) fn find_owned_service(
-    services: &[crate::discover::ServiceInfo],
+/// Every service whose executable is `production_root/relative`.
+pub(crate) fn owned_services<'a>(
+    services: &'a [crate::discover::ServiceInfo],
     production_root: &Path,
     relative: &str,
-) -> Result<String> {
+) -> Result<Vec<&'a crate::discover::ServiceInfo>> {
     let expected = crate::safety_io::normalized(&production_root.join(relative))?;
-    let matches: Vec<_> = services
+    Ok(services
         .iter()
         .filter(|s| {
             service_executable(&s.image_path)
                 .and_then(|p| crate::safety_io::normalized(&p).ok())
                 .is_some_and(|p| p == expected)
         })
-        .collect();
+        .collect())
+}
+
+/// The one service whose executable is `production_root/relative`.
+pub(crate) fn find_owned_service(
+    services: &[crate::discover::ServiceInfo],
+    production_root: &Path,
+    relative: &str,
+) -> Result<String> {
+    let matches = owned_services(services, production_root, relative)?;
+    let expected = crate::safety_io::normalized(&production_root.join(relative))?;
     match matches.len() {
         1 => Ok(matches[0].name.clone()),
         0 => Err(MigrateError::GateBlocked(not_registered_message(
@@ -178,7 +188,7 @@ fn not_registered_message(production_root: &Path, relative: &str, expected: &Pat
         "{component} isn't installed as a Windows service for {root} (no service runs {exe}). The XAMPP \
          installer doesn't do this by itself. Open the XAMPP Control Panel as administrator (right-click it, \
          Run as administrator), stop {component}, tick the box in the Service column next to {component}, \
-         and start it again; do the same for the other one if it isn't ticked. Then run the checks again. \
+         and start it again; do the same for the other one if it isn't ticked. Or let XAMPP Toolbox register them: Home, Install as services. Then run the checks again. \
          Portable XAMPP (on a USB stick, or unpacked from the .zip or .7z) isn't supported",
         root = production_root.display(),
         exe = expected.display(),

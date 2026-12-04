@@ -70,11 +70,16 @@
             <summary>Why?</summary>
             <p>
               The XAMPP installer doesn’t do this by itself: open the XAMPP Control Panel as administrator
-              and tick the box in the Service column next to Apache and MySQL (MariaDB). Portable XAMPP (on a USB
+              and tick the box in the Service column next to Apache and MySQL (MariaDB), or let XAMPP Toolbox do it with Install as services. Portable XAMPP (on a USB
               stick, or unpacked from the .zip or .7z) isn’t supported.
             </p>
           </details>
+          <div class="action-row">
+            <button type="button" id="services-install" hidden>Install as services</button>
+            <button type="button" id="services-relaunch" class="secondary" hidden>Restart as administrator</button>
+          </div>
         </div>
+        <p id="services-setup-status" class="status" role="status" aria-live="polite" tabindex="-1"></p>
         <ul class="mode-choices">
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>Automatic upgrade</h3>
@@ -2087,6 +2092,11 @@
             <label for="settings-allow-production-cutover">Allow production cutover writes</label>
           </div>
           <p class="field-hint checkbox-hint">Requires <em>both</em> this checkbox and <code>XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1</code> set before launch — deliberately not settable from here either; see below.</p>
+          <div class="action-row">
+            <button type="button" id="services-remove" class="danger-outline" aria-describedby="services-remove-hint" disabled>Remove the services XAMPP Toolbox created</button>
+          </div>
+          <p id="services-remove-hint" class="field-hint">Only enabled when XAMPP Toolbox installed Apache or MariaDB as services for this XAMPP folder. Services you or the XAMPP Control Panel created are never removed.</p>
+          <p id="services-remove-status" class="status" role="status" aria-live="polite" tabindex="-1"></p>
         </section>
 
         <details class="details-block">

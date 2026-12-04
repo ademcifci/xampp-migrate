@@ -165,6 +165,12 @@ enum Commands {
         #[command(subcommand)]
         command: ReleaseCommands,
     },
+    /// Register Apache and MariaDB as Windows services (like the XAMPP
+    /// Control Panel's Service boxes), or remove the ones Toolbox created
+    Services {
+        #[command(subcommand)]
+        command: ServicesCommands,
+    },
     /// Update PHP only (replace the php folder; Apache and MariaDB stay)
     Php {
         #[command(subcommand)]
@@ -1047,6 +1053,26 @@ enum PhpCommands {
     TestInstance {
         #[command(subcommand)]
         command: TestInstanceCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServicesCommands {
+    /// Which services this install has (read-only)
+    Status,
+    /// Create the Apache2.4 and mysql services; without --approve, only says what it would do
+    Install {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: Option<String>,
+    },
+    /// Remove the services Toolbox created; without --approve, only says what it would do
+    Remove {
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        confirm_root: Option<String>,
     },
 }
 
@@ -3353,6 +3379,56 @@ fn run_cli(cli: Cli, work_root: PathBuf) -> anyhow::Result<()> {
                 }
             }
         },
+        Commands::Services { command } => {
+            use xampp_toolbox::service_setup as setup;
+            let root = xampp_toolbox::mariadb_update::resolve_root(cli.xampp_root.as_deref())?;
+            let status = setup::status(&root, &work_root)?;
+            let (approve, typed, install) = match command {
+                ServicesCommands::Status => {
+                    println!("{}", serde_json::to_string_pretty(&status)?);
+                    return Ok(());
+                }
+                ServicesCommands::Install {
+                    approve,
+                    confirm_root,
+                } => (approve, confirm_root, true),
+                ServicesCommands::Remove {
+                    approve,
+                    confirm_root,
+                } => (approve, confirm_root, false),
+            };
+            if !approve {
+                println!(
+                    "Dry run, nothing changed. Would {} for {}.\nCurrent state: {}\nRe-run with --approve and --confirm-root to do it.",
+                    if install {
+                        format!(
+                            "register {} and {} for whichever of Apache and MariaDB has no service yet",
+                            setup::APACHE_SERVICE,
+                            setup::MARIADB_SERVICE
+                        )
+                    } else {
+                        "remove only the services recorded as created by XAMPP Toolbox".into()
+                    },
+                    root.display(),
+                    serde_json::to_string(&status)?
+                );
+                return Ok(());
+            }
+            anyhow::ensure!(
+                production_writes_allowed(approve),
+                "changing services needs XAMPP_TOOLBOX_ALLOW_PRODUCTION_WRITES=1 with --approve"
+            );
+            xampp_toolbox::component_swap::confirm_typed_root(
+                typed.as_deref().unwrap_or_default(),
+                &root,
+            )?;
+            let report = if install {
+                setup::install(&root, &work_root)?
+            } else {
+                setup::remove(&root, &work_root)?
+            };
+            println!("{}", report.message);
+        }
         Commands::Php { command } => match command {
             PhpCommands::Versions { command } => {
                 use xampp_toolbox::php_update::{kept, switch};

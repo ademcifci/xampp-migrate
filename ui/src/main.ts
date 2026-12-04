@@ -1,4 +1,5 @@
 import { initServers } from "./servers";
+import { initServiceSetup, refreshServiceRemove, refreshServiceSetupButtons } from "./service-setup";
 import { initLogViewer } from "./log-viewer";
 import { invoke, initDiagnostics, redactSessionSecrets } from "./diagnostics";
 import { initCurrentStack } from "./current-stack";
@@ -1712,6 +1713,7 @@ function showMode(mode: Mode, moveFocus = true) {
   } else if (mode === "settings") {
     document.title = `Settings — ${APP_TITLE}`;
     updateSettingsDirty();
+    void refreshServiceRemove();
     if (moveFocus) ($("settings-title") as HTMLHeadingElement).focus();
   } else if (mode === "wizardSteps") {
     document.title = `Run a step out of sequence — ${APP_TITLE}`;
@@ -1873,6 +1875,7 @@ async function refreshHomeNotices() {
     try { notService = ((await invoke<{ rows: { id: string; how: string }[] } | null>("servers_snapshot"))?.rows ?? []).some(r => (r.id === "apache" || r.id === "mariadb") && !/^(?:windows )?service/i.test(r.how)); } catch { /* quiet: only a hint */ }
   }
   $("services-notice").hidden = !notService;
+  if (notService) void refreshServiceSetupButtons();
 }
 
 /** First-run Detect and Browse fill the XAMPP folder and save it, like Settings does. */
@@ -1893,6 +1896,7 @@ async function chooseXamppRoot(pick: () => Promise<string | null | undefined>) {
 }
 
 function initModes() {
+  initServiceSetup();
   $("first-run-detect").addEventListener("click", () => void chooseXamppRoot(async () => (await invoke<{ root: string } | null>("detect_install", { dbPassword: dbPassword() }))?.root));
   $("first-run-browse").addEventListener("click", () => void chooseXamppRoot(() => invoke<string | null>("pick_folder")));
   $("parts-open-settings").addEventListener("click", () => $("mode-settings").click());

@@ -15,6 +15,7 @@ mod phpmyadmin_update_commands;
 mod power;
 mod recovery_copy_commands;
 mod servers_commands;
+mod service_setup_commands;
 mod settings_store;
 mod sites_commands;
 mod state;
@@ -212,6 +213,9 @@ pub fn run() {
             mailpit_commands::mailpit_status,
             servers_commands::servers_snapshot,
             servers_commands::servers_action,
+            service_setup_commands::service_setup_status,
+            service_setup_commands::service_setup_install,
+            service_setup_commands::service_setup_remove,
             mailpit_commands::mailpit_pin_newest,
             mailpit_commands::mailpit_setup,
             mailpit_commands::mailpit_start,

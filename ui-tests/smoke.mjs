@@ -3484,6 +3484,74 @@ async function testPhpSettings(browser) {
   await launch.close();
 }
 
+async function testServiceSetup(browser) {
+  console.log("Install Apache and MariaDB as Windows services");
+  const open = async (state) => {
+    const page = await browser.newPage();
+    await withMockedTauri(page, async (cmd, args, state) => {
+      const row = (id) => ({ id, name: id, version: null, status: "Stopped", how: state.installed ? "Windows service" : "Not a service", pids: [], ports: [], can_start: false, can_stop: false, can_restart: false, needs_admin_start: false, needs_admin_stop: false, needs_admin_restart: false, stop_needs_password: false, reason: null });
+      switch (cmd) {
+        case "get_settings": return { work_root: "D:\\xampp-toolbox-work", xampp_root: "D:\\fixture", staged_version: "8.2.12", rollback_root: "" };
+        case "servers_snapshot": return { root: "D:\\fixture", elevated: state.elevated, rows: [row("apache"), row("mariadb")] };
+        case "get_elevation_status": return state.elevated;
+        case "plugin:dialog|ask": return true;
+        case "service_setup_status": return { created: state.created };
+        case "service_setup_install":
+          state.installs++;
+          if (state.refuse) throw "A Windows service named mysql already exists and runs C:\\other\mysqld.exe";
+          state.installed = true; state.created = ["Apache2.4", "mysql"];
+          return { changed: state.created, left: [], message: "Installed Apache and MariaDB as Windows services; both are running and start with Windows." };
+        case "service_setup_remove":
+          state.removes++; state.created = [];
+          return { changed: ["Apache2.4", "mysql"], left: [], message: "Removed Apache2.4, mysql." };
+        case "list_known_releases": case "cutover_wizard_list_steps": return [];
+        default: return null;
+      }
+    }, { installed: false, installs: 0, removes: 0, created: [], refuse: false, ...state });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    return page;
+  };
+  const asked = (page) => page.evaluate(() => window.__invokeLog.filter((c) => c.cmd.startsWith("plugin:dialog|")).map((c) => String(c.args?.message)));
+
+  let page = await open({ elevated: true, refuse: true });
+  await page.waitForSelector("#services-install:not([hidden])");
+  check("elevated: Install as services is offered, Restart as administrator is not", await page.isVisible("#services-install") && await page.isHidden("#services-relaunch"));
+  await page.click("#services-install");
+  await page.waitForFunction(() => window.__mockState.installs === 1);
+  check("the confirmation explains both services and the Control Panel", (await asked(page)).some((m) => m.includes("register Apache as Apache2.4 and MariaDB as mysql") && m.includes("Stop them in the XAMPP Control Panel first")));
+  await page.waitForFunction(() => document.querySelector("#services-setup-status").textContent.includes("already exists"));
+  check("a refusal is shown in the live region and the notice stays", (await page.textContent("#services-setup-status")).includes("C:\\other\mysqld.exe") && await page.isVisible("#services-notice") && await page.getAttribute("#services-setup-status", "role") === "status");
+  check("focus returns to the button after a refusal", await page.evaluate(() => document.activeElement?.id === "services-install"));
+  await page.evaluate(() => { window.__mockState.refuse = false; });
+  await page.click("#services-install");
+  await page.waitForFunction(() => window.__mockState.installs === 2);
+  await page.waitForSelector("#services-notice", { state: "hidden" });
+  check("after a successful install the notice hides and the result is announced", (await page.textContent("#services-setup-status")).includes("Installed Apache and MariaDB") && await page.evaluate(() => document.activeElement?.id === "services-setup-status"));
+  await page.close();
+
+  page = await open({ elevated: false });
+  await page.waitForSelector("#services-relaunch:not([hidden])");
+  check("not elevated: Restart as administrator replaces Install", await page.isHidden("#services-install") && await page.isVisible("#services-relaunch"));
+  await page.close();
+
+  page = await open({ elevated: true, installed: true, created: [] });
+  check("services present: no notice", await page.isHidden("#services-notice"));
+  await page.click("#mode-settings");
+  await page.waitForSelector("#services-remove");
+  check("Remove is disabled while the record lists no services", await page.isDisabled("#services-remove"));
+  await page.close();
+
+  page = await open({ elevated: true, installed: true, created: ["Apache2.4", "mysql"] });
+  await page.click("#mode-settings");
+  await page.waitForFunction(() => !document.querySelector("#services-remove").disabled);
+  check("Remove is labelled and enabled with recorded services", await page.getByRole("button", { name: "Remove the services XAMPP Toolbox created" }).isEnabled());
+  await page.click("#services-remove");
+  await page.waitForFunction(() => window.__mockState.removes === 1);
+  await page.waitForFunction(() => document.querySelector("#services-remove-status").textContent.includes("Removed"));
+  check("remove asks first, reports, and disables itself again", (await asked(page)).some((m) => m.includes("Remove the Windows services XAMPP Toolbox created")) && await page.isDisabled("#services-remove"));
+  await page.close();
+}
+
 async function testServers(browser) {
   console.log("Servers: status, actions and refresh");
   const page = await browser.newPage();
@@ -6234,6 +6302,7 @@ async function main() {
         await testTomcatSwitch(browser);
         await testMailpit(browser);
         await testServers(browser);
+        await testServiceSetup(browser);
       await testPhpSettings(browser);
         await testLogViewer(browser, BASE_URL, withMockedTauri, check);
       } else if (process.env.XM_TEST_SCENARIO === "logs") {
@@ -6335,6 +6404,7 @@ async function main() {
       await testTomcatSwitch(browser);
       await testMailpit(browser);
       await testServers(browser);
+      await testServiceSetup(browser);
       await testPhpSettings(browser);
       await testPhpVersions(browser, BASE_URL, withMockedTauri, check);
       await testLogViewer(browser, BASE_URL, withMockedTauri, check);

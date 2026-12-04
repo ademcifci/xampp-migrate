@@ -62,6 +62,7 @@ pub mod rehearse;
 pub mod release;
 pub mod release_discovery;
 pub mod safety_io;
+pub mod service_setup;
 pub mod services;
 pub mod stage;
 pub mod test_db;

@@ -2,6 +2,20 @@
 
 ## Start here
 
+### 2026-12-04: UI/UX review fixed; Install-as-services built (unreleased)
+
+`8de600a` fixes all 12 findings of `docs/UI_UX_REVIEW_2026-12-04.md` (reflow menu
+under 700px, first-run folder prompt, conditional services notice, Upgrade XAMPP
+nav item, consistent folder names, Servers "More", log times/counts).
+Next commit adds **option A, Install as services** (`src/service_setup.rs`, Home
+button, Settings › Danger zone remove, `xampp-toolbox services status|install|remove`).
+Owner decisions: automatic start type; Remove only deletes services recorded in
+`<work>\service-setup.json`; refuse while Apache/MariaDB run from the Control Panel.
+Fake-based tests only; the ignored real test (`real_services_install_run_and_remove`,
+needs elevation and `XAMPP_TOOLBOX_TEST_VENDOR_ROOT`) has not run. Qualify on the VM:
+remove services in the Control Panel, confirm the notice, install via Toolbox, then
+a PHP switch and Servers. Needs a 3.5.0 build.
+
 ### 2026-12-04: owner installed 3.4.3 on Windows11; bulk controls confirmed
 
 Owner reports the three global carry controls now work as intended.
