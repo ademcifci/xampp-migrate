@@ -41,14 +41,14 @@ fn write_fake_xampp_zip(path: &Path) {
     zip.finish().unwrap();
 }
 
-fn pin_fake_release(work_root: &Path, version: &str, zip_path: &Path, zip_name: &str) {
+fn pin_fake_release(work_root: &Path, version: &str, zip_path: &Path) {
     let sha256 = sha256_file(zip_path).unwrap();
     pin_release(
         work_root,
         XamppRelease {
             version: version.to_string(),
-            zip_name: zip_name.to_string(),
-            download_url: "https://example.invalid/not-a-real-download".to_string(),
+            zip_name: format!("xampp-windows-x64-{version}-0-VS16.zip"),
+            download_url: format!("https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/{version}/xampp-windows-x64-{version}-0-VS16.zip"),
             expected_sha256: sha256,
             zip_size_bytes: None,
         },
@@ -61,7 +61,7 @@ fn stages_a_pinned_fixture_zip_end_to_end() {
     let work_root = temp_dir("stage-ok");
     let zip_path = work_root.join("fixture.zip");
     write_fake_xampp_zip(&zip_path);
-    pin_fake_release(&work_root, "9.9.9", &zip_path, "fixture.zip");
+    pin_fake_release(&work_root, "9.9.9", &zip_path);
 
     let report = run_stage(StageOptions {
         work_root: work_root.clone(),
@@ -93,8 +93,8 @@ fn rejects_an_archive_that_does_not_match_the_pinned_hash() {
         &work_root,
         XamppRelease {
             version: "9.9.8".to_string(),
-            zip_name: "fixture.zip".to_string(),
-            download_url: "https://example.invalid/not-a-real-download".to_string(),
+            zip_name: "xampp-windows-x64-9.9.8-0-VS16.zip".to_string(),
+            download_url: "https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/9.9.8/xampp-windows-x64-9.9.8-0-VS16.zip".to_string(),
             expected_sha256: "0".repeat(64),
             zip_size_bytes: None,
         },
@@ -125,7 +125,7 @@ fn refuses_to_restage_without_force_then_succeeds_with_it() {
     let work_root = temp_dir("stage-force");
     let zip_path = work_root.join("fixture.zip");
     write_fake_xampp_zip(&zip_path);
-    pin_fake_release(&work_root, "9.9.7", &zip_path, "fixture.zip");
+    pin_fake_release(&work_root, "9.9.7", &zip_path);
 
     let opts = |force: bool| StageOptions {
         work_root: work_root.clone(),
@@ -153,7 +153,7 @@ fn an_unfinished_stage_is_replaced_without_force_and_a_finished_one_is_kept() {
     let work_root = temp_dir("stage-unfinished");
     let zip_path = work_root.join("fixture.zip");
     write_fake_xampp_zip(&zip_path);
-    pin_fake_release(&work_root, "9.9.6", &zip_path, "fixture.zip");
+    pin_fake_release(&work_root, "9.9.6", &zip_path);
     let opts = |force: bool| StageOptions {
         work_root: work_root.clone(),
         version: "9.9.6".to_string(),

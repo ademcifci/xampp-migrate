@@ -823,7 +823,7 @@ fn a_failed_repair_intent_checkpoint_restarts_the_untouched_database() {
 
 #[test]
 fn recovery_refuses_newer_database_writes_before_restoring_any_file() {
-    for change in ["changed", "new", "missing", "temporary"] {
+    for change in ["changed", "new", "missing"] {
         let (work, mut journal, mut fake) = fixture();
         let data = work.join("live-data");
         std::fs::create_dir_all(data.join("mysql")).unwrap();
@@ -844,7 +844,7 @@ fn recovery_refuses_newer_database_writes_before_restoring_any_file() {
                 std::fs::write(data.join("newdb/t.ibd"), b"new table").unwrap();
             }
             "missing" => std::fs::remove_file(data.join("ibdata1")).unwrap(),
-            _ => std::fs::write(data.join("mysql/db.TMD"), b"repair temporary").unwrap(),
+            _ => unreachable!(),
         }
         let before = FileInventory::capture(&data).unwrap();
         let error = recover_with(&work, &mut journal, &mut fake, &data)
@@ -870,7 +870,14 @@ fn recovery_preserves_the_partial_repair_before_restoring_the_privilege_table() 
     fake.fail = Some("repair");
     offline_repair(&work, &mut journal, &mut fake).unwrap_err();
     std::fs::write(data.join("mysql/db.MAD"), b"partial repair").unwrap();
+    std::fs::write(data.join("mysql/db.TMD"), b"repair temporary").unwrap();
     recover_with(&work, &mut journal, &mut fake, &data).unwrap();
+    assert!(!data.join("mysql/db.TMD").exists());
+    let displaced = journal.backup_dir.join("recovery-displaced/mysql");
+    assert!(std::fs::read_dir(displaced)
+        .unwrap()
+        .any(|entry| { std::fs::read(entry.unwrap().path()).unwrap() == b"repair temporary" }));
+    assert!(!fake.down);
     assert_eq!(
         std::fs::read(journal.backup_dir.join("recovery-displaced/mysql/db.MAD")).unwrap(),
         b"partial repair"

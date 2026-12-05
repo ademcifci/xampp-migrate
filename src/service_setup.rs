@@ -276,14 +276,23 @@ fn undo(
     made: &[&Wanted],
     error: MigrateError,
 ) -> MigrateError {
+    let mut failed = Vec::new();
     for server in made.iter().rev() {
         let _ = env.stop(&server.name);
         if env.delete(&server.name).is_ok() {
             record.services.retain(|c| c.name != server.name);
+        } else {
+            failed.push(server.name.as_str());
         }
     }
     if let Err(e) = write_record(work, record) {
         return e;
+    }
+    if !failed.is_empty() {
+        let names = failed.join(", ");
+        return MigrateError::GateBlocked(format!(
+            "{error}\n\nCould not remove {names}; the services are still recorded. Use Remove services or `sc delete <service name>` for each one."
+        ));
     }
     match error {
         MigrateError::GateBlocked(m) => MigrateError::GateBlocked(format!(
@@ -497,6 +506,7 @@ mod tests {
         httpd_fails: bool,
         fail_start: Option<&'static str>,
         fail_run: Option<&'static str>,
+        fail_delete: Option<&'static str>,
         services: RefCell<Vec<ServiceInfo>>,
         calls: RefCell<Vec<String>>,
     }
@@ -516,6 +526,7 @@ mod tests {
                 httpd_fails: false,
                 fail_start: None,
                 fail_run: None,
+                fail_delete: None,
                 services: RefCell::default(),
                 calls: RefCell::default(),
             }
@@ -589,6 +600,9 @@ mod tests {
         }
         fn delete(&self, name: &str) -> Result<()> {
             self.log(format!("delete {name}"));
+            if self.fail_delete == Some(name) {
+                return Err(MigrateError::Other("delete refused".into()));
+            }
             self.services.borrow_mut().retain(|s| s.name != name);
             Ok(())
         }
@@ -689,6 +703,27 @@ mod tests {
             .any(|c| c.contains("ControlPanelApache")));
         assert_eq!(fake.services.borrow().len(), 1);
         assert!(read_record(&d.work).unwrap().services.is_empty());
+    }
+
+    #[test]
+    fn failed_cleanup_reports_and_keeps_the_service() {
+        let d = Dirs::new();
+        let mut fake = Fake::new(&d.root);
+        fake.fail_start = Some("XtbMysql");
+        fake.fail_delete = Some("XtbMysql");
+        let err = install_with(&fake, &d.root, &d.work, NAMES)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Could not remove XtbMysql") && err.contains("still recorded"));
+        assert_eq!(
+            read_record(&d.work)
+                .unwrap()
+                .services
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["XtbMysql"]
+        );
     }
 
     #[test]

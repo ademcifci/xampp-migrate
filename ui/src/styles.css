@@ -2374,11 +2374,11 @@ input[type="checkbox"].switch:disabled {
 
 .difference-group > summary > h3 { display: inline; margin: 0; font: inherit; }
 
-/* Servers: maintenance actions behind a native "More" disclosure, styled like the row's buttons. */
-.row-more > summary { cursor: pointer; padding: .2rem .65rem; min-height: 2rem; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-secondary); }
-.row-more > summary:hover { background: var(--surface-hover); }
-.row-more > summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: var(--focus-offset); }
-.row-more-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .35rem; }
+/* Servers: keep the menu above the scrolling table without enlarging a row. */
+#servers-list .row-actions { align-items: flex-start; }
+.row-more-chevron { display: inline-block; width: .4rem; height: .4rem; margin: 0 0 .2rem .45rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
+.row-more[aria-expanded="true"] .row-more-chevron { margin-bottom: 0; transform: rotate(225deg); }
+.row-more-actions:popover-open { position: fixed; inset: auto; margin: 0; width: 160px; padding: .4rem; display: flex; flex-direction: column; gap: .35rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-pop); }
 .home-versions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin: .5rem 0; }
 .home-versions dt { color: var(--text-muted); }
 .home-versions dd { margin: 0; font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }

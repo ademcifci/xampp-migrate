@@ -144,6 +144,7 @@ try {
         version       = $ver
         commit        = $provenance.commit
         dirty         = $provenance.dirty
+        tests_ran     = -not $SkipTests
         # Checked above: the MSI's app is this build's (bundle-type marker aside).
         msi_payload_matches_exe = $true
         # What the setup executable wraps: the MSI hashed above, unchanged

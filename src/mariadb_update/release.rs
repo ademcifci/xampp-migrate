@@ -530,6 +530,26 @@ pub fn ensure_archive(work_root: &Path, release: &MariaDbRelease) -> Result<Path
             release.zip_name
         )));
     }
+    let dir = format!(
+        "mariadb-{}/winx64-packages/{}",
+        release.version, release.zip_name
+    );
+    let allowed = [format!("{ARCHIVE_URL}{dir}"), format!("{MIRROR_URL}{dir}")];
+    if release.download_urls.is_empty()
+        || release
+            .download_urls
+            .iter()
+            .any(|url| !allowed.contains(url))
+        || release.expected_sha256.len() != 64
+        || !release
+            .expected_sha256
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(MigrateError::GateBlocked(
+            "invalid MariaDB release download URL or SHA-256".into(),
+        ));
+    }
     let path = archive_path(work_root, release);
     if path.is_file() {
         if archive_matches(&path, &release.expected_sha256)? {
