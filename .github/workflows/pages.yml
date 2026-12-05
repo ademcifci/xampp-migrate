@@ -28,8 +28,13 @@ jobs:
       - uses: actions/configure-pages@v5
         with:
           enablement: true
+      # Artifact names are scoped to the workflow *run*, not the attempt; re-runs
+      # would otherwise leave two "github-pages" blobs and deploy-pages aborts.
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: website
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
