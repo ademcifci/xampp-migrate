@@ -18,7 +18,7 @@ The desktop app also has a **Settings** screen: every field of the shared settin
 
 Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). Every finding from the audits so far is fixed or recorded in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md); the latest audit is listed in [docs/README.md](docs/README.md).
 
-Current version: **3.5.1**. Highlights since 3.2:
+Current version: **3.5.2**. Highlights since 3.2:
 
 - **Logs**: configured log-source discovery, bounded snapshots, filters, counts, timeline, paging, copy, export and follow in the desktop app, plus `logs list` and `logs show` in the CLI. Sources are the configured destinations; a running process's own settings are not verified. See [docs/GUI.md](docs/GUI.md#logs) and [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 - **Components**: separate PHP, MariaDB, phpMyAdmin, Tomcat, Mailpit (test mail), FileZilla (FTP) and Mercury (legacy mail) screens. PHP settings, Xdebug and kept PHP versions are under PHP; on Servers, **Manage PHP** on the Apache row opens that page.

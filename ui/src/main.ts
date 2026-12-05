@@ -1694,7 +1694,7 @@ function showMode(mode: Mode, moveFocus = true) {
   document.querySelectorAll<HTMLButtonElement>("[data-task-destination]").forEach(button => {
     const destination = button.dataset.taskDestination;
     const selected = destination === mode
-      || destination === "parts" && ["tomcat", "mailpit", "filezilla", "mercury", "php", "mariadb", "phpmyadmin"].includes(mode)
+      || destination === "parts" && ["tomcat", "mailpit", "filezilla", "mercury", "php", "php-settings", "php-versions", "mariadb", "phpmyadmin"].includes(mode)
       || destination === "auto" && ["advanced"].includes(mode)
       || destination === "choose" && ["recovery", "wizardSteps"].includes(mode);
     if (selected) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
@@ -1864,16 +1864,49 @@ async function showPhpSecurityNote() {
 }
 
 /** Home: ask for the XAMPP folder on first run; warn about servers that aren't Windows services. */
+let homeGeneration = 0;
+type RecoveryRecord = { what: string; file: string; detail: string };
+function showHomeRecovery(records: RecoveryRecord[]) {
+  $("home-recovery").hidden = !records.length;
+  $("home-recovery-records").replaceChildren(...records.map(record => {
+    const item = document.createElement("li");
+    item.textContent = `${record.what}: ${record.detail.replace(/_/g, " ")}`;
+    return item;
+  }));
+}
 async function refreshHomeNotices() {
+  const generation = ++homeGeneration;
+  if (operationInProgress()) { $("home-servers-note").textContent = "Operation in progress. Server status will refresh when it finishes."; return; }
   let root = "";
   try { root = (await invoke<AppSettings | null>("get_settings"))?.xampp_root?.trim() ?? ""; } catch { /* keep the prompt */ }
+  if (generation !== homeGeneration) return;
   $("first-run-note").hidden = !!root;
+  $("home-overview").hidden = !root;
+  $("home-stack-root").textContent = root;
+  $("home-servers").replaceChildren();
+  $("home-servers-note").textContent = root ? "Checking servers…" : "Choose a XAMPP folder to see server status.";
   let notService = false;
   if (root) {
-    try { notService = ((await invoke<{ rows: { id: string; how: string }[] } | null>("servers_snapshot"))?.rows ?? []).some(r => (r.id === "apache" || r.id === "mariadb") && !/^(?:windows )?service/i.test(r.how)); } catch { /* quiet: only a hint */ }
+    try {
+      const snapshot = await invoke<{ rows: { id: string; name: string; status: string; how: string }[] }>("servers_snapshot");
+      if (generation !== homeGeneration || operationInProgress()) return;
+      notService = snapshot.rows.some(r => (r.id === "apache" || r.id === "mariadb") && !/^(?:windows )?service/i.test(r.how));
+      $("home-servers").replaceChildren(...snapshot.rows.map(row => {
+        const item = document.createElement("li");
+        item.textContent = `${row.name || row.id}: ${row.status || "Unknown"}`;
+        item.dataset.status = row.status === "Running" ? "running" : row.status === "Stopped" ? "stopped" : "other";
+        return item;
+      }));
+      $("home-servers-note").textContent = snapshot.rows.length ? "Status at last check. Open Servers for live controls." : "No servers were detected. Open Servers for details.";
+    } catch {
+      if (generation !== homeGeneration) return;
+      $("home-servers-note").textContent = "Could not read server status. Open Servers to check the installation.";
+    }
   }
   $("services-notice").hidden = !notService;
   if (notService) void refreshServiceSetupButtons();
+  const records = await invoke<RecoveryRecord[]>("recovery_records").catch(() => null);
+  if (generation === homeGeneration && Array.isArray(records)) showHomeRecovery(records);
 }
 
 /** First-run Detect and Browse fill the XAMPP folder and save it, like Settings does. */
@@ -1895,6 +1928,9 @@ async function chooseXamppRoot(pick: () => Promise<string | null | undefined>) {
 
 function initModes() {
   initServiceSetup();
+  $("home-settings").addEventListener("click", () => $("mode-settings").click());
+  $("home-resume").addEventListener("click", () => void offerResumeOnLaunch());
+  window.addEventListener("toolbox:operation-ended", () => { if (currentMode === "choose") void refreshHomeNotices(); });
   $("first-run-detect").addEventListener("click", () => void chooseXamppRoot(async () => (await invoke<{ root: string } | null>("detect_install", { dbPassword: dbPassword() }))?.root));
   $("first-run-browse").addEventListener("click", () => void chooseXamppRoot(() => invoke<string | null>("pick_folder")));
   $("parts-open-settings").addEventListener("click", () => $("mode-settings").click());
@@ -1971,11 +2007,7 @@ function initModes() {
   });
   $("mode-settings").addEventListener("click", async () => {
     showMode("settings");
-    try {
-      writeForm(await invoke<AppSettings>("get_settings"));
-    } catch (e) {
-      reportAppError(`Could not load settings: ${statusSummary(String(e))}`);
-    }
+    reloadFormIfUnedited();
   });
   $("mode-wizard-steps").addEventListener("click", () => showMode("wizardSteps"));
   $("wizard-steps-back").addEventListener("click", () => showMode("choose"));
@@ -2028,7 +2060,10 @@ async function loadSettings() {
   await loadVersionOptions(false).catch((e) =>
     reportRefreshError("Could not load staged XAMPP versions", e),
   );
+  const formAtRequest = JSON.stringify(readForm());
   const s = await invoke<AppSettings>("get_settings");
+  // A slow settings read must not replace edits made while it was in flight.
+  if (JSON.stringify(readForm()) !== formAtRequest || (formBaseline !== null && formAtRequest !== formBaseline)) return;
   writeForm(s);
   guideIndex = loadGuideIndex();
   if (!$("advanced-app").hidden) {
@@ -2037,7 +2072,10 @@ async function loadSettings() {
   if (!input("rollback-root").value.trim()) {
     try {
       const suggested = await invoke<string>("suggest_rollback_path");
-      if (suggested) input("rollback-root").value = suggested;
+      if (suggested) {
+        input("rollback-root").placeholder = suggested;
+        input("settings-rollback-root").placeholder = suggested;
+      }
     } catch {
       // XAMPP root may not be set yet.
     }
@@ -2112,6 +2150,35 @@ function wireSettingsFieldMirrors() {
 
 function wireSettingsScreen() {
   wireSettingsFieldMirrors();
+  const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".settings-nav a"));
+  const nav = document.querySelector<HTMLElement>(".settings-nav")!;
+  const markSection = () => {
+    if (currentMode !== "settings") return;
+    const edge = nav.getBoundingClientRect().bottom + 24;
+    const current = links.filter(link => {
+      const target = $(link.hash.slice(1));
+      return target.checkVisibility() && target.getBoundingClientRect().top <= edge;
+    }).slice(-1)[0] ?? links[0];
+    links.forEach(link => { if (link === current) link.setAttribute("aria-current", "location"); else link.removeAttribute("aria-current"); });
+  };
+  for (const link of links) link.addEventListener("click", event => {
+    event.preventDefault();
+    const target = $(link.hash.slice(1));
+    for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    target.scrollIntoView({ block: "start" });
+    const heading = target.querySelector<HTMLElement>("h3, summary");
+    if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+    markSection();
+  });
+  $("app-scroll").addEventListener("scroll", markSection, { passive: true });
+  new ResizeObserver(() => {
+    const header = $("settings-app").querySelector<HTMLElement>(".app-header")!;
+    $("settings-app").style.setProperty("--settings-header-h", `${header.offsetHeight}px`);
+    $("settings-app").style.setProperty("--settings-nav-h", `${nav.offsetHeight}px`);
+    markSection();
+  }).observe(nav);
   // The mirrors run on the field itself first, so readForm() already sees the edit when this bubbles up.
   for (const type of ["input", "change"]) $("settings-app").addEventListener(type, updateSettingsDirty);
   $("settings-save").addEventListener("click", () =>
@@ -2798,6 +2865,7 @@ async function offerResumeOnLaunch() {
   // can't hide an interrupted change (a status error is then reported, not
   // silenced, and the records are listed at the end).
   const records = await invoke<{ what: string; file: string; detail: string }[]>("recovery_records").then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
+  showHomeRecovery(records);
   const canCheck = hasXamppRoot || records.length > 0;
   if (records.some(r => r.file.replace(/\\/g, "/").endsWith("php-settings-journal.json"))) {
     if (await confirmResume("Recover PHP settings?", "A PHP settings change was interrupted. Open its recovery page?")) { openPhpSettings(); return; }

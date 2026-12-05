@@ -2,6 +2,23 @@
 
 ## Start here
 
+### 2026-12-05: 3.5.2 built and verified — UI review and APG tabs
+
+Built from clean `bfa1c1d` with the canonical release script and all gates on.
+The host run passed 1,727 library tests, the remaining workspace tests, Clippy,
+dependency audits, packaging regression, 1,459 UI checks and carry review.
+Log: `.local-work/release-3.5.2.log`. The initial sandbox run stopped on eight
+Windows access restrictions; the complete host rerun passed.
+
+All five artifact hashes and sizes were independently rechecked against
+`release-hashes.json`. The portable GUI and CLI match `target/release`;
+`msi_payload_matches_exe` is true and Inno Setup embeds the recorded MSI.
+Previous 3.5.1 files are under `release archive/superseded-3.5.2-20261205-100925`.
+Changes include preserved Settings drafts, the Home overview, clearer component
+controls, compact Logs, upgrade summaries, APG PHP settings tabs and explicit
+Back buttons. Native screen-reader and disposable-VM installation checks remain
+open. Work is on `ui/full-ui-review-improvements`.
+
 ### 2026-12-05: 3.5.1 verified — audit pass 44 fixes, notices on top, Servers cleanup
 
 Built from clean `ecf1c46`, all gates on, first run: 1,727 library tests, full UI

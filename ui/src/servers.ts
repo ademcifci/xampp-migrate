@@ -26,17 +26,23 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
     main.append(cells.status, cells.name, cells.how, cells.pids, cells.ports);
     const name = (text: string, button: HTMLButtonElement) => { button.setAttribute("aria-label", `${text} (${row.name})`); return button; };
     const actions = el("div", "row-actions");
+    const more = el("details", "row-more");
+    const summary = el("summary", "secondary", "More");
+    summary.setAttribute("aria-label", `More actions for ${row.name}`);
+    const extraActions = el("div", "row-more-actions"); more.append(summary, extraActions);
+    more.addEventListener("keydown", event => { if (event.key === "Escape") { more.open = false; summary.focus(); } });
     const buttons = {} as Record<Action, HTMLButtonElement>;
     for (const action of ["start", "stop", "restart"] as Action[]) {
       const label = action[0].toUpperCase() + action.slice(1);
-      const b = name(label, el("button", "secondary", label)); b.type = "button"; b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; actions.append(b);
+      const b = name(label, el("button", "secondary", label)); b.type = "button"; b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; (action === "restart" ? extraActions : actions).append(b);
     }
     const logs = name("Logs", el("button", "secondary servers-logs", "Logs")); logs.type = "button"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
     if (["apache", "mariadb", "tomcat", "mailpit", "mercury", "filezilla"].includes(row.id)) {
       const text = `Manage ${row.id === "apache" ? "PHP" : row.name}`;
       const manage = name(text, el("button", "secondary servers-update", text)); manage.type = "button";
-      manage.addEventListener("click", () => host.openUpdate(row.id)); actions.append(manage);
+      manage.addEventListener("click", () => { more.open = false; host.openUpdate(row.id); }); extraActions.append(manage);
     }
+    actions.append(more);
     const act = el("td"); act.append(actions); main.append(act);
     const detail = el("tr", "servers-detail"), cell = el("td"), reason = el("p", "muted"), error = el("pre", "servers-error");
     cell.colSpan = 6; error.setAttribute("role", "alert");
@@ -61,6 +67,9 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
     for (const [id, node] of nodes) if (!ids.has(id)) { node.section.remove(); nodes.delete(id); }
     for (const row of data.rows) {
       const node = nodes.get(row.id) ?? rowNode(row);
+      node.section.querySelector<HTMLElement>(".row-more")!.inert = busy;
+      node.buttons.start.hidden = row.status === "Running" && !row.can_start;
+      node.buttons.stop.hidden = row.status === "Stopped" && !row.can_stop;
       // Group ports by the process holding them: "80, 443 · httpd.exe (PID 15216)".
       const groups = new Map<string, number[]>();
       for (const p of row.ports) { const h = p.holder?.replace(/^PID (\d+) \((.*)\)$/, "$2 (PID $1)") ?? ""; groups.set(h, [...(groups.get(h) ?? []), p.port]); }

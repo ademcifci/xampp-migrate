@@ -2,7 +2,7 @@
 
 ## Current capabilities
 
-Current version: 3.5.1. Kept PHP versions (3.4), PHP settings, extension controls
+Current version: 3.5.2. Kept PHP versions (3.4), PHP settings, extension controls
 and verified Xdebug installation (3.3) are part of the desktop shell. 3.5.0 added
 Install as services and opt-in patch notices. Windows VM qualification remains
 separate and open.

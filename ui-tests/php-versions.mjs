@@ -22,6 +22,7 @@ export async function testPhpVersions(browser, baseUrl, withMockedTauri, check) 
   }, { kept: ["8.3.36", "8.1.34", "8.4.27"], blocked: false, forceRollback: false, allowEol: false });
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.click("#mode-servers");
+  await page.locator('.servers-row').first().locator('.row-more > summary').click();
   await page.getByRole("button", { name: "Manage PHP" }).click();
   await page.click("#php-open-versions");
   await page.waitForSelector('[aria-label="Switch PHP 8.3.36"]');

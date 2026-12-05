@@ -55,7 +55,25 @@
         </div>
       </header>
       <main id="mode-main" class="mode-main">
-        <h2 id="mode-title" class="page-title" tabindex="-1">What do you want to do?</h2>
+        <h2 id="mode-title" class="page-title" tabindex="-1">Your XAMPP installation</h2>
+        <section id="home-overview" class="card" aria-labelledby="home-overview-title" hidden>
+          <div class="list-header"><h3 id="home-overview-title">Current stack</h3><button type="button" id="home-settings" class="ghost">Change installation</button></div>
+          <p id="home-stack-root" class="path">Choose your XAMPP folder below.</p>
+          <dl class="home-versions">
+            <div><dt>XAMPP</dt><dd id="home-stack-xampp">Not detected</dd></div>
+            <div><dt>PHP</dt><dd id="home-stack-php">Not detected</dd></div>
+            <div><dt>MariaDB</dt><dd id="home-stack-mariadb">Not detected</dd></div>
+            <div><dt>phpMyAdmin</dt><dd id="home-stack-phpmyadmin">Not detected</dd></div>
+          </dl>
+          <p id="home-stack-note" class="field-hint" role="status">Reading installed file versions…</p>
+          <ul id="home-servers" class="home-servers" aria-label="Server status"><li>Server status has not been checked.</li></ul>
+          <p id="home-servers-note" class="field-hint" role="status"></p>
+        </section>
+        <section id="home-recovery" class="callout warning-notice" aria-labelledby="home-recovery-title" hidden>
+          <h3 id="home-recovery-title">An update needs attention</h3>
+          <ul id="home-recovery-records"></ul>
+          <button type="button" id="home-resume" class="secondary">Review unfinished updates</button>
+        </section>
         <div id="mode-recovery-note" class="mode-note" hidden>
           <p id="mode-recovery-note-text"></p>
           <button type="button" id="mode-recovery" class="secondary">Get data back after a rollback</button>
@@ -88,60 +106,46 @@
           <p id="mode-php-note-text"></p>
           <button type="button" id="mode-php-note-check" class="secondary">Check components</button>
         </div>
-        <ul class="mode-choices">
+        <ul class="mode-choices home-shortcuts">
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>Automatic upgrade</h3>
-            <p>
-              Answer a few questions, then the app backs up your install, downloads and checks the
-              new version, and tests it with your data. Your current XAMPP isn't changed during any
-              of this.
-            </p>
-            <p><strong>Recommended</strong></p>
+            <p>Back up and test before the live upgrade.</p>
+            <p class="field-hint">Recommended for a full upgrade</p>
             <button type="button" id="mode-auto" class="primary-action">Start automatic upgrade</button>
           </li>
           <li class="card mode-choice">
-            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg>Advanced</h3>
-            <p>Run each stage yourself, in order, and see its full output.</p>
-            <button type="button" id="mode-advanced" class="secondary">Advanced (step by step)</button>
-          </li>
-          <li class="card mode-choice">
-            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.29 7 8.71 5 8.71-5"/><path d="m7.5 4.27 9 5.15"/></svg>Components</h3>
-            <p>
-              Update individual components, set up test mail, or manage older bundled servers.
-            </p>
-            <button type="button" id="mode-parts" class="secondary">Components</button>
-          </li>
-          <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></svg>Servers</h3>
-            <p>Check what is running, and start or stop servers.</p>
+            <p>Start, stop and inspect servers.</p>
             <button type="button" id="mode-servers" class="secondary">Servers</button>
           </li>
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>Logs</h3>
-            <p>Find errors across your XAMPP servers.</p>
+            <p>Find server errors.</p>
             <button type="button" id="mode-logs" class="secondary">View logs</button>
           </li>
           <li class="card mode-choice">
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.29 7 8.71 5 8.71-5"/><path d="m7.5 4.27 9 5.15"/></svg>Components</h3>
+            <p>Manage PHP, databases and bundled tools.</p>
+            <button type="button" id="mode-parts" class="secondary">Components</button>
+          </li>
+          <li class="card mode-choice">
+            <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg>Advanced</h3>
+            <p>Run and inspect each stage yourself.</p>
+            <button type="button" id="mode-advanced" class="secondary">Advanced (step by step)</button>
+          </li>
+          <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Local HTTPS</h3>
-            <p>
-              Give <code>https://localhost</code> and your local site names a certificate your
-              browsers trust, without warnings. PHP, MariaDB and your sites stay as they are.
-            </p>
+            <p>Trust HTTPS for your local sites.</p>
             <button type="button" id="mode-https" class="secondary">Local HTTPS</button>
           </li>
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>Local domains</h3>
-            <p>
-              Open a site at a name of its own, such as <code>http://mysite.test/</code> instead of
-              <code>http://localhost/mysite/</code>. The site's files stay where they are.
-            </p>
+            <p>Use names such as mysite.test.</p>
             <button type="button" id="mode-sites" class="secondary">Local domains</button>
           </li>
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>Settings</h3>
-            <p>
-              Upgrade folders and options, PHP versions, and app options, on one screen.
-            </p>
+            <p>Choose folders and app options.</p>
             <button type="button" id="mode-settings" class="secondary">Settings</button>
           </li>
         </ul>
@@ -224,8 +228,8 @@
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>PHP</h3>
             <p id="parts-php-version" class="muted">Installed version not checked.</p>
-            <p>Check security fixes and update the PHP used by your websites.</p>
-            <button type="button" id="mode-php" class="secondary">Update PHP</button>
+            <p>Update PHP, edit settings and extensions, set up Xdebug, or switch between kept versions.</p>
+            <button type="button" id="mode-php" class="secondary">Manage PHP</button>
           </li>
           <li class="card mode-choice">
             <h3><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg>MariaDB</h3>
@@ -266,7 +270,7 @@
     <div class="app narrow-app" id="mariadb-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="mariadb-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="mariadb-change-mode" class="secondary">Back to Components</button></div>
           <h1 class="brand-title">Update MariaDB</h1>
         </div>
       </header>
@@ -357,8 +361,9 @@
           <div data-component-page="confirm" hidden>
           <section id="mariadb-ready" hidden aria-labelledby="mariadb-ready-title">
             <h3 id="mariadb-ready-title" tabindex="-1">Ready to switch</h3>
-            <ul id="mariadb-ready-facts"></ul>
-            <p id="mariadb-confirm-exclusions" class="callout" hidden></p>
+            <dl id="mariadb-confirm-summary" class="summary-list"></dl>
+            <p id="mariadb-confirm-exclusions" class="callout warning-notice" role="note" hidden></p>
+            <details class="details-block"><summary>How the switch works</summary><ul id="mariadb-ready-facts"></ul></details>
             <p class="callout open-handles-note" role="note">First close any terminal, code editor or File Explorer window that's open inside the <code>mysql</code> folder: Windows won't let it be swapped while one has something open there.</p>
             <p id="mariadb-switch-blocked" class="error-summary" hidden></p>
             <div class="confirm-block">
@@ -431,7 +436,7 @@
           </div>
           <div data-component-page="cleanup" hidden>
             <div id="mariadb-finalize-block">
-              <h4>Finalize</h4>
+              <h4>Close update</h4>
               <p>Closing this update ends the app's rollback option. Retained files are kept for manual recovery unless you also choose to delete them.</p>
               <div class="confirm-block">
               <h4>Confirm</h4>
@@ -444,7 +449,7 @@
               <input id="mariadb-finalize-password" type="password" autocomplete="off" spellcheck="false" aria-describedby="mariadb-finalize-password-hint" />
               </div>
             </div>
-          <div class="wizard-footer"><button id="mariadb-cleanup-back" type="button" class="secondary wizard-back">Back to result</button><button type="button" id="mariadb-finalize-run" class="section-action">Finalize</button></div>
+          <div class="wizard-footer"><button id="mariadb-cleanup-back" type="button" class="secondary wizard-back">Back to result</button><button type="button" id="mariadb-finalize-run" class="section-action">Close update</button></div>
           </div>
 
           <div id="mariadb-job-row" class="job-row" hidden>
@@ -461,7 +466,7 @@
     <div class="app narrow-app" id="phpmyadmin-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="phpmyadmin-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="phpmyadmin-change-mode" class="secondary">Back to Components</button></div>
           <h1 class="brand-title">Update phpMyAdmin</h1>
         </div>
       </header>
@@ -574,6 +579,8 @@
           <section id="phpmyadmin-lifecycle" hidden aria-labelledby="phpmyadmin-lifecycle-title">
             <h3 id="phpmyadmin-lifecycle-title" tabindex="-1"></h3>
             <p id="phpmyadmin-lifecycle-summary"></p>
+            <dl id="phpmyadmin-result-summary" class="summary-list"></dl>
+            <details id="phpmyadmin-result-details" class="details-block" hidden><summary>Technical details</summary><p id="phpmyadmin-result-state"></p></details>
             <ul id="phpmyadmin-validation-warnings"></ul>
             <div class="confirm-block">
             <h4>Confirm</h4>
@@ -595,7 +602,7 @@
             </div>
           </section>
           <div class="wizard-footer" id="phpmyadmin-result-actions"><button id="phpmyadmin-manage-rollback" type="button" class="secondary">Restore previous phpMyAdmin</button><button id="phpmyadmin-manage-cleanup" type="button" class="secondary wizard-back">Close update / manage retained files</button><button id="phpmyadmin-result-done" type="button">Back to components</button></div>
-          <div class="wizard-footer" id="phpmyadmin-lifecycle-actions"><button id="phpmyadmin-lifecycle-back" type="button" class="secondary wizard-back">Back</button><button id="phpmyadmin-rollback" type="button" class="danger" hidden>Put my previous phpMyAdmin back</button><button id="phpmyadmin-switch" type="button" class="danger" hidden>Install validated phpMyAdmin</button><button id="phpmyadmin-finalize" type="button">Finalize update</button></div>
+          <div class="wizard-footer" id="phpmyadmin-lifecycle-actions"><button id="phpmyadmin-lifecycle-back" type="button" class="secondary wizard-back">Back</button><button id="phpmyadmin-rollback" type="button" class="danger" hidden>Put my previous phpMyAdmin back</button><button id="phpmyadmin-switch" type="button" class="danger" hidden>Install validated phpMyAdmin</button><button id="phpmyadmin-finalize" type="button">Close update</button></div>
           </div>
         </section>
       </main>
@@ -1075,7 +1082,7 @@
 <div class="app narrow-app extra-component-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="other-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="other-change-mode" class="secondary">Back to Components</button></div>
           <h1 class="brand-title" data-component-subtitle></h1>
         </div>
       </header>
@@ -1117,7 +1124,7 @@
     </template>
 
     <div class="app narrow-app" id="php-versions-app" hidden>
-      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="pv-back" class="ghost">PHP</button><span aria-hidden="true">›</span></nav><h1 class="brand-title">PHP versions</h1></div></header>
+      <header class="app-header"><div class="brand"><div class="back-navigation"><button type="button" id="pv-back" class="secondary">Back to PHP</button></div><h1 class="brand-title">PHP versions</h1></div></header>
       <main id="php-versions-main" class="auto-main">
         <section class="card auto-card" aria-labelledby="pv-title">
           <h2 id="pv-title" class="page-title" tabindex="-1">Installed PHP versions</h2>
@@ -1140,15 +1147,23 @@
     </div>
 
     <div class="app narrow-app" id="php-settings-app" hidden>
-      <header class="app-header"><div class="brand"><nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ps-back-to-php" class="ghost">PHP</button><span aria-hidden="true">›</span></nav><h1 class="brand-title">PHP settings</h1></div></header>
+      <header class="app-header"><div class="brand"><div class="back-navigation"><button type="button" id="ps-back-to-php" class="secondary">Back to PHP</button></div><h1 class="brand-title">PHP settings</h1></div></header>
       <main id="php-settings-main" class="auto-main">
         <section class="card auto-card" aria-labelledby="ps-title">
           <h2 id="ps-title" class="page-title" tabindex="-1">Settings</h2>
+          <div id="ps-sections" class="settings-tabs" role="tablist" aria-label="PHP settings">
+            <button type="button" id="ps-tab-0" data-ps-section="0" role="tab" aria-controls="ps-panel-0" aria-selected="true" tabindex="0">Settings</button>
+            <button type="button" id="ps-tab-1" data-ps-section="1" role="tab" aria-controls="ps-panel-1" aria-selected="false" tabindex="-1">Extensions</button>
+            <button type="button" id="ps-tab-2" data-ps-section="2" role="tab" aria-controls="ps-panel-2" aria-selected="false" tabindex="-1">Xdebug</button>
+          </div>
           <p id="ps-step" class="field-hint"></p>
           <div id="ps-error" class="error-summary" role="alert" tabindex="-1" hidden></div>
           <p id="ps-status" class="result-line" role="status"></p>
+          <div id="ps-panel-0" role="tabpanel" aria-labelledby="ps-tab-0" tabindex="0"></div>
+          <div id="ps-panel-1" role="tabpanel" aria-labelledby="ps-tab-1" tabindex="0" hidden></div>
+          <div id="ps-panel-2" role="tabpanel" aria-labelledby="ps-tab-2" tabindex="0" hidden></div>
           <div id="ps-content"></div>
-          <div class="wizard-footer"><button type="button" id="ps-back" class="secondary wizard-back">Back</button><button type="button" id="ps-next" class="primary-action">Next</button></div>
+          <div class="wizard-footer"><button type="button" id="ps-back" class="secondary wizard-back" hidden>Back to settings</button><button type="button" id="ps-next" class="primary-action" hidden>Apply changes</button><button type="button" id="ps-review" class="primary-action">Review changes</button></div>
         </section>
       </main>
     </div>
@@ -1157,7 +1172,7 @@
     <div class="app narrow-app" id="php-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="php-change-mode" class="ghost">Components</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="php-change-mode" class="secondary">Back to Components</button></div>
           <h1 class="brand-title">Update PHP</h1>
         </div>
       </header>
@@ -1374,7 +1389,7 @@
 
             <div id="php-finalize-section" hidden>
               <div id="php-keep-installed-row" class="checkbox-row"><input type="checkbox" id="php-keep-installed" /><label for="php-keep-installed">Keep the old PHP installed for switching later</label></div>
-              <h3 class="block-title">Finalize</h3>
+              <h3 class="block-title">Close update</h3>
               <p id="php-finalize-text"></p>
               <div class="checkbox-row">
                 <input id="php-delete-old" type="checkbox" aria-describedby="php-delete-old-hint" />
@@ -1393,7 +1408,7 @@
                 <p id="php-finalize-path-error" class="field-error" hidden></p>
               </div>
               <div class="action-row">
-                <button type="button" id="php-finalize" class="primary-action">Finalize</button>
+                <button type="button" id="php-finalize" class="primary-action">Close update</button>
               </div>
             </div>
 
@@ -1420,7 +1435,7 @@
     <div class="app narrow-app" id="auto-app" hidden>
       <header class="app-header">
         <div class="brand">
-          <nav class="breadcrumb" aria-label="Breadcrumb"><button type="button" id="ap-change-mode" class="ghost">Home</button><span aria-hidden="true">›</span></nav>
+          <div class="back-navigation"><button type="button" id="ap-change-mode" class="secondary">Back to Home</button></div>
           <h1 class="brand-title">Automatic upgrade</h1>
         </div>
       </header>
@@ -1845,10 +1860,10 @@
             <dl id="ap-finish-summary" class="summary-list"></dl>
             <div id="ap-finish-extensions" class="extension-panel"></div>
             <div id="ap-finalize-form">
-              <h3 class="block-title">Finalize</h3>
+              <h3 class="block-title">Close upgrade</h3>
               <p>
-                Finalize once you're happy with the new version. Until then, the cutover wizard's
-                Rollback production can switch back to your old install.
+                Close the upgrade once you're happy with the new version. This ends the app's rollback option.
+                Your old install is kept for manual recovery unless you choose to delete it below.
               </p>
               <div class="checkbox-row">
                 <input id="ap-delete-old" type="checkbox" aria-describedby="ap-delete-old-hint" />
@@ -1872,7 +1887,7 @@
             <div class="wizard-footer">
               <button type="button" id="ap-finish-new" class="secondary wizard-back" hidden>Start another upgrade</button>
               <button type="button" id="ap-finish-rollback" class="danger">Restore previous XAMPP</button>
-              <button type="button" id="ap-finalize" class="primary-action">Finalize</button>
+              <button type="button" id="ap-finalize" class="primary-action">Close upgrade</button>
             </div>
           </div>
 
@@ -1944,12 +1959,14 @@
           edit them here or there, either way they stay in sync and Save settings saves all of them.
         </p>
         <nav class="settings-nav" aria-label="Settings sections">
-          <a href="#settings-paths">Paths &amp; version</a>
-          <a href="#settings-backup">Backup &amp; staging</a>
+          <a href="#settings-paths">Folders & version</a>
+          <a href="#settings-backup">Backups</a>
+          <a href="#settings-php-versions">PHP versions</a>
+          <a href="#settings-app-options">App</a>
           <a href="#settings-limits">Upgrade limits</a>
           <a href="#settings-diagnostics">Diagnostics</a>
-          <a href="#settings-app-options">App</a>
           <a href="#settings-danger">Danger zone</a>
+          <a href="#settings-environment">Environment overrides</a>
         </nav>
         <section id="settings-paths" class="card settings-section" aria-labelledby="settings-paths-title">
           <h3 id="settings-paths-title">Paths &amp; version</h3>
@@ -2017,6 +2034,24 @@
             <input id="settings-service-backup-names" type="text" spellcheck="false" autocomplete="off" />
           </div>
         </section>
+        <section id="settings-php-versions" class="card settings-section" aria-labelledby="settings-php-versions-title">
+          <h3 id="settings-php-versions-title">PHP versions</h3>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-carry-kept-php-versions" /><label for="settings-carry-kept-php-versions">Carry kept PHP versions into the new install</label></div>
+          <p class="field-hint">Off: kept versions stay with the old install. On: check and copy each version. Changing this requires rebuilding the upgrade preview.</p>
+          <p id="settings-carry-kept-php-versions-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-backup-kept-php-versions" /><label for="settings-backup-kept-php-versions">Include kept PHP versions in backups</label></div>
+          <p class="field-hint">Off: excluded and noted in the restore guide. On: copied and verified, increasing backup size.</p>
+          <p id="settings-backup-kept-php-versions-effective-hint" class="field-hint" role="status"></p>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-allow-end-of-life-php-installs" /><label for="settings-allow-end-of-life-php-installs">Allow installing PHP versions that no longer get security fixes</label></div>
+          <p class="field-hint">Off by default. Applies only to kept PHP 8 versions. Each installation needs an extra confirmation.</p>
+          <p id="settings-allow-end-of-life-php-installs-effective-hint" class="field-hint" role="status"></p>
+        </section>
+        <section id="settings-app-options" class="card settings-section" aria-labelledby="settings-app-options-title">
+          <h3 id="settings-app-options-title">App</h3>
+          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-check-patch-releases" aria-describedby="settings-check-patch-releases-hint" /><label for="settings-check-patch-releases">Check online for new PHP and MariaDB patch releases</label></div>
+          <p id="settings-check-patch-releases-hint" class="field-hint">Off by default. When on, the app asks windows.php.net and mariadb.org once each time it starts, and the Current stack card names a newer patch on your installed line. Nothing is downloaded or installed.</p>
+        </section>
+        <details id="settings-advanced" class="details-block settings-advanced"><summary>Advanced tuning and recovery</summary>
         <section id="settings-limits" class="card settings-section" aria-labelledby="settings-limits-title">
           <h3 id="settings-limits-title">Upgrade limits</h3>
           <div class="checkbox-row">
@@ -2050,18 +2085,6 @@
           </p>
           <p id="settings-keep-old-dashboard-effective-hint" class="field-hint" role="status"></p>
         </section>
-        <section class="card settings-section" aria-labelledby="settings-php-versions-title">
-          <h3 id="settings-php-versions-title">PHP versions</h3>
-          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-carry-kept-php-versions" /><label for="settings-carry-kept-php-versions">Carry kept PHP versions into the new install</label></div>
-          <p class="field-hint">Off: kept versions stay with the old install. On: check and copy each version. Changing this requires rebuilding the upgrade preview.</p>
-          <p id="settings-carry-kept-php-versions-effective-hint" class="field-hint" role="status"></p>
-          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-backup-kept-php-versions" /><label for="settings-backup-kept-php-versions">Include kept PHP versions in backups</label></div>
-          <p class="field-hint">Off: excluded and noted in the restore guide. On: copied and verified, increasing backup size.</p>
-          <p id="settings-backup-kept-php-versions-effective-hint" class="field-hint" role="status"></p>
-          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-allow-end-of-life-php-installs" /><label for="settings-allow-end-of-life-php-installs">Allow installing PHP versions that no longer get security fixes</label></div>
-          <p class="field-hint">Off by default. Applies only to kept PHP 8 versions. Each installation needs an extra confirmation.</p>
-          <p id="settings-allow-end-of-life-php-installs-effective-hint" class="field-hint" role="status"></p>
-        </section>
         <section id="settings-diagnostics" class="card settings-section" aria-labelledby="settings-diagnostics-title">
           <h3 id="settings-diagnostics-title">Diagnostics &amp; health</h3>
           <div class="checkbox-row">
@@ -2074,11 +2097,6 @@
             <label for="settings-allow-remote-health-urls">Allow non-loopback health probe URLs</label>
           </div>
           <p id="settings-allow-remote-health-urls-effective-hint" class="field-hint" role="status"></p>
-        </section>
-        <section id="settings-app-options" class="card settings-section" aria-labelledby="settings-app-options-title">
-          <h3 id="settings-app-options-title">App</h3>
-          <div class="checkbox-row"><input type="checkbox" class="switch" id="settings-check-patch-releases" aria-describedby="settings-check-patch-releases-hint" /><label for="settings-check-patch-releases">Check online for new PHP and MariaDB patch releases</label></div>
-          <p id="settings-check-patch-releases-hint" class="field-hint">Off by default. When on, the app asks windows.php.net and mariadb.org once each time it starts, and the Current stack card names a newer patch on your installed line. Nothing is downloaded or installed.</p>
         </section>
         <section id="settings-danger" class="card settings-section settings-danger" aria-labelledby="settings-danger-title">
           <h3 id="settings-danger-title">Danger zone</h3>
@@ -2099,8 +2117,7 @@
           <p id="services-remove-why" class="field-hint" hidden></p>
           <p id="services-remove-status" class="status" role="status" aria-live="polite" tabindex="-1"></p>
         </section>
-
-        <details class="details-block">
+        <details id="settings-environment" class="details-block settings-section">
           <summary>Environment variables and restart overrides</summary>
           <h4>If something goes wrong</h4>
         <p class="hint">
@@ -2144,7 +2161,7 @@
             <button type="button" id="btn-settings-apply-env" class="secondary">Apply and restart</button>
           </div>
         </details>
-
+        </details>
         <div class="wizard-footer settings-savebar">
           <p id="settings-dirty" class="muted" role="status"></p>
           <button type="button" id="settings-save" class="primary-action">Save settings</button>

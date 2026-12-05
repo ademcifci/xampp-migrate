@@ -82,7 +82,7 @@ export async function testLogViewer(browser, url, withMockedTauri, check) {
   check("home exposes Logs directly", await page.isVisible("#mode-logs"));
   await page.click("#mode-parts");
   check("Components groups updates, test mail, FTP and legacy mail", await page.isVisible('[data-manage-component="mailpit"]') && await page.isVisible('[data-manage-component="filezilla"]') && await page.isVisible('[data-manage-component="mercury"]'));
-  check("component actions use task names instead of Manage", await page.textContent('#mode-other') === 'Update Tomcat' && await page.textContent('#mode-php') === 'Update PHP' && !(await page.locator('#parts-main').innerText()).includes('Manage'));
+  check("component actions name their scope", await page.textContent('#mode-other') === 'Update Tomcat' && await page.textContent('#mode-php') === 'Manage PHP' && (await page.locator('#parts-main').innerText()).includes('Xdebug'));
   await page.screenshot({ path: ".local-work/v3-components.png", fullPage: true });
   await page.locator('#app-sidebar [data-task-destination="servers"]').click();
   await page.waitForSelector(".servers-row");

@@ -1010,9 +1010,9 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     if (canFinalize) {
       const oldDir = j.step === "switched" ? j.previous_dir : j.failed_dir;
       $("php-finalize-text").textContent =
-        j.kept ? "Finalize to close this switch. Both versions remain installed; you can switch again from PHP versions." : j.step === "switched"
-          ? `Finalize once you're happy with PHP ${j.to_version}. After that, the app can't switch back.`
-          : "Finalize to close this update. You can then prepare and switch again.";
+        j.kept ? "Close this switch. Both versions remain installed; you can switch again from PHP versions." : j.step === "switched"
+          ? `Close this update once you're happy with PHP ${j.to_version}. After that, the app can't switch back. The previous copy is kept unless you choose to delete it or keep it as an installed version.`
+          : "Close this update. You can then prepare and switch again. The retained copy is kept unless you choose to delete it.";
       field("php-delete-old").checked = false;
       field("php-delete-old").disabled = !oldDir || !!j.kept;
       field("php-keep-installed").checked = false;
@@ -1074,7 +1074,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
       );
       if (!ok) return;
     }
-    if (!setBusy(true, "Finalizing…", false)) return;
+    if (!setBusy(true, "Closing the PHP update…", false)) return;
     let result: FinalizeReport;
     const typedPath = deleteOld || keepInstalled ? field("php-finalize-path").value : undefined;
     if (deleteOld || keepInstalled) field("php-finalize-path").value = "";
@@ -1088,7 +1088,7 @@ export function initPhpUpdate(host: PhpUpdateHost): PhpUpdate {
     setBusy(false);
     $("php-rollback-section").hidden = true;
     $("php-finalize-section").hidden = true;
-    const parts = ["Finalized."];
+    const parts = ["Update closed."];
     if (result.deleted.length) parts.push(`Deleted ${result.deleted.join(", ")}.`);
     if (result.kept.length) parts.push(`Kept ${result.kept.join(", ")}.`);
     parts.push(`The record of this update is in ${result.journal_archived_to}.`);
