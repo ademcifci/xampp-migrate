@@ -24,11 +24,14 @@ The site URL will be:
 
 ## Before each release
 
-Update version-specific copy in `index.html`:
+Update `website/release-downloads.json` and matching copy in `index.html`:
 
+- `version`, `msi_filename` (exact name on the GitHub release — may use dots instead of spaces in `XAMPP Toolbox_…`)
 - Hero eyebrow (`v3.5.3`)
-- MSI download URL filename segment (`3.5.3` in the asset name)
+- MSI `href` under `releases/download/v<version>/…`
 - SHA-256 values from the root `release-hashes.json` for that version
+
+After publishing a release, the **website** CI job curls the MSI URL; it fails if the asset name does not match.
 
 ### Refresh screenshots
 
