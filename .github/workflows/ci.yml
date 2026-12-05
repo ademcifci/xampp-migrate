@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -17,6 +21,8 @@ jobs:
       website: ${{ steps.filter.outputs.website }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -28,7 +34,6 @@ jobs:
             website:
               - 'website/**'
               - '.github/workflows/pages.yml'
-              - '.github/workflows/ci.yml'
 
   windows:
     needs: changes
@@ -92,6 +97,7 @@ jobs:
           test -f website/css/styles.css
           test -f website/js/main.js
           test -f website/assets/icon.svg
+          test -f website/release-downloads.json
           test -d website/assets/screenshots
           screenshot_count="$(find website/assets/screenshots -maxdepth 1 -name '*.png' | wc -l)"
           test "$screenshot_count" -ge 1
@@ -103,6 +109,17 @@ jobs:
           grep -q '<main' website/index.html
           grep -q 'Skip to main content' website/index.html
           grep -q '<title>' website/index.html
+      - name: Verify GitHub release download URLs
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version website/release-downloads.json)
+          msi=$(jq -r .msi_filename website/release-downloads.json)
+          repo=$(jq -r .repo website/release-downloads.json)
+          url="https://github.com/${repo}/releases/download/v${version}/${msi}"
+          grep -q "${msi}" website/index.html
+          code=$(curl -sL -o /dev/null -w "%{http_code}" "$url")
+          test "$code" = "200"
 
   # Always runs so PRs are not blocked by skipped required jobs. If branch protection
   # still lists only windows/dependencies, add "ci" as a required check (or keep
@@ -128,7 +145,9 @@ jobs:
           if [[ "$EVENT" == "workflow_dispatch" ]]; then
             [[ "$WINDOWS" == "success" ]] || fail "windows job: $WINDOWS"
             [[ "$DEPS" == "success" ]] || fail "dependencies job: $DEPS"
-            [[ "$SITE" == "success" ]] || fail "website job: $SITE"
+            if [[ "$WEBSITE" == "true" ]]; then
+              [[ "$SITE" == "success" ]] || fail "website job: $SITE"
+            fi
             exit 0
           fi
 

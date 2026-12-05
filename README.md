@@ -309,7 +309,7 @@ Run the full gate locally before pushing:
 .\scripts\check.ps1 -ProtocolPhp '<path-to-PHP-8-or-newer.exe>' # + storage repair protocol with fake DB calls, no mysqli/INI
 ```
 
-**GitHub Actions** (`.github/workflows/ci.yml`) runs `check.ps1 -IncludeUiSmoke` on `windows-latest` when the change touches app or repo code (everything outside `website/` and the Pages workflow). Changes limited to `website/` run a lightweight **website** job instead; the **ci** job always finishes and gates merges. Use **workflow_dispatch** on CI to force the full Windows gate. A separate **dependencies** job audits npm and Rust when app paths change.
+**GitHub Actions** (`.github/workflows/ci.yml`) runs `check.ps1 -IncludeUiSmoke` on `windows-latest` when the change touches app or repo code (everything outside `website/` and the Pages workflow). Changes limited to `website/` run a lightweight **website** job (including a live check that release download URLs work). The **ci** job always finishes and gates merges; outdated runs on the same PR are cancelled via **concurrency**. Use **workflow_dispatch** on CI to force the full Windows gate. A separate **dependencies** job audits npm and Rust when app paths change.
 
 If a test binary "can't be found" or a build fails with "Access is denied" on an `.exe` under `target\`, see [Antivirus false positives](#antivirus-false-positives).
 
