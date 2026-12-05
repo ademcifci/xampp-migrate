@@ -1739,12 +1739,16 @@ const logs = initLogViewer({ back: openServers });
 
 const autopilot = initAutopilot({
   openCutoverWizard() {
-    showMode("advanced");
-    goToGuideStepId("cutover-wizard");
+    const discardedDraft = formBaseline !== null && JSON.stringify(readForm()) !== formBaseline;
     // The automatic run saved its folders and version as the settings.
-    loadSettings()
-      .then(() => refreshWizardSession())
-      .catch((e) => setStatusMessage(`Could not load settings: ${statusSummary(String(e))}`, "error"));
+    loadSettings(true)
+      .then(async () => {
+        showMode("advanced");
+        goToGuideStepId("cutover-wizard");
+        await refreshWizardSession();
+        if (discardedDraft) setStatusMessage("Unsaved Settings changes were discarded to load the automatic run's settings.", "warning", false);
+      })
+      .catch((e) => reportAppError(`Could not open the wizard: ${statusSummary(String(e))}`));
   },
   changeMode() {
     showMode("choose");
@@ -2056,14 +2060,14 @@ function initBrowse() {
   });
 }
 
-async function loadSettings() {
+async function loadSettings(discardDraft = false) {
   await loadVersionOptions(false).catch((e) =>
     reportRefreshError("Could not load staged XAMPP versions", e),
   );
   const formAtRequest = JSON.stringify(readForm());
   const s = await invoke<AppSettings>("get_settings");
   // A slow settings read must not replace edits made while it was in flight.
-  if (JSON.stringify(readForm()) !== formAtRequest || (formBaseline !== null && formAtRequest !== formBaseline)) return;
+  if (!discardDraft && (JSON.stringify(readForm()) !== formAtRequest || (formBaseline !== null && formAtRequest !== formBaseline))) return;
   writeForm(s);
   guideIndex = loadGuideIndex();
   if (!$("advanced-app").hidden) {

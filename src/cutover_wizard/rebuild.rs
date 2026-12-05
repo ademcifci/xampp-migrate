@@ -351,7 +351,10 @@ impl RebuildServer for ProductionServer<'_> {
             return None;
         }
         let folder = self.data_dir().join(database);
-        folder.is_dir().then(|| crate::disk::dir_size(&folder))
+        folder
+            .is_dir()
+            .then(|| crate::disk::checked_dir_size(&folder).ok())
+            .flatten()
     }
 
     fn free_space(&self) -> Option<u64> {

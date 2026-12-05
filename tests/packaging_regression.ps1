@@ -59,6 +59,38 @@ try {
     if (-not $failed) { throw 'A folder with no git commit was accepted as a build source' }
     Write-Host 'Build provenance regression passed: commit recorded, dirty tree refused, -AllowDirty explicit.'
 
+    # Release status must include build inputs and evidence that the gate ran.
+    New-Item -ItemType Directory -Path (Join-Path $repo 'scripts') -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\release-status.ps1') -Destination (Join-Path $repo 'scripts\release-status.ps1')
+    $statusScript = Join-Path $repo 'scripts\release-status.ps1'
+    $extraInputs = @('build.rs', 'vite.config.ts', 'THIRD-PARTY-NOTICES.txt')
+    foreach ($inputPath in $extraInputs) {
+        [System.IO.File]::WriteAllText((Join-Path $repo $inputPath), 'baseline')
+    }
+    & git -C $repo add scripts build.rs vite.config.ts THIRD-PARTY-NOTICES.txt
+    & git -C $repo -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m inputs
+    $releaseCommit = ([string](& git -C $repo rev-parse HEAD)).Trim()
+    $releaseRecord = Join-Path $repo 'release-hashes.json'
+    foreach ($gate in @(',"tests_ran":true', ',"tests_ran":false', '')) {
+        [System.IO.File]::WriteAllText($releaseRecord, ('{"version":"0.0.1","commit":"' + $releaseCommit + '","dirty":false' + $gate + '}'))
+        $statusText = (& $statusScript 6>&1 | Out-String)
+        $expected = if ($gate -eq ',"tests_ran":true') { '*is CURRENT*' } else { '*is STALE*tests were skipped or their execution was not recorded*' }
+        if ($statusText -notlike $expected) { throw "Release gate evidence was misreported: $statusText" }
+    }
+    [System.IO.File]::WriteAllText($releaseRecord, ('{"version":"0.0.1","commit":"' + $releaseCommit + '","dirty":false,"tests_ran":true}'))
+    foreach ($inputPath in $extraInputs) {
+        [System.IO.File]::WriteAllText((Join-Path $repo $inputPath), 'changed')
+        $statusText = (& $statusScript 6>&1 | Out-String)
+        if ($statusText -notlike '*is STALE*uncommitted changes*') { throw "Changed $inputPath was missed: $statusText" }
+        [System.IO.File]::WriteAllText((Join-Path $repo $inputPath), 'baseline')
+    }
+    [System.IO.File]::WriteAllText((Join-Path $repo 'build.rs'), 'committed change')
+    & git -C $repo add build.rs
+    & git -C $repo -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m changed-input
+    $statusText = (& $statusScript 6>&1 | Out-String)
+    if ($statusText -notlike '*is STALE*source changed since*') { throw "Committed build input change was missed: $statusText" }
+    Write-Host 'Release status regression passed: missing/skipped gate and changed build inputs are stale.'
+
     # Pass 30 L11: every version source must agree before a release build.
     $versions = Join-Path $fixturePath 'versions'
     New-Item -ItemType Directory -Path (Join-Path $versions 'src-tauri') -Force | Out-Null

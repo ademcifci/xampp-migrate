@@ -1299,6 +1299,9 @@ async function testAutopilotClickThrough(browser) {
   console.log("Automatic upgrade: click through pages 1-8");
   const page = await openAutopilotPage(browser, { firstPreflightBlocked: true });
 
+  await page.click('#app-sidebar [data-task-destination="settings"]');
+  await page.fill('#settings-work-root', 'D:/stale-draft');
+  await page.click('#app-sidebar [data-task-destination="choose"]');
   await page.click("#mode-auto");
   await page.waitForTimeout(200);
   check("automatic mode opens on Welcome", (await apTitle(page)) === "Welcome");
@@ -1413,6 +1416,7 @@ async function testAutopilotClickThrough(browser) {
   await page.waitForTimeout(300);
   check("hand-off opens Advanced mode", await page.isVisible("#advanced-app"));
   check("hand-off lands on the cutover wizard", (await page.textContent("#step-title")) === "Upgrade");
+  check("hand-off discards the Settings draft and explains why", await page.inputValue('#work-root') === 'D:\\xampp-toolbox-work' && await page.textContent('#settings-dirty') === '' && (await page.textContent('#status')).includes('Unsaved Settings changes were discarded'));
 
   await page.close();
 }
@@ -3435,7 +3439,7 @@ async function testPhpSettings(browser) {
   }, { journal: null, outcome: "verified" });
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.click("#mode-servers"); await page.waitForSelector(".servers-row");
-  await page.locator('.servers-row').first().locator('.row-more > summary').click();
+  await page.locator('.servers-row').first().locator('.row-more').click();
   await page.getByRole("button", { name: "Manage PHP" }).click();
   await page.click("#php-open-settings");
   await page.waitForSelector("#ps-memory_limit");
@@ -3634,11 +3638,34 @@ async function testServers(browser) {
   check("a backend reason without a full stop gets one before the admin note", (await rows.nth(0).innerText()).includes("Not available. Administrator rights required: start."));
   check("unknown version and status, PID and port owner render", (await rows.nth(0).innerText()).includes("Unknown") && (await rows.nth(0).innerText()).includes("Other PID 7") && (await rows.nth(1).innerText()).includes("42"));
   check("one compact table row per server, PID and ports in the mono font", await page.locator("#servers-list th[scope=col]").count() === 6 && await rows.count() === 3 && await rows.nth(1).locator("td.mono").first().evaluate(el => getComputedStyle(el).fontFamily.includes("Consolas")) && (await rows.nth(1).locator("td.mono").first().innerText()) === "42");
-  check("secondary actions start behind More", await page.locator("details.row-more").count() === 3 && await page.locator('#servers-list .servers-update:visible').count() === 0 && await rows.nth(0).getByRole("button", { name: "Logs (Apache)", exact: true }).isVisible());
-  await rows.nth(0).locator('.row-more > summary').click();
+  check("secondary actions start behind More", await page.locator("button.row-more").count() === 3 && await page.locator('#servers-list .servers-update:visible').count() === 0 && await rows.nth(0).getByRole("button", { name: "Logs (Apache)", exact: true }).isVisible());
+  check("closed More hides Restart", await rows.nth(0).getByRole("button", { name: "Restart (Apache)", exact: true }).isHidden());
+  const closedHeight = await rows.nth(0).locator('tr').first().evaluate(el => el.getBoundingClientRect().height);
+  await rows.nth(0).locator('.row-more').click();
   check("More exposes Restart and one Manage action", await rows.nth(0).getByRole("button", { name: "Restart (Apache)", exact: true }).isVisible() && await rows.nth(0).getByRole("button", { name: "Manage PHP (Apache)", exact: true }).isVisible());
+  check("opening More leaves the row height unchanged", await rows.nth(0).locator('tr').first().evaluate((el, height) => el.getBoundingClientRect().height === height, closedHeight));
+  check("opening More keeps primary buttons compact and equal in height", await rows.nth(0).locator('.row-actions > button:visible').evaluateAll(buttons => buttons.every(b => b.getBoundingClientRect().height <= 36 && b.getBoundingClientRect().height === buttons[0].getBoundingClientRect().height)));
   await page.keyboard.press('Escape');
-  check("Escape closes More and returns focus", !await rows.nth(0).locator('.row-more').evaluate(el => el.open) && await rows.nth(0).locator('.row-more > summary').evaluate(el => el === document.activeElement));
+  check("Escape closes More and returns focus", await rows.nth(0).locator('.row-more-actions').evaluate(el => !el.matches(':popover-open')) && await rows.nth(0).locator('.row-more').evaluate(el => el === document.activeElement));
+  await rows.nth(0).locator('.row-more').click();
+  await page.locator('#servers-app h1').click();
+  check("clicking outside closes More", await rows.nth(0).locator('.row-more-actions').evaluate(el => !el.matches(':popover-open')));
+  await rows.nth(0).locator('.row-more').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  check("keyboard can reach an enabled action in More", await rows.nth(0).getByRole('button', { name: 'Manage PHP (Apache)', exact: true }).evaluate(el => el === document.activeElement));
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  check("resizing closes More", await rows.nth(0).locator('.row-more-actions').evaluate(el => !el.matches(':popover-open')));
+  await rows.nth(0).locator('.row-more').click();
+  await page.evaluate(() => document.querySelector('#app-sidebar [data-task-destination="choose"]').click());
+  check("leaving Servers closes More", await rows.nth(0).locator('.row-more-actions').evaluate(el => !el.matches(':popover-open')));
+  await page.click('#mode-servers');
+  await page.waitForFunction(() => !document.querySelector('#servers-list .servers-row:nth-of-type(2) .row-actions button:not([hidden])').disabled);
+  await page.setViewportSize({ width: 320, height: 500 });
+  await rows.nth(2).locator('.row-more').click();
+  await page.waitForTimeout(100);
+  check("More stays inside a narrow viewport", await rows.nth(2).locator('.row-more-actions').evaluate(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }));
+  await page.setViewportSize({ width: 1280, height: 720 });
   check("ports group by process, separated by semicolons", (await rows.nth(1).locator("td.mono").nth(1).innerText()) === "3306, 3307 · mysqld.exe (PID 42); 3308" && (await rows.nth(0).locator("td.mono").nth(1).innerText()) === "80 · Other PID 7");
   check("a server that is not installed is dimmed but still has its actions", await page.locator(".servers-row.is-absent").count() === 1 && await rows.nth(2).getByRole("button", { name: "Logs (Mercury)", exact: true }).isVisible());
   check("the administrator note is one callout above the list, with its action", await page.isVisible("#servers-elevation-note") && await page.isVisible("#servers-relaunch") && await page.locator("#servers-back").count() === 0);

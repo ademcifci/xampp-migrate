@@ -513,19 +513,22 @@ pub fn recover_stopped(options: RecoverOptions<'_>) -> Result<RecoverReport> {
         .map_err(|error| blocked(&format!("{error}. Storage recovery did not finish; check MariaDB's state in the XAMPP Control Panel and retry recovery after fixing the cause. Preserve the backup in {}", journal.backup_dir.display())))
 }
 
+fn repair_target(path: &Path) -> bool {
+    let key = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    matches!(
+        key.as_str(),
+        "mysql/db.mad" | "mysql/db.mai" | "mysql/db.tmd"
+    ) || (!key.contains('/') && key.starts_with("aria_log"))
+}
+
 /// Only aria_chk's documented targets may differ from the cold backup.
 /// Check the entire live tree before restoring anything: a server started
 /// outside the app may have committed writes to unrelated tables.
 fn require_unchanged_unrepaired_data(inventory: &FileInventory, data: &Path) -> Result<()> {
     let live = FileInventory::capture(data)?;
-    let repair_target = |path: &Path| {
-        let key = path
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_ascii_lowercase();
-        matches!(key.as_str(), "mysql/db.mad" | "mysql/db.mai")
-            || (!key.contains('/') && key.starts_with("aria_log"))
-    };
     let stable = |files: &[crate::file_inventory::InventoryEntry]| {
         files
             .iter()
@@ -536,7 +539,10 @@ fn require_unchanged_unrepaired_data(inventory: &FileInventory, data: &Path) -> 
     let known: std::collections::BTreeSet<_> = inventory.files.iter().map(|e| &e.path).collect();
     if inventory.schema_version != 1
         || stable(&inventory.files) != stable(&live.files)
-        || live.files.iter().any(|e| !known.contains(&e.path))
+        || live
+            .files
+            .iter()
+            .any(|e| !repair_target(&e.path) && !known.contains(&e.path))
     {
         return Err(blocked("database files outside the mysql.db repair changed or appeared since the backup; MariaDB may have run again. Nothing was restored or repaired. Preserve the live data and backup for manual recovery; restoring this backup could lose newer writes"));
     }
@@ -588,6 +594,35 @@ fn recover_with(
             ))
         })?;
         require_unchanged_unrepaired_data(inventory, data)?;
+        for entry in FileInventory::capture(data)?.files {
+            if repair_target(&entry.path) && !inventory.files.iter().any(|e| e.path == entry.path) {
+                if !runtime.stopped()? {
+                    return Err(blocked("MariaDB restarted during recovery; no further files were restored. Stop it and inspect the retained backup before retrying"));
+                }
+                let displaced = journal
+                    .backup_dir
+                    .join("recovery-displaced")
+                    .join(&entry.path)
+                    .with_extension(format!("preserved-{:016x}", rand::random::<u64>()));
+                std::fs::create_dir_all(
+                    displaced
+                        .parent()
+                        .ok_or_else(|| blocked("invalid recovery path"))?,
+                )?;
+                let live = data.join(&entry.path);
+                std::fs::copy(&live, &displaced)?;
+                if crate::hash::sha256_file(&displaced)? != entry.sha256 {
+                    return Err(blocked(
+                        "couldn't preserve the repair temporary file; MariaDB is still stopped",
+                    ));
+                }
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&displaced)?
+                    .sync_all()?;
+                std::fs::remove_file(live)?;
+            }
+        }
         for entry in &inventory.files {
             let live = data.join(&entry.path);
             let same = match std::fs::metadata(&live) {
@@ -1513,3 +1548,25 @@ pub(super) fn qualify_offline_fixture(
 #[cfg(test)]
 #[path = "storage_repair_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod interrupted_repair_tests {
+    use super::*;
+
+    #[test]
+    fn repair_temp_files_do_not_block_recovery_but_other_new_files_do() {
+        let data = std::env::temp_dir().join(format!(
+            "storage-repair-temp-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(data.join("mysql")).unwrap();
+        std::fs::write(data.join("mysql/db.MAD"), b"original").unwrap();
+        let inventory = FileInventory::capture(&data).unwrap();
+        std::fs::write(data.join("mysql/db.TMD"), b"temporary").unwrap();
+        std::fs::write(data.join("aria_log.00000001"), b"temporary").unwrap();
+        require_unchanged_unrepaired_data(&inventory, &data).unwrap();
+        std::fs::write(data.join("mysql/other.TMD"), b"new data").unwrap();
+        assert!(require_unchanged_unrepaired_data(&inventory, &data).is_err());
+        std::fs::remove_dir_all(data).unwrap();
+    }
+}

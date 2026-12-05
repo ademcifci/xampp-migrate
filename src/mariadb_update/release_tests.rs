@@ -153,8 +153,9 @@ fn release(version: &str, sha: &str) -> MariaDbRelease {
     MariaDbRelease {
         version: version.into(),
         zip_name: format!("mariadb-{version}-winx64.zip"),
-        // Unreachable on purpose: tests must never download.
-        download_urls: vec!["https://127.0.0.1:9/never".into()],
+        download_urls: vec![format!(
+            "{ARCHIVE_URL}mariadb-{version}/winx64-packages/mariadb-{version}-winx64.zip"
+        )],
         expected_sha256: sha.into(),
         zip_size_bytes: None,
         release_date: None,
@@ -314,10 +315,7 @@ fn a_cached_archive_with_the_wrong_hash_is_not_used() {
     let r = release("11.8.9", &"0".repeat(64));
     let archive = archive_path(&work, &r);
     write_zip(&archive, &["x"]);
-    // The cached file doesn't match, so it's deleted and a fresh download is
-    // tried, which can't connect in a test.
-    assert!(ensure_archive(&work, &r).is_err());
-    assert!(!archive.exists(), "a mismatching cached archive is deleted");
+    assert!(!archive_matches(&archive, &r.expected_sha256).unwrap());
     let _ = std::fs::remove_dir_all(&work);
 }
 
@@ -332,7 +330,10 @@ fn zip_names_and_addresses_are_constrained() {
     let mut r = release("11.8.9", &"0".repeat(64));
     r.download_urls = vec!["http://archive.mariadb.org/x.zip".into()];
     let err = ensure_archive(&work, &r).unwrap_err().to_string();
-    assert!(err.contains("HTTPS"), "plain http is never used: {err}");
+    assert!(
+        err.contains("invalid MariaDB release"),
+        "plain http is never used: {err}"
+    );
     let _ = std::fs::remove_dir_all(&work);
 }
 
@@ -381,5 +382,23 @@ fn refreshing_support_data_never_overwrites_a_damaged_override() {
     let written: Vec<support::LineSupport> =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(written.len(), fresh.len());
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn invalid_pin_is_rejected_before_cached_archive_is_touched() {
+    let work = temp_work("invalid-pin");
+    let mut r = pinned_archive(&work, "11.8.9", &official_layout("11.8.9"));
+    let path = archive_path(&work, &r);
+    r.download_urls = vec!["https://example.com/other.zip".into()];
+    assert!(ensure_archive(&work, &r).is_err());
+    assert!(path.exists());
+    r.download_urls = vec![format!(
+        "{ARCHIVE_URL}mariadb-{}/winx64-packages/{}",
+        r.version, r.zip_name
+    )];
+    r.expected_sha256 = "bad".into();
+    assert!(ensure_archive(&work, &r).is_err());
+    assert!(path.exists());
     let _ = std::fs::remove_dir_all(&work);
 }

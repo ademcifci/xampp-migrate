@@ -18,7 +18,7 @@ The desktop app also has a **Settings** screen: every field of the shared settin
 
 Release qualification on a disposable VM, including a restore drill, is still open; see the checklist in [docs/PRODUCTION-LAUNCH-GATE.md](docs/PRODUCTION-LAUNCH-GATE.md). Every finding from the audits so far is fixed or recorded in [docs/ACCEPTED-RISKS.md](docs/ACCEPTED-RISKS.md); the latest audit is listed in [docs/README.md](docs/README.md).
 
-Current version: **3.5.2**. Highlights since 3.2:
+Current version: **3.5.3**. Highlights since 3.2:
 
 - **Logs**: configured log-source discovery, bounded snapshots, filters, counts, timeline, paging, copy, export and follow in the desktop app, plus `logs list` and `logs show` in the CLI. Sources are the configured destinations; a running process's own settings are not verified. See [docs/GUI.md](docs/GUI.md#logs) and [3.2 progress and limits](docs/LOG_VIEWER_3_2_PLAN.md).
 - **Components**: separate PHP, MariaDB, phpMyAdmin, Tomcat, Mailpit (test mail), FileZilla (FTP) and Mercury (legacy mail) screens. PHP settings, Xdebug and kept PHP versions are under PHP; on Servers, **Manage PHP** on the Apache row opens that page.
@@ -74,9 +74,13 @@ Building the GUI, CLI and installer via different commands, or with different `C
 6. If `check.ps1` fails on Playwright, run `npx playwright install chromium`, then rerun the script.
 7. The script refuses to build a version that `release-hashes.json` already records for a different commit: bump the version first. The `-RebuildSameVersion` switch rebuilds the same version on purpose (for example the same commit, to rule out a stale build); never pass it for a build that changes source. `scripts\release-status.ps1` is a read-only check of whether `release\` is CURRENT or STALE against HEAD.
 
+8. Open a pull request for the release source and merge into `main` after CI passes. Verify the build commit in `release-hashes.json` is included in `main` and covered by a successful CI run before publishing.
+9. Tag the exact build commit, not the later commit that records its artifacts: `git tag v<version> <release-hashes.json commit>`, then `git push origin v<version>`. Never move an existing release tag.
+
 Before shipping, verify:
 
 - `release-hashes.json` at the repo root was updated by this run.
+- It records `tests_ran: true`, the release source is on `main` with green CI, and `v<version>` points to the recorded build commit.
 - `SHA256(release\xampp-toolbox-gui-<ver>.exe)` equals `SHA256(target\release\xampp-toolbox-gui.exe)` — e.g. `Get-FileHash -Algorithm SHA256 release\xampp-toolbox-gui-<ver>.exe` vs `Get-FileHash -Algorithm SHA256 target\release\xampp-toolbox-gui.exe`.
 
 If a freshly built installer still gets flagged as a virus after following this procedure, don't assume it's just the baseline unsigned-binary noise described below — first rule out a stale build with `cargo clean --release` (same `CARGO_TARGET_DIR`) and rerun `scripts\build-gui-release.ps1` end to end.

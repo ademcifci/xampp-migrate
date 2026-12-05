@@ -2,6 +2,13 @@
 
 ## Start here
 
+### 2026-12-05: 3.5.3 audit and Servers UI fixes
+
+The 3.5.2 audit findings and Servers action-menu fixes are described in the
+[remediation follow-up](docs/PRODUCTION-READINESS-AUDIT-2026-12-05.md#remediation-follow-up-2026-12-05).
+The canonical 3.5.3 release build and its gate are pending; record the result
+and artifact verification here after the build.
+
 ### 2026-12-05: 3.5.2 built and verified — UI review and APG tabs
 
 Built from clean `bfa1c1d` with the canonical release script and all gates on.

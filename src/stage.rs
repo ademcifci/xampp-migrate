@@ -85,6 +85,40 @@ pub fn require_complete_stage(stage_xampp: &Path) -> Result<()> {
     }
 }
 
+fn validate_release(release: &crate::release::XamppRelease) -> Result<()> {
+    let version = &release.version;
+    let prefix = format!("xampp-windows-x64-{version}-");
+    let suffix = release
+        .zip_name
+        .strip_prefix(&prefix)
+        .and_then(|s| s.strip_suffix(".zip"));
+    let valid_version = version.split('.').count() == 3
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    let valid_suffix = suffix.is_some_and(|s| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    });
+    let url = format!(
+        "https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/{version}/{}",
+        release.zip_name
+    );
+    if !valid_version
+        || !valid_suffix
+        || release.download_url != url
+        || release.expected_sha256.len() != 64
+        || !release
+            .expected_sha256
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(MigrateError::GateBlocked(
+            "invalid pinned XAMPP release name, URL or SHA-256".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub struct StageOptions {
     pub work_root: PathBuf,
     pub version: String,
@@ -114,17 +148,7 @@ pub fn run_stage(opts: StageOptions) -> Result<StageReport> {
             opts.version, opts.version
         ))
     })?;
-    if release.version.split('.').count() != 3
-        || !release
-            .version
-            .split('.')
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return Err(MigrateError::GateBlocked(
-            "invalid pinned release version".into(),
-        ));
-    }
-
+    validate_release(&release)?;
     let layout = WorkspaceLayout::new(opts.work_root.clone());
     layout.ensure_dirs().map_err(MigrateError::from)?;
 
@@ -643,6 +667,7 @@ pub fn bundled_mariadb_version(
     const MAX_ENTRY: u64 = 256 * 1024 * 1024;
     let release = by_version(work_root, version)
         .ok_or_else(|| format!("XAMPP {version} isn't a pinned release"))?;
+    validate_release(&release).map_err(|e| e.to_string())?;
     let archive = archive_path
         .map(Path::to_path_buf)
         .unwrap_or_else(|| work_root.join(&release.zip_name));
@@ -768,8 +793,8 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         let release = crate::release::XamppRelease {
             version: "99.0.0".into(),
-            zip_name: "unused.zip".into(),
-            download_url: "https://example.invalid/unused.zip".into(),
+            zip_name: "xampp-windows-x64-99.0.0-0-VS16.zip".into(),
+            download_url: "https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/99.0.0/xampp-windows-x64-99.0.0-0-VS16.zip".into(),
             expected_sha256: sha256_file(&zip).unwrap(),
             zip_size_bytes: None,
         };
@@ -783,6 +808,20 @@ mod tests {
         eprintln!("read {version} in {:?}", started.elapsed());
         assert_eq!(version.to_string(), expected);
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn rejects_damaged_xampp_pin_fields() {
+        let mut r = by_version(Path::new("."), "8.2.12").unwrap();
+        assert!(validate_release(&r).is_ok());
+        r.zip_name = "C:/outside.zip".into();
+        assert!(validate_release(&r).is_err());
+        r = by_version(Path::new("."), "8.2.12").unwrap();
+        r.download_url = "https://example.com/archive.zip".into();
+        assert!(validate_release(&r).is_err());
+        r = by_version(Path::new("."), "8.2.12").unwrap();
+        r.expected_sha256 = "bad".into();
+        assert!(validate_release(&r).is_err());
     }
 
     #[test]

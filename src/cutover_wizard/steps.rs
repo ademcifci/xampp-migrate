@@ -1577,9 +1577,9 @@ fn run_promote_tree(
     // Checked now, not just at preparation: the old install stays on this
     // drive as the rollback copy while the new tree and data are copied in.
     crate::jobs::report_progress("Checking free space for the new install");
-    let needed = crate::disk::dir_size(&preview)
-        + crate::disk::dir_size(&db_snapshot)
-        + PROMOTE_FREE_SPACE_MARGIN;
+    let needed = crate::disk::checked_dir_size(&preview)?
+        .saturating_add(crate::disk::checked_dir_size(&db_snapshot)?)
+        .saturating_add(PROMOTE_FREE_SPACE_MARGIN);
     // Free space that can't be read refuses too: running out after the
     // rename leaves production half-copied.
     match crate::disk::free_space(prod) {
@@ -1800,7 +1800,15 @@ fn promote_incomplete_marker_path(session: &CutoverWizardSession) -> PathBuf {
 /// place. Production was never touched, so the marker is safe to clear.
 /// (Also the state right after a successful rollback.)
 fn marker_is_stale(session: &CutoverWizardSession) -> bool {
-    !session.promote_live_completed
+    let journal = session
+        .work_root
+        .join("cutover-wizard/rollback-recovery.json");
+    let pending = std::fs::read(&journal)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<RestoreJournal>(&bytes).ok())
+        .is_some_and(|j| j.session.created_at == session.created_at && !j.restored);
+    !pending
+        && !session.promote_live_completed
         && !session.rollback_root.exists()
         && session.production_root.is_dir()
 }
@@ -2755,11 +2763,16 @@ fn check_before_stop(session: &CutoverWizardSession, ctx: &WizardContext) -> Res
             "{reason}. Nothing was stopped"
         )));
     }
-    crate::disk::require_free_space(
-        &session.production_root,
-        promote_copy_bytes_before_stop(session)?,
-        "the promoted install and database copy",
-    )?;
+    if !crate::disk::same_drive(
+        &crate::safety_io::normalized(&session.work_root)?,
+        &crate::safety_io::normalized(&session.production_root)?,
+    ) {
+        crate::disk::require_free_space(
+            &session.production_root,
+            promote_copy_bytes_before_stop(session)?,
+            "the promoted install and database copy",
+        )?;
+    }
     if let Some(reason) =
         crate::services::production_tree_block_reason(&session.production_root, true)
     {
@@ -3024,11 +3037,19 @@ fn check_before_stop_resources(
     ) {
         return Err(MigrateError::GateBlocked("the rollback folder must be on the production volume for the rename; nothing was stopped".into()));
     }
-    let bytes = crate::disk::checked_dir_size(&session.production_root.join("mysql/data"))?
+    let mut bytes = crate::disk::checked_dir_size(&session.production_root.join("mysql/data"))?
         .saturating_add(crate::disk::checked_dir_size(
             &session.production_root.join("htdocs"),
         )?)
         .saturating_add(PROMOTE_FREE_SPACE_MARGIN);
+    if crate::disk::same_drive(
+        &crate::safety_io::normalized(&session.work_root)?,
+        &crate::safety_io::normalized(&session.production_root)?,
+    ) {
+        bytes = bytes.saturating_add(
+            promote_copy_bytes_before_stop(session)?.saturating_sub(PROMOTE_FREE_SPACE_MARGIN),
+        );
+    }
     match free {
         None => return Err(MigrateError::GateBlocked("couldn't read free space for the cold snapshot and htdocs resync; nothing was stopped".into())),
         Some(free) if free < bytes => return Err(MigrateError::GateBlocked(format!("not enough work-drive space for the cold snapshot and htdocs resync ({} MB needed, {} MB free); nothing was stopped", bytes >> 20, free >> 20))),
@@ -3414,6 +3435,11 @@ mod tests {
             promote_copy_bytes_before_stop(&session).unwrap(),
             22 + PROMOTE_FREE_SPACE_MARGIN
         );
+        let individual = PROMOTE_FREE_SPACE_MARGIN + 22;
+        let error = check_before_stop_resources(&session, true, Some(individual))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not enough work-drive space"), "{error}");
         for (reads, free, expected) in [
             (false, Some(u64::MAX), "read access"),
             (true, None, "couldn't read free space"),
@@ -3840,6 +3866,45 @@ mod tests {
         assert!(displaced.join("new-data").is_file());
         assert_eq!(restore_rollback_files(&session).unwrap(), displaced);
         std::fs::remove_dir_all(base).unwrap();
+        std::fs::remove_dir_all(session.work_root).unwrap();
+    }
+
+    #[test]
+    fn rollback_resumes_after_both_renames_before_journal_update() {
+        let mut session = temp_session("rollback-final-write");
+        session.rollback_root = session.production_root.with_extension("rollback");
+        std::fs::create_dir_all(&session.production_root).unwrap();
+        let displaced = session.production_root.with_extension("displaced");
+        std::fs::create_dir_all(&displaced).unwrap();
+        let journal = RestoreJournal {
+            schema_version: 1,
+            session: session.clone(),
+            displaced: displaced.clone(),
+            original_directory_id: crate::safety_io::directory_id(&session.production_root)
+                .unwrap(),
+            restored: false,
+            services_restarted: Some(false),
+        };
+        let path = session
+            .work_root
+            .join("cutover-wizard/rollback-recovery.json");
+        crate::safety_io::atomic_write(&path, &serde_json::to_vec(&journal).unwrap()).unwrap();
+        crate::safety_io::atomic_write(&marker_path(&session), b"{}").unwrap();
+        assert!(promote_changed_production(&session));
+        let report = run_rollback_with(
+            &mut session,
+            true,
+            true,
+            &("Apache".into(), "mysql".into()),
+            |_, _, _| Ok(()),
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        assert!(!report.skipped);
+        assert_eq!(restore_rollback_files(&session).unwrap(), displaced);
+        assert!(rollback_restart_pending(&session).unwrap());
+        std::fs::remove_dir_all(&session.production_root).unwrap();
+        std::fs::remove_dir_all(displaced).unwrap();
         std::fs::remove_dir_all(session.work_root).unwrap();
     }
 

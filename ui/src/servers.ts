@@ -15,6 +15,9 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
   let snapshot: Snapshot | null = null;
   let resultMessage = "";
   const errors = new Map<string, string>();
+  const closeMore = () => document.querySelector<HTMLElement>(".row-more-actions:popover-open")?.hidePopover();
+  window.addEventListener("scroll", closeMore, true);
+  window.addEventListener("resize", closeMore);
   const nodes = new Map<string, { section: HTMLElement; cells: Record<"status" | "name" | "how" | "pids" | "ports", HTMLElement>; detail: HTMLElement; reason: HTMLElement; error: HTMLElement; buttons: Record<Action, HTMLButtonElement> }>();
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => { const e = document.createElement(tag); if (className) e.className = className; if (text) e.textContent = text; return e; };
   // One <tbody> per server: the main row plus a second line that exists only when there is something to say.
@@ -26,23 +29,36 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
     main.append(cells.status, cells.name, cells.how, cells.pids, cells.ports);
     const name = (text: string, button: HTMLButtonElement) => { button.setAttribute("aria-label", `${text} (${row.name})`); return button; };
     const actions = el("div", "row-actions");
-    const more = el("details", "row-more");
-    const summary = el("summary", "secondary", "More");
-    summary.setAttribute("aria-label", `More actions for ${row.name}`);
-    const extraActions = el("div", "row-more-actions"); more.append(summary, extraActions);
-    more.addEventListener("keydown", event => { if (event.key === "Escape") { more.open = false; summary.focus(); } });
+    const more = el("button", "secondary row-more", "More");
+    more.type = "button"; more.setAttribute("aria-label", `More actions for ${row.name}`); more.setAttribute("aria-expanded", "false");
+    const chevron = el("span", "row-more-chevron"); chevron.setAttribute("aria-hidden", "true"); more.append(chevron);
+    const extraActions = el("div", "row-more-actions");
+    extraActions.id = `servers-more-${row.id}`; extraActions.setAttribute("popover", "auto");
+    more.setAttribute("popovertarget", extraActions.id);
+    extraActions.addEventListener("beforetoggle", event => {
+      if ((event as ToggleEvent).newState !== "open") return;
+      const rect = more.getBoundingClientRect();
+      extraActions.style.left = `${Math.max(8, Math.min(rect.right - 160, window.innerWidth - 168))}px`;
+      extraActions.style.top = `${rect.bottom + 4}px`;
+    });
+    extraActions.addEventListener("toggle", () => {
+      more.setAttribute("aria-expanded", String(extraActions.matches(":popover-open")));
+      if (!extraActions.matches(":popover-open")) return;
+      const rect = extraActions.getBoundingClientRect();
+      if (rect.bottom > window.innerHeight - 8) extraActions.style.top = `${Math.max(8, more.getBoundingClientRect().top - rect.height - 4)}px`;
+    });
     const buttons = {} as Record<Action, HTMLButtonElement>;
     for (const action of ["start", "stop", "restart"] as Action[]) {
       const label = action[0].toUpperCase() + action.slice(1);
-      const b = name(label, el("button", "secondary", label)); b.type = "button"; b.addEventListener("click", () => void run(row.id, action)); buttons[action] = b; (action === "restart" ? extraActions : actions).append(b);
+      const b = name(label, el("button", "secondary", label)); b.type = "button"; b.addEventListener("click", () => { if (action === "restart") extraActions.hidePopover(); void run(row.id, action); }); buttons[action] = b; (action === "restart" ? extraActions : actions).append(b);
     }
     const logs = name("Logs", el("button", "secondary servers-logs", "Logs")); logs.type = "button"; logs.addEventListener("click", () => host.openLogs(row.id)); actions.append(logs);
     if (["apache", "mariadb", "tomcat", "mailpit", "mercury", "filezilla"].includes(row.id)) {
       const text = `Manage ${row.id === "apache" ? "PHP" : row.name}`;
       const manage = name(text, el("button", "secondary servers-update", text)); manage.type = "button";
-      manage.addEventListener("click", () => { more.open = false; host.openUpdate(row.id); }); extraActions.append(manage);
+      manage.addEventListener("click", () => { extraActions.hidePopover(); host.openUpdate(row.id); }); extraActions.append(manage);
     }
-    actions.append(more);
+    actions.append(more, extraActions);
     const act = el("td"); act.append(actions); main.append(act);
     const detail = el("tr", "servers-detail"), cell = el("td"), reason = el("p", "muted"), error = el("pre", "servers-error");
     cell.colSpan = 6; error.setAttribute("role", "alert");
@@ -131,5 +147,5 @@ export function initServers(host: { openUpdate(id: string): void; openLogs(id?: 
   window.addEventListener("focus", () => void refresh());
   document.addEventListener("visibilitychange", () => { if (document.hidden) generation++; else void refresh(); });
   window.setInterval(() => void refresh(), 3000);
-  return { enter() { active = true; valid = false; if (snapshot) render(snapshot); generation++; document.title = "Servers — XAMPP Toolbox"; $("servers-title").focus(); void refresh(); }, leave() { active = false; generation++; const field = document.getElementById("servers-db-password") as HTMLInputElement | null; if (field) field.value = ""; }, onProgress(message: string) { if (busy) $("servers-progress").textContent = message; } };
+  return { enter() { active = true; valid = false; if (snapshot) render(snapshot); generation++; document.title = "Servers — XAMPP Toolbox"; $("servers-title").focus(); void refresh(); }, leave() { closeMore(); active = false; generation++; const field = document.getElementById("servers-db-password") as HTMLInputElement | null; if (field) field.value = ""; }, onProgress(message: string) { if (busy) $("servers-progress").textContent = message; } };
 }

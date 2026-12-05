@@ -52,7 +52,7 @@ Step "UI typecheck + build" { npm.cmd run build }
 # package-lock.json, and every dependency's license must be on the allow-list.
 Step "Third-party notices current, licenses allowed" { node scripts/third-party-notices.mjs --check }
 # Dependency advisories (PR-08). Same commands as the CI `dependencies` job;
-# CI is manual-only, so the local release gate must carry them. Needs network
+# CI and the local release gate both run these checks. Needs network
 # and `cargo install cargo-audit --locked` once. -SkipAudit is for offline
 # iteration only; never use it for a build you intend to ship.
 if (-not $SkipAudit) {
