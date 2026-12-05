@@ -6,8 +6,21 @@
 
 The 3.5.2 audit findings and Servers action-menu fixes are described in the
 [remediation follow-up](docs/PRODUCTION-READINESS-AUDIT-2026-12-05.md#remediation-follow-up-2026-12-05).
-The canonical 3.5.3 release build and its gate are pending; record the result
-and artifact verification here after the build.
+Built from clean `4ecf3cc` through `scripts/build-gui-release.ps1`, with all
+gates enabled: 1,732 library tests, the remaining workspace tests, Clippy,
+dependency audits, packaging regressions, the full UI suite and carry review
+passed. Log: `.local-work/release-3.5.3.log`.
+
+All five artifact hashes and sizes were independently rechecked against
+`release-hashes.json`. GUI and CLI copies match `target/release`;
+`tests_ran` and `msi_payload_matches_exe` are true, and the Inno wrapper embeds
+the recorded MSI hash. Earlier 3.5.2 artifacts were preserved under
+`release archive/superseded-3.5.3-20261205-113326`.
+
+Source and release records are on `ui/full-ui-review-improvements`.
+[PR #2](https://github.com/ademcifci/xampp-migrate/pull/2) is awaiting GitHub CI;
+merge and tag the exact build commit before publishing. No VM installation or
+live-upgrade qualification was performed for this build.
 
 ### 2026-12-05: 3.5.2 built and verified — UI review and APG tabs
 
