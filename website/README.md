@@ -13,7 +13,7 @@ Open the URL shown (usually `http://localhost:3000`).
 ## Publish on GitHub Pages
 
 1. In the repository on GitHub: **Settings → Pages**.
-2. Under **Build and deployment**, set **Source** to **GitHub Actions**.
+2. Under **Build and deployment**, set **Source** to **GitHub Actions** (required before the first deploy; the workflow uses `enablement: true` on later runs).
 3. Merge or push `.github/workflows/pages.yml` to `main`. The workflow deploys the `website/` folder on each push that touches it.
 
 The site URL will be:
