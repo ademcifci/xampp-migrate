@@ -1,0 +1,29 @@
+{
+  "checks": [
+    { "id": "body-text-light", "foreground": "#0f172a", "background": "#f4f5f9", "type": "text-normal" },
+    { "id": "secondary-text-light", "foreground": "#334155", "background": "#f4f5f9", "type": "text-normal" },
+    { "id": "muted-text-light", "foreground": "#475569", "background": "#f4f5f9", "type": "text-normal" },
+    { "id": "primary-btn-light", "foreground": "#ffffff", "background": "#3730a3", "type": "text-normal" },
+    { "id": "secondary-btn-text-light", "foreground": "#3730a3", "background": "#ffffff", "type": "text-normal" },
+    { "id": "link-light", "foreground": "#3730a3", "background": "#f4f5f9", "type": "text-normal" },
+    { "id": "nav-link-light", "foreground": "#334155", "background": "#FEFEFF", "type": "text-normal" },
+    { "id": "nav-link-hover-light", "foreground": "#3730a3", "background": "#FEFEFF", "type": "text-normal" },
+    { "id": "eyebrow-text-light", "foreground": "#3730a3", "background": "#e0e7ff", "type": "text-normal" },
+    { "id": "warning-text-light", "foreground": "#78350f", "background": "#fef3c7", "type": "text-normal" },
+    { "id": "tag-light", "foreground": "#c2410c", "background": "#ffffff", "type": "text-normal" },
+    { "id": "tag-dark", "foreground": "#fdba74", "background": "#1a1e27", "type": "text-normal" },
+    { "id": "focus-ui-light", "foreground": "#3730a3", "background": "#ffffff", "type": "ui", "state": "focus" },
+    { "id": "focus-on-header-light", "foreground": "#3730a3", "background": "#FEFEFF", "type": "ui", "state": "focus" },
+    { "id": "skip-link-light", "foreground": "#f4f5f9", "background": "#0f172a", "type": "text-normal" },
+    { "id": "skip-focus-light", "foreground": "#f4f5f9", "background": "#0f172a", "type": "ui", "state": "focus" },
+    { "id": "footer-muted-light", "foreground": "#475569", "background": "#eceef5", "type": "text-normal" },
+    { "id": "hash-label-light", "foreground": "#475569", "background": "#eceef5", "type": "text-normal" },
+    { "id": "btn-border-light", "foreground": "#64748b", "background": "#ffffff", "type": "ui" },
+    { "id": "body-text-dark", "foreground": "#e6e9f0", "background": "#12151c", "type": "text-normal" },
+    { "id": "secondary-text-dark", "foreground": "#c3c9d6", "background": "#12151c", "type": "text-normal" },
+    { "id": "primary-btn-dark", "foreground": "#0b0e16", "background": "#a5b4fc", "type": "text-normal" },
+    { "id": "nav-link-dark", "foreground": "#c3c9d6", "background": "#191D26", "type": "text-normal" },
+    { "id": "warning-text-dark", "foreground": "#fbbf24", "background": "#35270a", "type": "text-normal" },
+    { "id": "focus-ui-dark", "foreground": "#c7d2fe", "background": "#1a1e27", "type": "ui", "state": "focus" }
+  ]
+}
