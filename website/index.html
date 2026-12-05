@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="XAMPP Toolbox upgrades and maintains your Windows XAMPP stack with backups, staged testing, hash-verified downloads, and rollback when something goes wrong."
+    />
+    <title>Upgrade and maintain XAMPP on Windows — XAMPP Toolbox</title>
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="./">
+          <img src="assets/icon.svg" width="36" height="36" alt="" aria-hidden="true" />
+          XAMPP Toolbox
+        </a>
+        <button
+          type="button"
+          class="menu-toggle"
+          data-menu-toggle
+          aria-expanded="false"
+          aria-controls="site-nav"
+        >
+          Menu
+        </button>
+        <nav id="site-nav" class="site-nav" data-site-nav data-open="false" aria-label="Main">
+          <ul role="list">
+            <li><a href="#features">Features</a></li>
+            <li><a href="#how-it-works">How it works</a></li>
+            <li><a href="#screenshots">Screenshots</a></li>
+            <li><a href="#download">Download</a></li>
+            <li><a href="#requirements">Requirements</a></li>
+            <li>
+              <a href="https://github.com/ademcifci/xampp-migrate">Source on GitHub</a>
+            </li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section class="hero" aria-labelledby="hero-heading">
+        <div class="hero-inner">
+          <div>
+            <p class="hero-eyebrow">Windows desktop app &amp; CLI · v3.5.3</p>
+            <h1 id="hero-heading">Upgrade XAMPP without gambling your local stack</h1>
+            <p class="hero-lead">
+              XAMPP Toolbox backs up your install, stages an official build, tests it on
+              separate ports, and swaps it in—with journals and retained copies so you can roll
+              back if anything fails. Update PHP, MariaDB, or phpMyAdmin alone, or run a full
+              automatic upgrade from a guided desktop app.
+            </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#download">Download for Windows</a>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/ademcifci/xampp-migrate/blob/main/README.md"
+              >
+                Read the docs
+              </a>
+            </div>
+            <p class="hero-meta">
+              Recommended installer: MSI for all users · Portable GUI and CLI exes also ship on
+              each release · Not affiliated with Apache Friends
+            </p>
+          </div>
+          <div class="hero-visual" aria-hidden="true">
+            <img
+              class="hero-icon"
+              src="assets/icon.svg"
+              width="288"
+              height="288"
+              alt=""
+            />
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section" aria-labelledby="features-heading">
+        <div class="section-inner">
+          <header class="section-header">
+            <h2 id="features-heading">Built for real XAMPP maintenance</h2>
+            <p>
+              The same Rust core powers the Tauri desktop app and the
+              <code>xampp-toolbox</code> CLI. Production changes are journaled, downloads are
+              pinned and hash-verified, and paths are never hard-coded to a particular drive.
+            </p>
+          </header>
+          <ul class="feature-grid" role="list">
+            <li>
+            <article class="feature-card">
+              <h3><span class="tag">Full upgrade</span> Automatic or advanced cutover</h3>
+              <p>
+                Back up, stage a new official XAMPP zip, rehearse on isolated ports, promote when
+                ready, and put your old tree back if promotion fails. A step-by-step wizard and CLI
+                cutover commands share one plan.
+              </p>
+            </article>
+            </li>
+            <li>
+            <article class="feature-card">
+              <h3><span class="tag">Components</span> PHP, MariaDB, phpMyAdmin &amp; more</h3>
+              <p>
+                Replace individual folders from trusted sources—PHP from windows.php.net, MariaDB
+                LTS builds, phpMyAdmin releases—with test servers, health checks, and automatic
+                rollback on failure.
+              </p>
+            </article>
+            </li>
+            <li>
+            <article class="feature-card">
+              <h3><span class="tag">Servers</span> Inspect and control services</h3>
+              <p>
+                See Apache, MariaDB, Tomcat, Mailpit, Mercury, and FileZilla status for the
+                selected XAMPP folder. Install Apache and MariaDB as Windows services when your
+                tree is not set up yet.
+              </p>
+            </article>
+            </li>
+            <li>
+            <article class="feature-card">
+              <h3><span class="tag">Logs</span> Configured log discovery</h3>
+              <p>
+                Browse log sources from your config files with filters, timelines, export, and
+                follow mode in the app—or <code>logs list</code> and <code>logs show</code> in the
+                CLI.
+              </p>
+            </article>
+            </li>
+            <li>
+            <article class="feature-card">
+              <h3><span class="tag">Local dev</span> HTTPS and .test domains</h3>
+              <p>
+                Issue a locally trusted certificate for <code>https://localhost</code> and map
+                folders to names such as <code>mysite.test</code> with virtual hosts and hosts-file
+                entries.
+              </p>
+            </article>
+            </li>
+            <li>
+            <article class="feature-card">
+              <h3><span class="tag">Safety</span> Rollback you can explain</h3>
+              <p>
+                Work, rollback, and backup folders are explicit everywhere. Interrupt a run and the
+                app offers recovery on next launch. After a failed full upgrade, a recovery-copy
+                workflow can export databases from the moved-aside install.
+              </p>
+            </article>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="how-it-works" class="section" aria-labelledby="how-heading">
+        <div class="section-inner">
+          <header class="section-header">
+            <h2 id="how-heading">How a full upgrade stays controlled</h2>
+            <p>
+              Automatic mode on Home walks the same pipeline as the CLI—audit, plan, stage,
+              prepare, test, then cutover—with pauses where you review carry decisions and
+              health results.
+            </p>
+          </header>
+          <ol class="steps">
+            <li>
+              <h3>Audit &amp; plan</h3>
+              <p>
+                Read your live install, list databases, and write a migration plan under your work
+                folder—no production writes until you approve.
+              </p>
+            </li>
+            <li>
+              <h3>Stage &amp; verify</h3>
+              <p>
+                Download or supply an official XAMPP archive; SHA-256 must match a pinned release
+                before extraction.
+              </p>
+            </li>
+            <li>
+              <h3>Test on side ports</h3>
+              <p>
+                Staged Apache and MariaDB run on separate ports with imported backups so you can
+                smoke-test before touching production.
+              </p>
+            </li>
+            <li>
+              <h3>Promote or roll back</h3>
+              <p>
+                Swap trees with journals and retained copies. If something regresses, restore the
+                previous install from the rollback folder.
+              </p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="screenshots" class="section" aria-labelledby="screenshots-heading">
+        <div class="section-inner">
+          <header class="section-header">
+            <h2 id="screenshots-heading">Inside the desktop app</h2>
+            <p id="screenshots-intro">
+              A sidebar lists Home, Upgrade XAMPP, Servers, Logs, Components, Local HTTPS, Local
+              domains, and Settings. Below 700&nbsp;px width the app uses a top bar with a menu
+              button. These captures come from automated UI tests with fixture data—not a live
+              install.
+            </p>
+          </header>
+          <ul class="screenshot-gallery" role="list" aria-describedby="screenshots-intro">
+            <li>
+              <figure class="screenshot-figure">
+<img
+                    src="assets/screenshots/home.png"
+                    width="1100"
+                    height="900"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Home screen showing current stack summary, Start automatic upgrade, and shortcuts to Servers, Logs, Components, Local HTTPS, Local domains, and Settings."
+                  />
+<figcaption><strong>Home</strong> — current stack, automatic upgrade entry, and shortcuts.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <figure class="screenshot-figure">
+<img
+                    src="assets/screenshots/components.png"
+                    width="1100"
+                    height="900"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Components hub with cards for PHP, MariaDB, phpMyAdmin, Tomcat, Mailpit, FileZilla, and Mercury, each with a short description and action button."
+                  />
+<figcaption><strong>Components</strong> — one entry point per maintainable component.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <figure class="screenshot-figure">
+<img
+                    src="assets/screenshots/servers.png"
+                    width="1100"
+                    height="900"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Servers screen listing Apache and other modules with version, status, how they are running, and start, stop, or restart actions."
+                  />
+<figcaption><strong>Servers</strong> — inspect and control services for the selected XAMPP folder.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <figure class="screenshot-figure">
+<img
+                    src="assets/screenshots/logs.png"
+                    width="1100"
+                    height="900"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Log viewer with source, severity, time, and text filters; error and warning counts; and a table of redacted log entries with paging."
+                  />
+<figcaption><strong>Logs</strong> — configured sources, filters, counts, and bounded snapshots.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <figure class="screenshot-figure">
+<img
+                    src="assets/screenshots/carry-review.png"
+                    width="1100"
+                    height="760"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Carry review screen with search, bulk actions for undecided items, and per-item choices to bring virtual hosts, Mailpit messages, and routine files into the new install or leave them behind."
+                  />
+<figcaption>
+                  <strong>Carry review</strong> — choose what moves to the new install during a full upgrade.
+                </figcaption>
+              </figure>
+            </li>
+            <li>
+              <figure class="screenshot-figure">
+<img
+                    src="assets/screenshots/php-update.png"
+                    width="1100"
+                    height="760"
+                    loading="lazy"
+                    decoding="async"
+                    alt="PHP update finished screen summarizing the prepared version, health check outcome, and options to finalize or roll back."
+                  />
+<figcaption><strong>PHP update</strong> — rehearse, switch, and roll back from one flow.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <figure class="screenshot-figure">
+<img
+                    src="assets/screenshots/mariadb-update.png"
+                    width="1100"
+                    height="760"
+                    loading="lazy"
+                    decoding="async"
+                    alt="MariaDB update review showing supported version choices, rehearsal status, and confirmation before switching database binaries."
+                  />
+<figcaption><strong>MariaDB update</strong> — review supported lines before a rehearsed switch.</figcaption>
+              </figure>
+            </li>
+            <li>
+              <figure class="screenshot-figure">
+<img
+                    src="assets/screenshots/local-domains.png"
+                    width="900"
+                    height="760"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Local domains editor with htdocs folder selection, domain name field showing dashboard2.test, HTTPS and network access checkboxes, and Next review changes button."
+                  />
+<figcaption><strong>Local domains</strong> — map folders to names such as <code>mysite.test</code>.</figcaption>
+              </figure>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="download" class="section" aria-labelledby="download-heading">
+        <div class="section-inner">
+          <header class="section-header">
+            <h2 id="download-heading">Download</h2>
+            <p>
+              Pick the MSI for a standard per-machine install under Program Files. The setup
+              <code>.exe</code> is a convenience wrapper around the same MSI. Verify SHA-256 before
+              you run either file.
+            </p>
+          </header>
+
+          <div class="notice" role="note">
+            <strong>Unsigned builds.</strong>
+            Installers are not code-signed. Windows SmartScreen may show an unknown publisher
+            prompt; some antivirus tools may flag downloads or builds that manage services and copy
+            files. Compare the hash below with the release notes, then choose <strong>More info</strong>
+            and <strong>Run anyway</strong> only after it matches. Report false positives to your
+            vendor rather than disabling protection.
+          </div>
+
+          <div class="download-panel">
+            <div class="download-card">
+              <h3>MSI (recommended)</h3>
+              <p>For all users · installs under Program Files · primary release artifact</p>
+              <a
+                class="btn btn-primary"
+                href="https://github.com/ademcifci/xampp-migrate/releases/latest/download/XAMPP%20Toolbox_3.5.3_x64_en-US.msi"
+              >
+                Download MSI
+              </a>
+              <dl class="hash-block">
+                <dt>SHA-256 (3.5.3)</dt>
+                <dd class="hash">
+                  45F8D67D575379972D35246403A35661E4E8C274DD0CF0FE98DE785B2E26CF36
+                </dd>
+              </dl>
+            </div>
+            <div class="download-card secondary">
+              <h3>Other artifacts</h3>
+              <p>Portable GUI, CLI, and Inno setup exe ship with every tagged release.</p>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/ademcifci/xampp-migrate/releases/latest"
+              >
+                All files on GitHub Releases
+              </a>
+              <dl class="hash-block">
+                <dt>Portable GUI SHA-256</dt>
+                <dd class="hash">
+                  F9B2D09A7E90AC3583694F676021EEA85B7F146E6250F182F783A199128A9BE9
+                </dd>
+                <dt>CLI SHA-256</dt>
+                <dd class="hash">
+                  A3428FE4D511A5920B2B23B8DAB54F4060C8DA7DCE8E0F9898E25345BC7E81E6
+                </dd>
+              </dl>
+            </div>
+          </div>
+
+          <p class="verify-hint">
+            Verify in PowerShell:
+            <code>Get-FileHash -Algorithm SHA256 '.\XAMPP Toolbox_3.5.3_x64_en-US.msi'</code>
+          </p>
+        </div>
+      </section>
+
+      <section id="requirements" class="section" aria-labelledby="requirements-heading">
+        <div class="section-inner two-col">
+          <div>
+            <header class="section-header">
+              <h2 id="requirements-heading">Requirements</h2>
+              <p>Windows-only. The app refuses non-ASCII paths on XAMPP, data, and work folders.</p>
+            </header>
+            <ul class="req-list">
+              <li>Windows 10 or 11 (64-bit)</li>
+              <li>
+                A standard XAMPP tree with Apache and MariaDB registered as Windows services for
+                that folder (stock or renamed service names)
+              </li>
+              <li>
+                For full upgrade: Apache on ports 80/443 and MariaDB on 3306 (component-only
+                updates can use custom ports)
+              </li>
+              <li>Network access to download official archives, or supply <code>--archive-path</code></li>
+              <li>
+                Database backup/listing: running MariaDB and
+                <code>XAMPP_TOOLBOX_DB_PASSWORD</code> set (never on the command line)
+              </li>
+            </ul>
+          </div>
+          <div>
+            <header class="section-header">
+              <h3 id="learn-more-heading">Learn more</h3>
+            </header>
+            <ul class="req-list" aria-labelledby="learn-more-heading">
+              <li>
+                <a href="https://github.com/ademcifci/xampp-migrate/blob/main/docs/GUI.md"
+                  >Desktop app guide</a
+                >
+              </li>
+              <li>
+                <a href="https://github.com/ademcifci/xampp-migrate/blob/main/docs/OPERATOR.md"
+                  >Operator notes &amp; uninstall</a
+                >
+              </li>
+              <li>
+                <a href="https://github.com/ademcifci/xampp-migrate/blob/main/docs/CUTOVER_WIZARD.md"
+                  >Cutover wizard</a
+                >
+              </li>
+              <li>
+                <a href="https://github.com/ademcifci/xampp-migrate/blob/main/docs/DIAGNOSTICS.md"
+                  >Logs &amp; troubleshooting</a
+                >
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <p>
+          XAMPP Toolbox is open source (see the repository license). XAMPP is a trademark of its
+          respective owners; this project is not endorsed by Apache Friends.
+        </p>
+        <ul class="footer-links" role="list">
+          <li>
+            <a href="https://github.com/ademcifci/xampp-migrate/releases">Releases</a>
+          </li>
+          <li>
+            <a href="https://github.com/ademcifci/xampp-migrate/issues">Issues</a>
+          </li>
+          <li>
+            <a href="https://github.com/ademcifci/xampp-migrate/blob/main/THIRD-PARTY-NOTICES.txt"
+              >Third-party notices</a
+            >
+          </li>
+        </ul>
+      </div>
+    </footer>
+
+    <script src="js/main.js" defer></script>
+  </body>
+</html>
